@@ -1,52 +1,98 @@
 # Progress Log
 
-> Updated at the end of every work session (by Claude Code or by hand). This file is how the claude.ai chat and Claude Code stay in sync: paste or upload it into either one to share the current state.
+> Updated at the end of every work session (by Claude Code or by hand). This file keeps the claude.ai chat and Claude Code in sync: paste or upload it into either one to share the current state. **This file owns the roadmap**; the master plan does not.
 
 ## Current status
 
 - **Current section:** 1 — Foundations (not started)
+- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check)
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-21
 
-## Sections
+## Roadmap
 
-| # | Section | Status |
-|---|---|---|
-| 1 | Foundations (structure, NestJS, Postgres + Redis, errors, logging, /docs, health, Docker, CI, first deploy) | ⬜ Not started |
-| 2 | Database schema (tables, constraints, migrations) | ⬜ |
-| 3 | Auth & roles + restaurants/menu + `POST /api/eval/actors` | ⬜ |
-| 4 | Orders & state machine (idempotency, transitions, cancellation, outbox) | ⬜ |
-| 5 | Payments (signed webhook, replay protection, mock provider) | ⬜ |
-| 6 | Rider locations (Redis GEO, offline detection, history batching) | ⬜ |
-| 7 | Dispatch (queue, worker, offers, expiry, accept/decline, race tests) | ⬜ |
-| 8 | Live tracking & ETA (SSE) | ⬜ |
-| 9 | AI support (OpenAI tools, fallback, delay classifier) | ⬜ |
-| 10 | Simulator, load test, audit | ⬜ |
-| 11 | Bonus: rate limiting, batching, surge | ⬜ |
-| 12 | Frontend (ops dashboard, customer, restaurant, rider) | ⬜ |
-| 13 | Polish (README, ADRs, walkthrough, final checks) | ⬜ |
+| # | Section | Master plan § | Status |
+|---|---|---|---|
+| 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ⬜ Not started |
+| 2 | Database schema: tables, constraints, indexes, migrations | 8 | ⬜ |
+| 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ⬜ |
+| 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
+| 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
+| 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
+| 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
+| 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
+| 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
+| 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
+| 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
+| 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
+| 13 | Polish: README, ADRs, walkthrough doc, drift check, final load test | 19.5, 28, 29 | ⬜ |
 
 Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + deployed)
 
+**Definition of done for every section:** tests pass, deployed to the live URL, this file updated, plain-language explanation and likely judge questions given to the owner.
+
+**Independent reviews (Elephant-Goldfish plugin):**
+- ✅ Master plan reviewed (`/egm:egm-review`) — 2026-12-21, outcomes below.
+- After Sections 4, 5 and 7: `/egm:egm-lite review` on the code changes before marking done.
+- Before submission: `/egm:egm-drift-report`.
+
 ## Decisions
 
-| ID | Topic | Status |
-|---|---|---|
-| D9 | Duplicate webhook event id → 200 "duplicate" vs 4xx | ❓ Pending — ask before Section 5 |
-| D10 | Auto-accept order on payment success | ❓ Pending — ask before Section 4 |
-| D13 | Idempotency-Key required vs optional | ❓ Pending — ask before Section 4 |
-| D19 | Offline rider may accept an offer? | ❓ Pending — ask before Section 7 |
-| D30 | Hosting = Railway Hobby | ❓ Recommended, awaiting confirmation — ask before deploy in Section 1 |
-| All others (D1–D29) | As written in the master plan §27 | ✅ Accepted as default unless changed |
+All decisions with full wording are in the master plan §26. **No open decisions.**
 
-## Changes to the master plan
+Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). All other decisions: as in master plan §26.
 
-(Record any change here with date + reason, and update the plan itself.)
+## Change log
 
-- 2026-12-21: Switched pnpm → npm workspaces; Node 22 → Node 26 (user's installed version).
+- **2026-12-21 — Master plan v2.1** after a focused fresh-context consistency check of §8, §9, §11.9–11.10, §12, §13, §15 (no contradictions with BRIEF.md; six fixes):
+  1. §9.3: PLACED→ACCEPTED row now states that restaurant/admin get the same-state 200 once paid, 409 PAYMENT_REQUIRED while unpaid.
+  2. §8.2/§10.6/§15.4: webhook rupee `amount` stored as `round(amount × 100)` in `amount_paise` and compared with `total_paise`.
+  3. §13.3/§28: planning numbers corrected to ≈ 5,000 online riders, ≈ 1,000 pings/s (10×: ≈ 50,000 / ≈ 10,000).
+  4. §13.3: one publish per carried order (default capacity 2, max 5).
+  5. §8.2/§12.3: offer `created_at` and `expires_at` both from `clock_timestamp()` in the insert.
+  6. §12.3: `DISPATCH_NO_RIDER` event written when an order first becomes NO_RIDER_AVAILABLE; expired-offer sweeper grace cut to 1 s; recovery times stated as 10 s (stuck orders) / about 11 s (missed expiries).
+  - D30 decided: Railway.
+- **2026-12-21 — Master plan v2** after the Elephant-Goldfish review (`zoom_out_report.md`, `comprehension_report.md`, `critic_report.md`, `intermediate_zoom_out_report.md`). Triaged in claude.ai; the owner approved all of the following.
+  - **Bugs fixed in the design**
+    - Offer creation uses `INSERT … ON CONFLICT DO NOTHING RETURNING` (a failed plain INSERT aborts a Postgres transaction).
+    - One global lock order: order → offer → rider, via one helper; retry on `40P01` / serialization errors (D32).
+    - One Redis GEO set (`geo:riders`); capacity and pending offers filtered in Postgres; `GEOSEARCH … COUNT 50` per ring.
+    - Event-driven rider-available matcher replaces back-off polling; sweepers as BullMQ repeatable jobs (D33).
+    - BullMQ job ids use `-` not `:`; completed jobs removed.
+    - Accept and expiry use `clock_timestamp()`.
+    - Race test 2 creates offers directly in SQL; race test 10 added (more pending offers than one search page).
+    - Order JSON sample fixed (ETA before promised time).
+    - Rate limiting on, with harness routes at ≥ 10× the judges' load; zero-429 check in the load test (D28).
+    - Every ping accepted in arrival order; speed and stale-timestamp filters removed (D23).
+    - Wrong rider → 404 (no `NOT_ASSIGNED_RIDER`); single same-state rule; module ownership rule stated.
+    - Redis `noeviction` required.
+  - **Removed (not required by the brief, simpler design)**
+    - Rider location history table and batch writer.
+    - Outbox relay and Redis replay list: events published after commit, sweepers recover within 10 s, SSE replay of timeline events from Postgres (D31).
+    - `POST /api/eval/reset`, the dashboard "run simulator" button; `eval/audit` (admin audit only).
+    - Admin redispatch endpoint; `rider_id` is set once and never cleared.
+    - Five order alias endpoints; rider SSE stream; admin SSE stream.
+    - Manual-accept mode and `AUTO_ACCEPT_ON_PAYMENT`, `PAYMENT_STRICT_AMOUNT`, `RATE_LIMIT_MULTIPLIER`; dual-unit webhook amounts (D26).
+    - `orders.version`; `riders.is_online` / `last_seen_at` (online state derived from Redis); per-user SSE stream cap.
+    - Bonus columns from the core schema (added by migration in Section 11).
+  - **Simplified**
+    - AI support: two tools, facts computed in code, narrow status check, `mode` + `fallback_reason` in the response.
+    - ETA: three stages, constants in code; ETA accuracy measured by the simulator.
+  - **Added**
+    - §1.4 goals, non-goals and measurable targets.
+    - Short alternatives table in §6 (details go to ADRs as each section is built).
+    - Security / scale / cost rows in the risks table, including accepted risks (public webhook secret, unauthenticated eval hook).
+    - Decision status column (§26); roadmap moved here.
+  - **Not adopted from the review**
+    - A full "Alternatives Considered" section (alternatives go into ADRs instead).
+    - Cutting to one of batching / surge or to two frontend screens (all are kept, in priority order).
+    - Configuration switches for undecided behaviour.
+    - Most tone and formatting nits.
+- 2026-12-21: Switched pnpm → npm workspaces; Node 22 → Node 26.
 
 ## Session notes
 
-(Newest first. What was done, what's next, open questions.)
+(Newest first.)
 
-- 2026-12-21: Planning finished in claude.ai. Next: Section 1.
+- 2026-12-21: Consistency check fixes applied (v2.1); D30 = Railway. Next: Section 1.
+- 2026-12-21: Planning and review finished in claude.ai; master plan v2 approved.
