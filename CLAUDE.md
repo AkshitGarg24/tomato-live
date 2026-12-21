@@ -19,7 +19,11 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 
 ## How to work: follow `docs/WORKFLOW.md`
 
-Every section is built with the process in `docs/WORKFLOW.md`: section plan in plan mode (`docs/sections/NN-name.md`) → owner approves → (high-risk Sections 4, 5, 7: full `/egm:egm-review` of the section plan) → each batch of 1–3 tasks built with `/egm:egm-lite` → close batch (tick tasks, PROGRESS.md, commit, explain) → close section (tests, deploy, live check). **Read `docs/WORKFLOW.md` at the start of every section.**
+**Read `docs/WORKFLOW.md` at the start of every section.** Summary:
+- **Track A (low risk — Sections 1, 2, 3, 12, 13):** plan mode writes `docs/sections/NN-name.md` → owner approves → each batch of 1–3 tasks built with `/egm:egm-lite`.
+- **Track B (medium/high risk — Sections 4–11):** `/egm:egm-draft` writes `docs/sections/NN-name.md` → `/egm:egm-review` → `/egm:egm-resolve` (same session as the draft) → owner approves → each batch built with `/egm:egm-lite` (spec review skipped unless the batch changes the reviewed design).
+- Every batch: tests green, Goldfish code review findings shown to the owner, commit, plain-language explanation. Every section: deploy and live check before marking done.
+- The owner's copy-paste prompts are in `docs/WORKFLOW.md` §6.
 
 ## Working rules (important)
 
@@ -46,7 +50,7 @@ Every section is built with the process in `docs/WORKFLOW.md`: section plan in p
 
 ## Independent reviews (Elephant-Goldfish plugin)
 
-- Review levels are defined in `docs/WORKFLOW.md` §2 (egm-lite per batch; full egm-review of the section plan for Sections 4, 5, 7).
+- Review levels are defined in `docs/WORKFLOW.md` §1 (Track A: egm-lite per batch; Track B: egm-draft → egm-review → egm-resolve for the section design, then egm-lite per batch).
 - Before submission: `/egm:egm-drift-report`.
 - Review findings are suggestions; the owner decides. Never accept a finding that contradicts `docs/BRIEF.md`.
 
