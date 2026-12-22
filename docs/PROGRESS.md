@@ -4,8 +4,8 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; B1 and B2 done; next: batch B3)
-- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1 and B2 done and committed, B3–B6 left; next: B3)
+- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 changes in the change log
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-22
 
@@ -44,7 +44,7 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). All other decisions: as in master plan §26.
 
 ## Change log
 
@@ -111,7 +111,12 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
-- 2026-12-22: Section 1 batch B2 done (tasks 1.4–1.6: request id and logs, error format, docs and security headers). Review: three minor findings, two fixed, one rejected. No open questions. Next: install Colima, `/clear`, then P6 for B3 (tasks 1.7–1.8).
+- 2026-12-22: Section 1 batch B2 done (tasks 1.4–1.6: request id and logs, error format, docs and security headers). Review: three minor findings, two fixed, one rejected. Committed as `c31ad1e`.
+  - **Stopped at:** B2 closed; 75 API tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
+  - **Next:** install Colima (B3 is the first batch that needs Docker), `/clear`, then P6 for B3 (tasks 1.7–1.8: Postgres and Redis connections, health checks).
+  - **To check by hand:** open `/docs` in Chrome once; so far only the tests have loaded it.
+  - **Remember later:** `NODE_ENV=production` in B5 (Docker image) and B6 (Railway); how `/track` authenticates goes in `/docs` and the README in Section 8; the frontend reads the stream with `fetch` and reconnects itself in Section 12.
+  - **Open questions:** none.
 - 2026-12-22: Section 1 batch B1 done (tasks 1.1–1.3: repo setup, NestJS skeleton, configuration). Review: two minor findings, both accepted; `NODE_ENV=production` must be set in B5 (Docker image) and B6 (Railway). No open questions. Next: `/clear`, then P6 for B2 (tasks 1.4–1.6). Before B3: install Colima.
 - 2026-12-22: Workflow v3 (reviewer subagents instead of the plugin). Next: prompt P5 for Section 1 (set "in progress", commit), then `/clear` and P6 for B1. Before B3: install Colima.
 - 2026-12-22: Section 1 plan written and reviewed with the owner.
