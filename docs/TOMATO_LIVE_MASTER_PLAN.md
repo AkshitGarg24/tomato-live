@@ -454,13 +454,17 @@ tomato-live/
 │   ├── BRIEF.md                     # original brief (never edited)
 │   ├── TOMATO_LIVE_MASTER_PLAN.md   # this document
 │   ├── PROGRESS.md                  # roadmap, status, decisions, change log
+│   ├── WORKFLOW.md                  # how each section is built and reviewed
+│   ├── sections/                    # one task checklist per section (01-foundations.md, …)
+│   ├── reviews/                     # reviewer subagent reports, per section
 │   ├── adr/                         # decision records
 │   ├── walkthrough.md               # answers to the walkthrough questions, with code/test links
 │   └── load-test-report.md          # measured numbers
 ├── docker-compose.yml
 ├── Dockerfile
 ├── .github/workflows/ci.yml
-├── .env.example  .gitattributes  .editorconfig  .nvmrc
+├── .claude/agents/                 # reviewer subagents: design-reviewer, code-reviewer, drift-checker
+├── .env.example  .gitattributes  .editorconfig  .nvmrc  .npmrc (public registry only)  .gitignore
 └── README.md
 ```
 
@@ -791,6 +795,7 @@ Validation errors list fields in `details.fields`: `[{ "field": "items[0].quanti
 | 403 | Role not allowed |
 | 404 | Not found, or not visible to this caller |
 | 409 | State conflict (invalid transition, offer expired, already assigned, at capacity, payment required, duplicate webhook event) |
+| 413 | Request body over the size limit |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
 | 500 / 503 | Server error / dependency down (readiness check) |
@@ -799,7 +804,7 @@ Validation errors list fields in `details.fields`: `[{ "field": "items[0].quanti
 
 | Code | HTTP | Meaning |
 |---|---|---|
-| `VALIDATION_FAILED` | 400 | Body, query or params invalid |
+| `VALIDATION_FAILED` | 400 | Body, query or params invalid, including a body that is not valid JSON (then `details` has no `fields`) |
 | `INVALID_SIGNATURE` | 400 | Webhook signature missing, malformed or wrong 🟡 D8 |
 | `SIGNATURE_EXPIRED` | 400 | Webhook timestamp outside ±300 s 🟡 D8 |
 | `UNAUTHENTICATED` | 401 | No / invalid token |
@@ -816,11 +821,13 @@ Validation errors list fields in `details.fields`: `[{ "field": "items[0].quanti
 | `ORDER_ALREADY_ASSIGNED` | 409 | Order already has a rider |
 | `RIDER_AT_CAPACITY` | 409 | Rider is full |
 | `DUPLICATE_EVENT` | 409 | Webhook event id already processed 🟡 D9 |
+| `PAYLOAD_TOO_LARGE` | 413 | Request body over the size limit |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Same key, different body |
 | `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu |
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
+| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check) |
 
 ### 10.5 Order JSON
 
@@ -1667,7 +1674,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 |---|---|
 | Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason |
 | Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, pings, SSE connections, webhooks by result, queue depth |
-| Health | `/health/live`, `/health/ready` (used by the hosting platform) |
+| Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |
 
 ---
@@ -1830,5 +1837,5 @@ Full answers, with links to the code and tests, live in `docs/walkthrough.md`. S
 - [ ] CI green, coverage report
 - [ ] Frontend demo works end-to-end on the live URL
 - [ ] OpenAI key set; fallback verified by temporarily removing it
-- [ ] `/egm:egm-drift-report` run; docs match the code
+- [ ] Final `drift-checker` report run and resolved; docs match the code
 - [ ] Uptime monitor on during judging

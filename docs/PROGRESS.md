@@ -4,16 +4,16 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations (not started)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; next: batch B1, coding not started)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check)
 - **Live URL:** — (not deployed yet)
-- **Last updated:** 2026-12-21
+- **Last updated:** 2026-12-22
 
 ## Roadmap
 
 | # | Section | Master plan § | Status |
 |---|---|---|---|
-| 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ⬜ Not started |
+| 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | 🟨 In progress |
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ⬜ |
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ⬜ |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
@@ -31,10 +31,14 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 **Definition of done for every section:** tests pass, deployed to the live URL, this file updated, plain-language explanation and likely judge questions given to the owner.
 
-**Independent reviews (Elephant-Goldfish plugin):**
-- ✅ Master plan reviewed (`/egm:egm-review`) — 2026-12-21, outcomes below.
-- After Sections 4, 5 and 7: `/egm:egm-lite review` on the code changes before marking done.
-- Before submission: `/egm:egm-drift-report`.
+**How sections are built:** `docs/WORKFLOW.md`. Each section's plan / design lives in `docs/sections/NN-name.md`.
+- **Track A (low — 1, 2, 3, 12, 13):** plan mode → owner approves.
+- **Track B (medium/high — 4–11; high = 4, 5, 7):** main session drafts part by part → `design-reviewer` ×2 (comprehension + critic) → resolve → owner approves.
+- **Every batch:** plan (plan mode) → build (default mode) → `code-reviewer` → resolve → close.
+
+**Independent reviews:**
+- ✅ Master plan reviewed with the Elephant-Goldfish plugin (`/egm:egm-review`) — 2026-12-21, outcomes below.
+- From 2026-12-22 the plugin is not used (blocked by the development machine's enterprise policy). Reviews use the project's subagents in `.claude/agents/`: `code-reviewer` every batch, `design-reviewer` for Track B designs, `drift-checker` when closing each section and before submission. Reports go in `docs/reviews/`.
 
 ## Decisions
 
@@ -44,6 +48,15 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 ## Change log
 
+- **2026-12-22 — Workflow v3 (no plugins):** the Elephant-Goldfish marketplace is blocked by the development machine's enterprise policy, so no plugin is installed (no workarounds). The same draft-with-context / review-with-fresh-eyes process now uses Claude Code built-ins: plan mode for section and batch plans, and three project subagents in `.claude/agents/` (`design-reviewer`, `code-reviewer`, `drift-checker`). Review reports are committed under `docs/reviews/`. `egm_lite_checklist.md` removed from ignore rules (task 1.1) and from the master plan.
+- **2026-12-22 — Section 1 plan written** (`docs/sections/01-foundations.md`: 13 tasks, 6 batches). Master plan changes approved by the owner:
+  - §10.3–10.4: added `PAYLOAD_TOO_LARGE` (413) and `SERVICE_UNAVAILABLE` (503).
+  - §23: Railway checks `/health/live`, not `/health/ready`, because its check keeps running after deploy and restarts a failing service; a short Redis or Postgres outage must not restart the API.
+  - §10.4: malformed JSON returns `VALIDATION_FAILED` (400); no new code.
+  - Section plan revised at the owner's request before approval: malformed-JSON code, Dependabot major-version ignores, Colima notes in the README only, eval flag and webhook secret verified on both services, uptime monitor on `/health/ready`.
+- **2026-12-22 — Independence rule:** `CLAUDE.md` now forbids any Expedia Group tool, MCP server, registry, library, credential or data; company-level configuration does not apply; agent must stop and ask when anything company-provided appears. Section 1 adds a project `.npmrc` (public registry) and a per-repo personal Git identity.
+- **2026-12-22 — Workflow v2:** two tracks. Track A (Sections 1, 2, 3, 12, 13) uses plan mode + egm-lite. Track B (Sections 4–11) uses egm-draft → egm-review → egm-resolve for the section design, then egm-lite per batch. Copy-paste prompts added (WORKFLOW.md §6).
+- **2026-12-21 — Workflow added:** `docs/WORKFLOW.md` defines the per-section process (section plans in `docs/sections/`, egm-lite per batch, full egm-review for Sections 4, 5, 7). `CLAUDE.md` points to it.
 - **2026-12-21 — Master plan v2.1** after a focused fresh-context consistency check of §8, §9, §11.9–11.10, §12, §13, §15 (no contradictions with BRIEF.md; six fixes):
   1. §9.3: PLACED→ACCEPTED row now states that restaurant/admin get the same-state 200 once paid, 409 PAYMENT_REQUIRED while unpaid.
   2. §8.2/§10.6/§15.4: webhook rupee `amount` stored as `round(amount × 100)` in `amount_paise` and compared with `total_paise`.
@@ -94,5 +107,9 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
-- 2026-12-21: Consistency check fixes applied (v2.1); D30 = Railway. Next: Section 1.
+- 2026-12-22: Workflow v3 (reviewer subagents instead of the plugin). Next: prompt P5 for Section 1 (set "in progress", commit), then `/clear` and P6 for B1. Before B3: install Colima.
+- 2026-12-22: Section 1 plan written and reviewed with the owner.
+- 2026-12-22: Workflow v2 (Track A / Track B). Next: Section 1 (Track A), prompt P1.
+- 2026-12-21: WORKFLOW.md added.
+- 2026-12-21: Consistency check fixes applied (v2.1); D30 = Railway.
 - 2026-12-21: Planning and review finished in claude.ai; master plan v2 approved.

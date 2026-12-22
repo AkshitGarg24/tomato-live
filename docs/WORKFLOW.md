@@ -1,6 +1,10 @@
 # Workflow — how every section is built
 
 > Claude Code follows this file in every session (`CLAUDE.md` points here). It defines **how** to work. **What** to build is in `docs/TOMATO_LIVE_MASTER_PLAN.md`; **where we are** is in `docs/PROGRESS.md`.
+>
+> **Version 3 (2026-12-22).** No Claude Code plugins are used: the development machine's policy blocks third-party marketplaces. The Elephant-Goldfish idea is kept with Claude Code's built-in features only:
+> - **Elephant** = the main Claude Code session, which holds the context, writes plans and code, and resolves findings with the owner.
+> - **Goldfish** = the project's own **reviewer subagents** in `.claude/agents/` (`design-reviewer`, `code-reviewer`, `drift-checker`). A subagent starts with a fresh context and sees only the files it reads, never the main session's conversation.
 
 ---
 
@@ -10,33 +14,32 @@ Every section is either **Track A (low risk)** or **Track B (medium / high risk)
 
 | Track | Sections | Plan the section | Review the plan | Build each batch |
 |---|---|---|---|---|
-| **A — Low** | 1 Foundations · 2 Database schema · 3 Auth & eval hook · 12 Frontend · 13 Polish | **Plan mode** writes the section file | Owner approves | `/egm:egm-lite` |
-| **B — Medium / High** | 4 Orders · 5 Payments · 6 Locations · 7 Dispatch · 8 Tracking & ETA · 9 AI support · 10 Simulator & audit · 11 Bonus | **`/egm:egm-draft`** writes the section design | **`/egm:egm-review`** → **`/egm:egm-resolve`** → owner approves | `/egm:egm-lite` |
+| **A — Low** | 1 Foundations · 2 Database schema · 3 Auth & eval hook · 12 Frontend · 13 Polish | **Plan mode** writes the section file | Owner approves | Batch loop (§4) |
+| **B — Medium / High** | 4 Orders · 5 Payments · 6 Locations · 7 Dispatch · 8 Tracking & ETA · 9 AI support · 10 Simulator & audit · 11 Bonus | **Main session drafts** the section design, part by part | **`design-reviewer` ×2** (comprehension + critic) → resolve with owner → owner approves | Batch loop (§4) |
 
 High risk within Track B: **4, 5, 7** (these also get an ADR and walkthrough notes when closed).
 
-Notes:
-- **Plan mode is used only in Track A.** In Track B, `egm-draft` already works without writing code and pauses for feedback after each part; plan mode would also block it from saving the design file.
-- **`egm-lite` is used for every batch in both tracks.** It always ends with an isolated Goldfish review of the code changes.
-- **`egm-brainstorm` is not used.** Design decisions are already made (master plan §26) and are not reopened.
-- **Tests are the final gate everywhere.** Reviews find gaps; passing tests show the code works.
+**Tests are the final gate everywhere.** Reviews find gaps; passing tests show the code works.
 
 ### Flow
 
 ```text
 TRACK A (low)                                  TRACK B (medium / high)
 ─────────────                                  ───────────────────────
-A1  Plan mode → docs/sections/NN-name.md       B1  /egm:egm-draft → docs/sections/NN-name.md
-A2  Owner approves                             B2  /egm:egm-review (fresh reviewers, 5 stages)
-                                               B3  /egm:egm-resolve (same session as B1)
+A1  Plan mode → docs/sections/NN-name.md       B1  Draft design, part by part → docs/sections/NN-name.md
+A2  Owner approves                             B2  design-reviewer: comprehension + critic (in parallel)
+                                               B3  Resolve findings with the owner (same session as B1)
                                                B4  Owner approves
           │                                              │
           └──────────────┬───────────────────────────────┘
                          ▼
-C   For each batch (1–3 tasks):
-      C1  /egm:egm-lite  → critique → checklist → build → tests → Goldfish code review → resolution
-      C2  Close batch    → tick tasks, notes, PROGRESS.md, full tests green, commit, explanation
-D   Close section       → full suite green → deploy → live check → PROGRESS.md ✅ → section explanation
+C   For each batch (1–3 tasks), in one session:
+      C1  Plan the batch (plan mode)   → assumptions, questions, files, tests → owner approves
+      C2  Build (default mode)         → owner sees each diff; tests written and passing
+      C3  code-reviewer subagent       → findings report saved in docs/reviews/
+      C4  Resolve findings with owner  → approved fixes applied, tests green
+      C5  Close batch                  → tick tasks, notes, PROGRESS.md, commit, explanation
+D   Close section → full suite green → deploy → live check → drift-checker → PROGRESS.md ✅ → explanation
 ```
 
 ---
@@ -59,6 +62,8 @@ D   Close section       → full suite green → deploy → live check → PROGR
 | 12 | A | `docs/sections/12-frontend.md` | 20 |
 | 13 | A | `docs/sections/13-polish.md` | 19.5, 28, 29 |
 
+Review reports are saved under `docs/reviews/section-NN/` and committed (they are part of the evidence of how the project was built).
+
 ---
 
 ## 3. Rules for planning a section (both tracks)
@@ -75,144 +80,142 @@ D   Close section       → full suite green → deploy → live check → PROGR
 - It **references** the master plan; it never re-specifies it, so the two cannot drift apart. (Track B designs add *how* to build — files, interfaces, test cases, edge cases — not new product decisions.)
 - Decisions in master plan §26 are fixed. If planning shows the master plan is wrong or incomplete: stop, ask the owner, update the plan, log it in `PROGRESS.md`.
 - Questions for the owner are asked **before** approval, not during coding.
-- The file ends with the task and batch tables from the template in §7.
+- The file ends with the task and batch tables from the template in §8.
+
+**Track B drafting (B1)** works one part at a time and pauses for the owner after each: scope → files and modules → interfaces and data flow → edge cases and failure modes → test cases → tasks and batches. Before finishing, the main session compares the design with `docs/BRIEF.md` and the master plan and lists every mismatch for the owner to decide; it never fixes one silently.
 
 ---
 
-## 4. Rules for building a batch (both tracks)
+## 4. The batch loop (both tracks)
 
-| egm-lite gate | Rule |
-|---|---|
-| Critique / assumptions | Any assumption not covered by the master plan, the section file or `BRIEF.md` → **ask the owner**, don't guess |
-| Checklist + spec review | **Track A:** accept the spec review if egm-lite recommends it. **Track B:** the design was already reviewed — skip the spec review unless the batch changes the reviewed design |
-| Execution | Tests for the batch are written and pass (unit; integration where Postgres / Redis are touched) |
-| Goldfish code review | Always run. Every finding is shown to the owner with a recommendation (fix, or contest with evidence). Nothing is silently ignored. Nothing contradicting `docs/BRIEF.md` is accepted |
-
-`egm_lite_checklist.md` is scratch (overwritten each run, listed in `.gitignore`). The permanent record is the section file.
+| Step | Mode | Rule |
+|---|---|---|
+| **C1 Plan the batch** | Plan mode | List: assumptions (each marked "covered by plan §…" or "**question for owner**"), files to create or change, tests to write, and anything that differs from the section file. Any assumption not covered by the master plan, the section file or `BRIEF.md` → **ask the owner**. Wait for approval |
+| **C2 Build** | Default mode (owner sees each diff) | Implement exactly the approved plan. Write the batch's tests (unit; integration where Postgres / Redis are touched). Run them until green. If something must deviate from the plan, stop and ask |
+| **C3 Code review** | — | Invoke the `code-reviewer` subagent (rules in §5). Save its report verbatim to `docs/reviews/section-NN/BN-code-review.md` |
+| **C4 Resolve** | Default mode | Show the owner every finding with a recommendation (fix / reject, one line why). Nothing is silently ignored. Nothing contradicting `docs/BRIEF.md` or reopening a §26 decision is accepted — flag those for the owner. Apply approved fixes, re-run the tests. If the fixes were substantial (new logic, not just small corrections), run C3 once more |
+| **C5 Close** | Default mode | See "Closing a batch" below |
 
 **Closing a batch:**
 1. Tick the batch's tasks in the section file, one line per task (what was built, test names).
-2. One line per review finding accepted or rejected.
+2. One line per review finding accepted or rejected, in the section file's Notes.
 3. Update `docs/PROGRESS.md`.
 4. Full test suite green.
-5. Commit (Conventional Commits: `feat(orders): …`, `test(dispatch): …`).
+5. Commit (Conventional Commits: `feat(orders): …`, `test(dispatch): …`), including the review report.
 6. Explain to the owner in plain language, no analogies: what was built and why; how to run and verify it; 2–3 judge questions with answers.
 
 **Closing a section:**
 1. Full suite green (unit, integration, race tests where they exist).
 2. Deploy to Railway; run the live smoke check.
-3. Mark the section ✅ in `docs/PROGRESS.md`; set the next section as current.
-4. Full-section explanation for the owner (what was added, key decisions, judge questions).
-5. High-risk sections (4, 5, 7): write or update the ADR in `docs/adr/` and the matching part of `docs/walkthrough.md`.
+3. Run the `drift-checker` subagent; save the report to `docs/reviews/section-NN/drift.md`; fix or log every item with the owner.
+4. Mark the section ✅ in `docs/PROGRESS.md`; set the next section as current.
+5. Full-section explanation for the owner (what was added, key decisions, judge questions).
+6. High-risk sections (4, 5, 7): write or update the ADR in `docs/adr/` and the matching part of `docs/walkthrough.md`.
 
 ---
 
-## 5. Session hygiene
+## 5. Rules for reviewer subagents (keep the Goldfish fresh)
+
+- When invoking a reviewer, pass **only** what its definition lists: the mode and file path (`design-reviewer`), the section file and batch id (`code-reviewer`). **Never** pass a summary of the main session's reasoning, the intended answer, or "known issues to ignore". A reviewer that is told what to think is no longer independent.
+- Reviewers never edit files. The main session saves each report **verbatim**, then resolves it with the owner.
+- The two `design-reviewer` runs (comprehension and critic) are started in parallel and do not see each other's reports.
+- Reviewer findings are suggestions; the owner decides.
+- If a reviewer subagent cannot be started, stop and tell the owner. Do not review in the main session instead — that would not be a fresh review.
+
+---
+
+## 6. Session hygiene
 
 - **Start every section in a fresh session** (`/clear`). Everything needed is in files.
-- **Track B: run B1 → B2 → B3 in the same session.** `egm-resolve` must run in the session that wrote the draft, because that session knows the reasons behind each choice.
-- After the section plan is approved, `/clear` again before the first batch. Batches can each start fresh.
-- **End every session** by updating `docs/PROGRESS.md` (prompt P8).
+- **Track B: run B1 → B4 in one session**, because resolving findings needs the context of whoever wrote the design.
+- **Each batch runs C1 → C5 in one session**, then `/clear` before the next batch.
+- **End every session** by updating `docs/PROGRESS.md` (prompt P9).
 
 ---
 
-## 6. Prompts (copy and paste)
+## 7. Prompts (copy and paste)
 
 Replace only the values in `<angle brackets>`. Section numbers, file names and plan § are in §2.
 
-### P1 — Start a Track A section (Sections 1, 2, 3, 12, 13; plan mode on: Shift+Tab)
-
-Ready-to-use versions:
+### P1 — Start a Track A section (plan mode on: Shift+Tab)
 
 **Section 1**
 ```text
-Start Section 1 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §5, §6, §7, §10.1–10.2, §23–25. Write docs/sections/01-foundations.md using the template in WORKFLOW.md §7, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
+Start Section 1 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §5, §6, §7, §10.1–10.2, §23–25. Write docs/sections/01-foundations.md using the template in WORKFLOW.md §8, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
 ```
 
 **Section 2**
 ```text
-Start Section 2 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §8. Write docs/sections/02-database-schema.md using the template in WORKFLOW.md §7, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
+Start Section 2 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §8. Write docs/sections/02-database-schema.md using the template in WORKFLOW.md §8, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
 ```
 
 **Section 3**
 ```text
-Start Section 3 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, docs/BRIEF.md, and master plan §4, §11.1–11.2, §11.11, §17.1–17.2. Write docs/sections/03-auth-eval.md using the template in WORKFLOW.md §7, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
+Start Section 3 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, docs/BRIEF.md, and master plan §4, §11.1–11.2, §11.11, §17.1–17.2. Write docs/sections/03-auth-eval.md using the template in WORKFLOW.md §8, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
 ```
 
 **Section 12**
 ```text
-Start Section 12 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §20. Write docs/sections/12-frontend.md using the template in WORKFLOW.md §7, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
+Start Section 12 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §20. Write docs/sections/12-frontend.md using the template in WORKFLOW.md §8, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
 ```
 
 **Section 13**
 ```text
-Start Section 13 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §19.5, §28, §29. Write docs/sections/13-polish.md using the template in WORKFLOW.md §7, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
+Start Section 13 (Track A) following docs/WORKFLOW.md. Read CLAUDE.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §19.5, §28, §29. Write docs/sections/13-polish.md using the template in WORKFLOW.md §8, with tasks and batches following the rules in §3. Ask me anything unclear before finishing. Don't write code.
 ```
 
-### P2 — Draft a Track B section (Sections 4–11; plan mode off)
-
-Generic form:
-```text
-/egm:egm-draft Write the implementation design for Section <N> (<Name>) and save it as docs/sections/<NN-name>.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan <plan §>. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
-```
-
-Ready-to-use versions:
+### P2 — Draft a Track B section (plan mode off)
 
 **Section 4**
 ```text
-/egm:egm-draft Write the implementation design for Section 4 (Orders & state machine) and save it as docs/sections/04-orders.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §9, §10.5–10.6, §11.3–11.5. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 4 (Orders & state machine) following docs/WORKFLOW.md step B1, and save it as docs/sections/04-orders.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §9, §10.5–10.6, §11.3–11.5. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 5**
 ```text
-/egm:egm-draft Write the implementation design for Section 5 (Payments) and save it as docs/sections/05-payments.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §15, §11.10, §11.14. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 5 (Payments) following docs/WORKFLOW.md step B1, and save it as docs/sections/05-payments.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §15, §11.10, §11.14. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 6**
 ```text
-/egm:egm-draft Write the implementation design for Section 6 (Rider locations) and save it as docs/sections/06-locations.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §13, §11.7. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 6 (Rider locations) following docs/WORKFLOW.md step B1, and save it as docs/sections/06-locations.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §13, §11.7. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 7**
 ```text
-/egm:egm-draft Write the implementation design for Section 7 (Dispatch) and save it as docs/sections/07-dispatch.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §12, §11.8–11.9, §21. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases including all race tests in §21. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 7 (Dispatch) following docs/WORKFLOW.md step B1, and save it as docs/sections/07-dispatch.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §12, §11.8–11.9, §21. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. The test cases must include every race test in master plan §21. Don't write code.
 ```
 
 **Section 8**
 ```text
-/egm:egm-draft Write the implementation design for Section 8 (Live tracking & ETA) and save it as docs/sections/08-tracking-eta.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §14, §11.6. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 8 (Live tracking & ETA) following docs/WORKFLOW.md step B1, and save it as docs/sections/08-tracking-eta.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §14, §11.6. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 9**
 ```text
-/egm:egm-draft Write the implementation design for Section 9 (AI support) and save it as docs/sections/09-ai-support.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §16, §11.12. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 9 (AI support) following docs/WORKFLOW.md step B1, and save it as docs/sections/09-ai-support.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §16, §11.12. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 10**
 ```text
-/egm:egm-draft Write the implementation design for Section 10 (Simulator, load test & audit) and save it as docs/sections/10-simulator-audit.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §19.1–19.3, §22, §11.13, §1.4. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 10 (Simulator, load test & audit) following docs/WORKFLOW.md step B1, and save it as docs/sections/10-simulator-audit.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §19.1–19.3, §22, §11.13, §1.4. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Don't write code.
 ```
 
 **Section 11**
 ```text
-/egm:egm-draft Write the implementation design for Section 11 (Bonus: rate limiting, batching, surge) and save it as docs/sections/11-bonus.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §7, and master plan §17.4, §18, §12. Build order is rate limiting → batching → surge. The master plan and its decisions (§26) are fixed — don't reopen them; ask me if anything is missing or unclear. The design must cover: files and modules, interfaces, migrations, data flow, edge cases, and the test cases. It must end with the task and batch tables from WORKFLOW.md §7, following the batching rules in §3.
+Write the implementation design for Section 11 (Bonus: rate limiting, batching, surge) following docs/WORKFLOW.md step B1, and save it as docs/sections/11-bonus.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §17.4, §18, §12. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Build order is rate limiting → batching → surge; include the migrations. Don't write code.
 ```
 
 ### P3 — Review a Track B design (same session as P2)
 
 ```text
-/egm:egm-review docs/sections/<NN-name>.md
+Run docs/WORKFLOW.md step B2 for docs/sections/<NN-name>.md: invoke the design-reviewer subagent twice in parallel, once with mode comprehension and once with mode critic, passing only the mode and the path. Save the reports verbatim to docs/reviews/section-<NN>/design-comprehension.md and docs/reviews/section-<NN>/design-critic.md.
 ```
-Choose **stop after each stage** when asked.
 
-### P4 — Resolve the review findings (same session as P2)
+### P4 — Resolve design findings (same session as P2)
 
 ```text
-/egm:egm-resolve
-```
-Then, before accepting fixes:
-```text
-Before applying any fix: list each finding with your recommendation (accept / reject, one line why). Reject anything that contradicts docs/BRIEF.md or reopens a decision in master plan §26 — flag those for me instead. Apply only what I approve, and record each accepted or rejected finding in the Notes section of the section file.
+Run docs/WORKFLOW.md step B3: list every finding from both design reports with your recommendation (accept / reject, one line why). Flag anything that contradicts docs/BRIEF.md or reopens a decision in master plan §26 instead of accepting it. Apply only what I approve, and record each accepted or rejected finding in the Notes section of docs/sections/<NN-name>.md.
 ```
 
 ### P5 — Approve the section plan (both tracks)
@@ -222,48 +225,55 @@ I approve docs/sections/<NN-name>.md. Set its status to "in progress", update do
 ```
 Then `/clear`.
 
-### P6 — Build a batch (both tracks)
+### P6 — Plan a batch (step C1; plan mode on)
 
-**Track A:**
 ```text
-/egm:egm-lite Implement batch <BN> from docs/sections/<NN-name>.md (tasks <N.x–N.y>), following CLAUDE.md, docs/WORKFLOW.md §4 and the master plan sections referenced in the section file.
+Plan batch <BN> of docs/sections/<NN-name>.md (tasks <N.x–N.y>) following docs/WORKFLOW.md §4 step C1. Read CLAUDE.md and the master plan sections the tasks reference. List assumptions (each marked "covered by plan §…" or "question for owner"), files to create or change, tests to write, and anything that differs from the section file. Ask your questions, then wait for my approval.
 ```
 
-**Track B:**
+### P7 — Build, review and resolve a batch (steps C2–C4; plan mode off, default mode)
+
 ```text
-/egm:egm-lite Implement batch <BN> from docs/sections/<NN-name>.md (tasks <N.x–N.y>), following CLAUDE.md, docs/WORKFLOW.md §4 and the master plan sections referenced in the section file. The section design has already passed a full Goldfish review: skip the spec review unless this batch changes the reviewed design.
+Build batch <BN> exactly as approved, following docs/WORKFLOW.md §4 steps C2–C4. Write and run the tests until green. Then invoke the code-reviewer subagent with only section_file docs/sections/<NN-name>.md and batch <BN>, save its report verbatim to docs/reviews/section-<NN>/<BN>-code-review.md, and list every finding for me with your recommendation. Apply only the fixes I approve.
 ```
 
-### P7 — Close a batch
+### P8 — Close a batch (step C5)
 
 ```text
 Close batch <BN> of Section <N> following docs/WORKFLOW.md §4 "Closing a batch".
 ```
+Then `/clear`.
 
-### P8 — End a work session (always)
+### P9 — End a work session (always)
 
 ```text
 Update docs/PROGRESS.md with where we stopped, what's next, and any open questions.
 ```
 
-### P9 — Close a section
+### P10 — Close a section
 
 ```text
 Close Section <N> following docs/WORKFLOW.md §4 "Closing a section".
 ```
 
-### P10 — Unsure about a review finding
+### P11 — Final drift check (before submission)
 
-Copy the finding and bring it to the claude.ai chat, or ask:
+```text
+Invoke the drift-checker subagent for the whole repository and save its report verbatim to docs/reviews/final-drift.md. Then list every item with your recommendation (fix doc / fix code / accept), and apply only what I approve.
+```
+
+### P12 — Unsure about a review finding
+
+Bring it to the claude.ai chat, or ask:
 ```text
 Explain this review finding to me in plain language: what the problem is, what happens if we ignore it, and what fixing it costs. <paste finding>
 ```
 
 ---
 
-## 7. Section file template
+## 8. Section file template
 
-Track A writes this in plan mode. Track B's `egm-draft` design may use its own structure, but must end with the **Tasks** and **Batches** tables and include the **Definition of done** and **Notes** sections.
+Track A writes this in plan mode. Track B's design may add its own parts (files and modules, interfaces, data flow, edge cases, test cases), but must end with the **Tasks** and **Batches** tables and include the **Definition of done** and **Notes** sections.
 
 ```markdown
 # Section N — <Name>
@@ -291,7 +301,9 @@ One or two sentences: what exists when this section is done.
 
 ## Definition of done
 - [ ] All batch tests green, full suite green
+- [ ] Code review report saved and resolved for every batch
 - [ ] Deployed; live check passed
+- [ ] Drift check run and resolved
 - [ ] PROGRESS.md updated
 - [ ] Owner given explanation + judge questions
 - [ ] (High-risk sections) ADR and walkthrough notes written

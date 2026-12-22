@@ -1,0 +1,130 @@
+# Section 1 — Foundations
+
+**Track:** A   **Risk:** low
+**Master plan sections:** §5, §6, §7, §10.1–10.2, §23, §24, §25 (plus §17.3 headers and CORS, §11.14 platform endpoints)
+**Status:** in progress
+
+## Goal
+
+A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connects to Postgres and Redis, and has the shared error format, logging, `/docs`, health checks and metrics. It is tested in CI and live on Railway. It has no business features yet.
+
+## Questions answered before starting
+
+- Q: The laptop's global npm config points to a company registry. Override it with a project `.npmrc`? → A: Yes. Global config is not touched. (owner, 2026-12-22)
+- Q: Is the repo-only Git identity `Akshit Garg <akshitgarg2412@gmail.com>` correct? → A: Yes. (owner, 2026-12-22)
+- Q: Which Docker engine on this Mac? → A: Colima. Nothing in the repo may depend on it; Windows + WSL2 will use Docker Desktop or Docker Engine. (owner, 2026-12-22)
+- Q: Error codes for 503 and 413? → A: Add `SERVICE_UNAVAILABLE` and `PAYLOAD_TOO_LARGE`. (owner, 2026-12-22)
+- Q: Who sets up Railway? → A: The owner, in the dashboard, following written steps. (owner, 2026-12-22)
+- Q: Which endpoint does Railway check? → A: `/health/live`. Startup fails if Postgres or Redis is unreachable, so a bad deploy is still blocked. (owner, 2026-12-22)
+
+## Implementation choices (approved with this file)
+
+**Versions**
+- NestJS packages stay on major **11**. npm's `latest` is now 12, so versions are set explicitly.
+- TypeScript **5.9.3**, the version NestJS CLI 11 uses. TypeScript 7 is not supported by `ts-jest` or `typescript-eslint`.
+- Docker base image `node:26-bookworm-slim`.
+
+**Supporting packages not named in the master plan**
+
+| Package | Why |
+|---|---|
+| `pg` | Drizzle needs a Postgres driver |
+| `pino`, `pino-http`, `pino-pretty` (dev) | Needed by `nestjs-pino`; readable local logs |
+| `reflect-metadata`, `rxjs` | Required by NestJS |
+| `eslint`, `typescript-eslint`, `prettier` | CI lint step |
+| `ts-jest`, `@nestjs/testing`, `@nestjs/cli`, type packages | Build and tests |
+| `cross-env` | Cross-platform scripts (already in CLAUDE.md) |
+
+`@nestjs/config` is not added: `class-validator` checks the variables and Node loads `.env` itself.
+
+**Behaviour**
+- An incoming `X-Request-Id` is reused only if it is at most 128 characters of letters, digits, `.`, `_` or `-`. Otherwise a new UUID is generated.
+- Malformed JSON → `400 VALIDATION_FAILED` with the message "Request body is not valid JSON." and no `details.fields`. No separate code.
+- Required variables: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (at least 32 characters), `WEBHOOK_SECRET`. All others have defaults or are optional. `EVAL_HOOKS_ENABLED` defaults to `false`.
+
+**Left to later sections**
+
+| Item | Section |
+|---|---|
+| Tables, migrations, and the Railway pre-deploy migration step (§25.3 step 3) | 2 |
+| JWT guards; user id and role in logs | 3 |
+| Raw body for the webhook | 5 |
+| BullMQ, job draining on shutdown | 7 (or the first section that needs a queue) |
+| Closing SSE connections on shutdown | 8 |
+| Domain metrics | With each feature |
+| `apps/web` | 12 |
+
+## Tasks
+
+| ID | Task | Plan § | Files | Test | Risk |
+|---|---|---|---|---|---|
+| 1.1 | Repo setup. `.npmrc` is created **before any install**. npm workspaces, Node 26 pin, LF line endings, ignore rules (`.env`, `.DS_Store`); stop tracking `.DS_Store`. Script that fails if the lockfile contains a non-public registry URL | 6, 7 | `.npmrc`, `.nvmrc`, `.gitattributes`, `.editorconfig`, `.gitignore`, `package.json`, `package-lock.json`, `scripts/check-registry.mjs` | `npm config get registry` in the repo shows npmjs; script passes, and fails on a sample bad lockfile; `git config user.email` is the personal one | low |
+| 1.2 | NestJS 11 skeleton: strict TypeScript, ESLint, Prettier, Jest (unit and integration configs). `argon2` hash/verify check on Node 26 | 6, 7 | `apps/api/{package.json,tsconfig*.json,nest-cli.json,jest*.config.*}`, `apps/api/src/{main,api.module}.ts`, `eslint.config.mjs`, `.prettierrc` | build, lint and typecheck pass; `argon2.spec.ts` | low |
+| 1.3 | Typed configuration for all §24 variables. A missing or invalid variable stops startup with a message naming it, never printing its value | 24 | `apps/api/src/common/config/*`, `.env.example` | `config.spec.ts`: defaults, missing, invalid, number and list parsing, no secret in the message; `.env.example` lists every variable | low |
+| 1.4 | Request id and JSON logs: method, path, status, duration, `request_id`. `access_token` and the `Authorization` header redacted | 10.1, 23 | `apps/api/src/common/{logger,request-id}/*` | `request-id.spec.ts`: generated, reused, unsafe value replaced; `logger.spec.ts`: neither token appears in output | low |
+| 1.5 | Global exception filter, `AppException`, error-code list, global `ValidationPipe` with `details.fields` | 10.1–10.4 | `apps/api/src/common/{errors,filters,pipes}/*` | `error-format.spec.ts` with a test-only controller: validation (nested field path), unknown field stripped, unknown route, malformed JSON → 400 `VALIDATION_FAILED`, large body → 413 `PAYLOAD_TOO_LARGE`, crash → 500 with no stack in the response | medium |
+| 1.6 | Swagger at `/docs` and `/docs-json` with the shared error schema; `helmet`; CORS allow-list | 6, 11.14, 17.3 | `apps/api/src/{bootstrap,swagger}.ts` | `platform.spec.ts`: both docs URLs → 200, security headers present, allowed and refused origins | low |
+| 1.7 | `docker-compose.yml` (Postgres 16, Redis 7 with `noeviction`). Drizzle and ioredis providers; startup fails if either is unreachable; Redis version and eviction policy logged, warning if not `noeviction`. ioredis uses `family: 0` for Railway's private network. Testcontainers setup | 5.3, 6, 25.1, 25.4 | `docker-compose.yml`, `apps/api/src/{database,redis}/*`, `apps/api/test/integration/setup/*` | `providers.int-spec.ts`: query and ping work; wrong URL → clear startup failure within a time limit | medium |
+| 1.8 | `GET /health/live` and `GET /health/ready`. Ready checks both stores with a short timeout and returns 503 `SERVICE_UNAVAILABLE`, naming the failed store | 11.14, 23 | `apps/api/src/health/*` | `health.int-spec.ts`: both up → 200; Redis stopped → ready 503 and live still 200; same for Postgres | low |
+| 1.9 | Process modes: `api`, `worker` (no HTTP server), `all`. Clean shutdown on `SIGTERM`: stop accepting requests, finish open ones, close Postgres and Redis. Each process logs one startup line: role, `eval_hooks_enabled`, and `webhook_secret_sha256` (first 8 characters of the secret's SHA-256 hash), which shows the right value reached the process without printing a secret | 5.2, 25.3 | `apps/api/src/{main,worker.module}.ts` | `process-role.int-spec.ts` starts the built app as a child process: `worker` opens no port and stays running; each mode exits with code 0 on SIGTERM; an open request completes; the startup line shows the flag and hash, and never the secret itself | medium |
+| 1.10 | `GET /metrics`: Node process metrics and request duration by route **template** (not the raw URL); optional `METRICS_TOKEN` | 11.14, 23, 24 | `apps/api/src/common/metrics/*` | `metrics.spec.ts`: histogram present, ids do not create new labels, wrong token → 401 when a token is set | low |
+| 1.11 | Multi-stage Dockerfile: production dependencies only, non-root user, starts `node` directly so it receives `SIGTERM` | 6, 25 | `Dockerfile`, `.dockerignore` | Image starts as `api` and `worker` against compose; `/health/ready` → 200; `argon2` loads inside the image; no `.env` in the image | medium |
+| 1.12 | GitHub Actions on push to `main` and on PRs: registry check → lint → typecheck → unit → integration → image build. `npm audit` (report only). Dependabot ignores **major** version updates for `@nestjs/*` and `typescript` (minor and patch updates still arrive), so it cannot propose NestJS 12 or TypeScript 6/7 | 6, 17.3 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Workflow green on GitHub; `dependabot.yml` has both `ignore` rules with `version-update:semver-major` | low |
+| 1.13 | First Railway deploy. Written dashboard steps, smoke script for the live URL, README start (local setup for macOS and Windows + WSL2, CI badge). The macOS setup documents what Testcontainers needs with Colima (see below) | 25 | `docs/deployment.md`, `scripts/smoke.mjs`, `README.md` | Live checks listed below; `docs/deployment.md` contains the uptime-monitor note; searching the repo for "colima" finds it only in `README.md` and `docs/` | medium |
+
+## Batches
+
+- [ ] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
+- [ ] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
+- [ ] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
+- [ ] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
+- [ ] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
+- [ ] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
+
+## Testcontainers with Colima (README, macOS only)
+
+Set in the developer's own shell, never in the repo:
+
+```bash
+export DOCKER_HOST=unix://${HOME}/.colima/default/docker.sock
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+export NODE_OPTIONS=--dns-result-order=ipv4first   # only if connections are refused: Colima has no IPv6
+```
+
+The README also says that Colima can take a few seconds to forward a new container's port.
+
+**Rule:** no code, test, npm script, `.env.example`, compose file or CI file mentions or depends on Colima. The test setup waits for both the port and the ready log message, which is correct on every Docker engine. CI runs the same tests on plain Docker, which proves it.
+
+## Railway setup (B6; full steps go in `docs/deployment.md`)
+
+- One project in **Singapore**, the closest listed region to India: Postgres 16, Redis 7, and services `api` and `worker`, both built from the GitHub repo's Dockerfile.
+- Settings are entered in the dashboard. Railway's config files (`railway.json`) are deprecated, so none are added.
+- `api`: `PROCESS_ROLE=api`, health check `/health/live`, public HTTPS domain. `worker`: `PROCESS_ROLE=worker`, no public domain, no HTTP health check.
+- Both: "Wait for CI" on, 30 s draining time so `SIGTERM` can finish, sleeping when idle off, restart policy "always".
+- Usage **email alert** only; no hard limit, because that could stop the services during judging. Hobby is $5/month including $5 of usage; confirm the price at signup.
+- **Set on both `api` and `worker`, exactly:** `EVAL_HOOKS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test` (no quotes, no spaces). This secret is public in the brief, so it may appear in the docs.
+- All other secrets, such as `JWT_SECRET`, are typed into Railway by the owner only, never pasted into chat or committed, and must be the same on both services.
+- `docs/deployment.md` states: Railway checks only `/health/live`, so it does **not** notice a Postgres or Redis outage. The external uptime monitor must therefore check `/health/ready`, and alert on any response other than 200. (The monitor is switched on for judging, master plan §29.)
+- Pushing to GitHub happens only after the owner agrees, using the personal GitHub account.
+
+**Live checks**
+- `scripts/smoke.mjs` passes against the live URL (`/health/live`, `/health/ready`, `/docs`, `/docs-json`, unknown route returns the standard error with a request id).
+- `EVAL_HOOKS_ENABLED` and `WEBHOOK_SECRET` verified on **both** services: in each service's Variables tab, and in each service's startup log line, which must show `eval_hooks_enabled: true` and `webhook_secret_sha256: 3842e289`. The endpoints that use them are checked live when they exist: `/api/eval/actors` in Section 3, signed webhooks in Section 5.
+- `worker` logs show it started and stays running.
+- Logs show Redis 7 with `noeviction`; the Postgres version is 16.
+- A redeploy shows a clean shutdown in the logs.
+
+## Definition of done
+
+- [ ] All batch tests green, full suite green
+- [ ] Code review report saved in `docs/reviews/section-01/` and resolved for every batch
+- [ ] CI green on `main`
+- [ ] Deployed; live check passed
+- [ ] Drift check run (`docs/reviews/section-01/drift.md`) and resolved
+- [ ] `CLAUDE.md` Commands section filled in
+- [ ] PROGRESS.md updated, with the live URL
+- [ ] Owner given explanation + judge questions
+
+## Notes and review findings
+
+(One line per completed task and per review finding accepted / rejected, with date.)
