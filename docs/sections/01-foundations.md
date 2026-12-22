@@ -23,6 +23,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - Q: (B3) What does `/health/ready` return? → A: The status of each store (`checks`), in both the 200 and the 503 response. (owner, 2026-12-22)
 - Q: (B3) Time limits for later queries? → A: Postgres 10 s, Redis 5 s, fixed in code. Postgres also cancels a query itself after 8 s (review finding 1). (owner, 2026-12-22)
 - Q: (B3) Who sets up Docker on this Mac? → A: The owner, with Claude's help. The project uses its own Docker config folder through `DOCKER_CONFIG`; nothing in the code refers to it. (owner, 2026-12-22)
+- Q: (B4) What if an open request never finishes after `SIGTERM`? → A: After 15 s the app logs an error and exits with code 1. (owner, 2026-12-22)
 
 ## Implementation choices (approved with this file)
 
@@ -84,7 +85,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - [x] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
 - [x] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
 - [x] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
-- [ ] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
+- [x] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
 - [ ] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
 - [ ] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
@@ -166,3 +167,14 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Review finding 2 (a Redis command that timed out during an outage was still sent after the reconnect): accepted, reproduced and fixed with `enableOfflineQueue: false`. Test added.
 - Review finding 3 (`/health/ready` reports Postgres as down when all 10 connections are busy for more than 2 s): no code change. In Section 7, choose the pool size together with `WORKER_CONCURRENCY` (default 20).
 - For B6: the README explains the optional `DOCKER_CONFIG` folder and `docker compose up -d --wait`.
+
+**B4 (2026-12-22)**
+- ✅ 1.9 Roles `api`, `worker` and `all`; clean shutdown on `SIGTERM` and Ctrl+C with a 15 s limit; one startup line with role, eval flag and secret hash. Tests: `process-role.int-spec.ts` (starts the built app as a child process).
+- ✅ 1.10 `GET /metrics`: process metrics and request duration by route template, optional `METRICS_TOKEN` as a Bearer token. Tests: `metrics.spec.ts`.
+- Deviation: new `app.module.ts` sets up configuration, logger and stores once for every role. Two copies would close the same Postgres pool twice in `all`.
+- Deviation: `npm run test:integration` builds the app first and replaces `dist`. Don't run it while `npm run dev` is running.
+- Review finding 1 (requests whose client gave up were not measured): accepted. They are counted with the status `aborted`. Test added.
+- Review finding 2 (shutdown waited about 5 s for an unused connection, which could exceed the 15 s limit): accepted. `Connection: close` is now decided when the response is sent. Test added.
+- Review finding 3 (`prom-client` is deprecated): accepted. Replaced by its successor `@prometheus-io/client`; master plan §6 updated.
+- For B6: decide whether to set `METRICS_TOKEN` on Railway. The 30 s draining time is required: Railway's default is 0 s.
+- For later: Section 3 keeps `/metrics` and `/health/*` outside the JWT guard. Section 7 decides how the metrics of a separate worker are exposed, because it has no port, and finishes running jobs within 15 s. Section 8 closes SSE streams at shutdown and keeps them out of the request-duration histogram.

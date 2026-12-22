@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import { Stores } from '../../src/api.module';
+import { Stores } from '../../src/app.module';
 import { Database } from '../../src/database/connect-database';
 
 type Answer = () => Promise<unknown>;

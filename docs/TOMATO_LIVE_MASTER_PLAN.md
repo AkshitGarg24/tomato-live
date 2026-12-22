@@ -401,7 +401,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Auth | `@nestjs/jwt`, custom guards, **argon2id** password hashing | Simple, explainable |
 | Rate limiting | `@nestjs/throttler` with Redis storage | Bonus feature; shared across instances |
 | Logging | `nestjs-pino` (JSON, request id, no tokens or query strings) | Structured logs |
-| Metrics | `prom-client` → `/metrics` | Standard format; same numbers feed `/api/admin/stats` |
+| Metrics | `@prometheus-io/client` → `/metrics` | Standard format; same numbers feed `/api/admin/stats` |
 | Security headers | `helmet`, CORS allow-list | |
 | AI | OpenAI SDK, tool calling; model set by `OPENAI_MODEL` | Provider chosen by the team |
 | Tests | Jest + Supertest + **Testcontainers** (real Postgres and Redis in Docker) | Race tests must use real databases |

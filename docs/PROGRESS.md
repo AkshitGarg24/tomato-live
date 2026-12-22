@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B3 done, B4–B6 left; **B3 is not committed yet**; next: commit B3, then B4)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B4 done, B5–B6 left; **B4 is not committed yet**; next: commit B4, then B5)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 changes in the change log
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-22
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 ## Change log
 
+- **2026-12-22 — Metrics library:** §6 now names `@prometheus-io/client`. npm marks `prom-client` as deprecated and replaced by it (B4 review finding 3).
 - **2026-12-22 — No tokens in URLs (D34)** and two small error-format additions, decided while planning batch B2:
   - §6, §10.1, §11.6, §14.1, §17.3, §26: `?access_token=` removed. The SSE stream takes the token only from the `Authorization` header, because URLs are stored in browser history and platform logs. The brief does not mention a token in the URL. Section 12: the frontend reads the stream with `fetch` and handles reconnecting. Section 8: `/docs` and the README state how `/track` authenticates.
   - §10.3–10.4: added `UNSUPPORTED_MEDIA_TYPE` (415).
@@ -111,8 +112,13 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
+- 2026-12-22: Section 1 batch B4 done (tasks 1.9–1.10: process roles, clean shutdown, metrics). Review: three minor findings, all fixed. Report: `docs/reviews/section-01/B4-code-review.md`.
+  - **Stopped at:** B4 closed, but **not committed**, at the owner's instruction. 95 API unit tests, 26 integration tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
+  - **Next:** the owner decides when to commit B4. Then `/clear` and P6 for B5 (tasks 1.11–1.12: Docker image, CI).
+  - **Remember later:** see the B4 notes in the section file (B6, Sections 3, 7 and 8).
+  - **Open questions:** `CLAUDE.md` still names `prom-client` in its stack list; the owner decides whether to update that line.
 - 2026-12-22: Section 1 batch B3 done (tasks 1.7–1.8: Postgres and Redis connections, health checks). Review: one major and two minor findings; two fixed with tests, one noted for Section 7. Report: `docs/reviews/section-01/B3-code-review.md`.
-  - **Stopped at:** B3 closed, but **not committed**, at the owner's instruction. 85 API unit tests, 16 integration tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
+  - **Stopped at:** B3 closed; committed later as `fa48bdc`. 85 API unit tests, 16 integration tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
   - **Next:** the owner decides when to commit B3 (code, tests, review report and these documents). Then `/clear` and P6 for B4 (tasks 1.9–1.10: process modes, clean shutdown, metrics).
   - **Before B4:** Colima must be running (`colima start` from inside the repo, after each Mac restart). Start Claude Code from a new terminal inside the repo, so that the reviewer subagent also gets the project's Docker settings.
   - **To check by hand:** `npm run dev` with the local databases (so far only the built app was run by hand), and `/docs` in Chrome.

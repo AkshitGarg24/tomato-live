@@ -6,8 +6,10 @@ import { AppConfig } from './common/config/app-config';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
 import { jsonParseError } from './common/filters/json-parse-error.middleware';
 import { httpLogger } from './common/logger/logger';
+import { HttpMetrics } from './common/metrics/http-metrics';
 import { createValidationPipe } from './common/pipes/validation.pipe';
 import { REQUEST_ID_HEADER, requestId } from './common/request-id/request-id.middleware';
+import { closeConnectionsOnShutdown } from './common/shutdown/shutdown';
 import { setupSwagger } from './swagger';
 
 /**
@@ -21,6 +23,8 @@ export function configureApp(app: NestExpressApplication, logger: Logger): void 
   app.useLogger(app.get(NestLogger));
   app.use(requestId);
   app.use(httpLogger(logger));
+  app.use(app.get(HttpMetrics).measure);
+  app.use(closeConnectionsOnShutdown(app.getHttpServer()));
   app.use(helmet());
   app.enableCors({ origin: config.CORS_ORIGINS, exposedHeaders: [REQUEST_ID_HEADER] });
   app.useBodyParser('json', { limit: '100kb' });

@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Type } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { ApiModule, Stores } from '../../src/api.module';
+import { AppModule, Stores } from '../../src/app.module';
 import { configureApp } from '../../src/bootstrap';
 import { loadConfig } from '../../src/common/config/load-config';
 import { createLogger } from '../../src/common/logger/logger';
@@ -35,7 +35,7 @@ export async function createTestApp(
   const logger = createLogger({ write: (line) => void logLines.push(line) });
 
   const testingModule = await Test.createTestingModule({
-    imports: [ApiModule.forRoot(config, logger, stores)],
+    imports: [AppModule.forRoot(config, logger, stores)],
     controllers,
   }).compile();
   const app = testingModule.createNestApplication<NestExpressApplication>();
