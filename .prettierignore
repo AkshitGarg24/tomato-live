@@ -1,0 +1,9 @@
+# Documents are edited by hand; docs/BRIEF.md must never change.
+docs/
+CLAUDE.md
+.claude/
+
+node_modules/
+dist/
+coverage/
+package-lock.json

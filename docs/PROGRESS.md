@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; next: batch B1, coding not started)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; B1 done; next: batch B2)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check)
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-22
@@ -107,6 +107,7 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
+- 2026-12-22: Section 1 batch B1 done (tasks 1.1–1.3: repo setup, NestJS skeleton, configuration). Review: two minor findings, both accepted; `NODE_ENV=production` must be set in B5 (Docker image) and B6 (Railway). No open questions. Next: `/clear`, then P6 for B2 (tasks 1.4–1.6). Before B3: install Colima.
 - 2026-12-22: Workflow v3 (reviewer subagents instead of the plugin). Next: prompt P5 for Section 1 (set "in progress", commit), then `/clear` and P6 for B1. Before B3: install Colima.
 - 2026-12-22: Section 1 plan written and reviewed with the owner.
 - 2026-12-22: Workflow v2 (Track A / Track B). Next: Section 1 (Track A), prompt P1.

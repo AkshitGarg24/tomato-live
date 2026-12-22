@@ -16,6 +16,9 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - Q: Error codes for 503 and 413? → A: Add `SERVICE_UNAVAILABLE` and `PAYLOAD_TOO_LARGE`. (owner, 2026-12-22)
 - Q: Who sets up Railway? → A: The owner, in the dashboard, following written steps. (owner, 2026-12-22)
 - Q: Which endpoint does Railway check? → A: `/health/live`. Startup fails if Postgres or Redis is unreachable, so a bad deploy is still blocked. (owner, 2026-12-22)
+- Q: `JWT_SECRET` in `.env.example`? → A: A working placeholder for local use; startup fails if it is used with `NODE_ENV=production`. (owner, 2026-12-22)
+- Q: `EVAL_HOOKS_ENABLED` in `.env.example`? → A: `true`. When the variable is not set, it is still `false`. (owner, 2026-12-22)
+- Q: Default `PROCESS_ROLE`? → A: `all`. (owner, 2026-12-22)
 
 ## Implementation choices (approved with this file)
 
@@ -68,13 +71,13 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 | 1.8 | `GET /health/live` and `GET /health/ready`. Ready checks both stores with a short timeout and returns 503 `SERVICE_UNAVAILABLE`, naming the failed store | 11.14, 23 | `apps/api/src/health/*` | `health.int-spec.ts`: both up → 200; Redis stopped → ready 503 and live still 200; same for Postgres | low |
 | 1.9 | Process modes: `api`, `worker` (no HTTP server), `all`. Clean shutdown on `SIGTERM`: stop accepting requests, finish open ones, close Postgres and Redis. Each process logs one startup line: role, `eval_hooks_enabled`, and `webhook_secret_sha256` (first 8 characters of the secret's SHA-256 hash), which shows the right value reached the process without printing a secret | 5.2, 25.3 | `apps/api/src/{main,worker.module}.ts` | `process-role.int-spec.ts` starts the built app as a child process: `worker` opens no port and stays running; each mode exits with code 0 on SIGTERM; an open request completes; the startup line shows the flag and hash, and never the secret itself | medium |
 | 1.10 | `GET /metrics`: Node process metrics and request duration by route **template** (not the raw URL); optional `METRICS_TOKEN` | 11.14, 23, 24 | `apps/api/src/common/metrics/*` | `metrics.spec.ts`: histogram present, ids do not create new labels, wrong token → 401 when a token is set | low |
-| 1.11 | Multi-stage Dockerfile: production dependencies only, non-root user, starts `node` directly so it receives `SIGTERM` | 6, 25 | `Dockerfile`, `.dockerignore` | Image starts as `api` and `worker` against compose; `/health/ready` → 200; `argon2` loads inside the image; no `.env` in the image | medium |
+| 1.11 | Multi-stage Dockerfile: production dependencies only, non-root user, sets `NODE_ENV=production`, starts `node` directly so it receives `SIGTERM` | 6, 25 | `Dockerfile`, `.dockerignore` | Image starts as `api` and `worker` against compose; `/health/ready` → 200; `argon2` loads inside the image; no `.env` in the image | medium |
 | 1.12 | GitHub Actions on push to `main` and on PRs: registry check → lint → typecheck → unit → integration → image build. `npm audit` (report only). Dependabot ignores **major** version updates for `@nestjs/*` and `typescript` (minor and patch updates still arrive), so it cannot propose NestJS 12 or TypeScript 6/7 | 6, 17.3 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Workflow green on GitHub; `dependabot.yml` has both `ignore` rules with `version-update:semver-major` | low |
 | 1.13 | First Railway deploy. Written dashboard steps, smoke script for the live URL, README start (local setup for macOS and Windows + WSL2, CI badge). The macOS setup documents what Testcontainers needs with Colima (see below) | 25 | `docs/deployment.md`, `scripts/smoke.mjs`, `README.md` | Live checks listed below; `docs/deployment.md` contains the uptime-monitor note; searching the repo for "colima" finds it only in `README.md` and `docs/` | medium |
 
 ## Batches
 
-- [ ] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
+- [x] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
 - [ ] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
 - [ ] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
 - [ ] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
@@ -103,6 +106,7 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Both: "Wait for CI" on, 30 s draining time so `SIGTERM` can finish, sleeping when idle off, restart policy "always".
 - Usage **email alert** only; no hard limit, because that could stop the services during judging. Hobby is $5/month including $5 of usage; confirm the price at signup.
 - **Set on both `api` and `worker`, exactly:** `EVAL_HOOKS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test` (no quotes, no spaces). This secret is public in the brief, so it may appear in the docs.
+- Also set on both: `NODE_ENV=production`. Without it the app assumes `development` and would accept the public `JWT_SECRET` placeholder. The Docker image sets it too (task 1.11).
 - All other secrets, such as `JWT_SECRET`, are typed into Railway by the owner only, never pasted into chat or committed, and must be the same on both services.
 - `docs/deployment.md` states: Railway checks only `/health/live`, so it does **not** notice a Postgres or Redis outage. The external uptime monitor must therefore check `/health/ready`, and alert on any response other than 200. (The monitor is switched on for judging, master plan §29.)
 - Pushing to GitHub happens only after the owner agrees, using the personal GitHub account.
@@ -128,3 +132,12 @@ The README also says that Colima can take a few seconds to forward a new contain
 ## Notes and review findings
 
 (One line per completed task and per review finding accepted / rejected, with date.)
+
+**B1 (2026-12-22)**
+- ✅ 1.1 Repo setup: public-registry `.npmrc`, npm workspaces, Node 26 pin, line-ending and ignore rules, `.DS_Store` untracked, lockfile check. Tests: `scripts/check-registry.test.mjs`.
+- ✅ 1.2 NestJS 11 skeleton with strict TypeScript, ESLint, Prettier and two Jest configs. Test: `argon2.spec.ts`.
+- ✅ 1.3 `AppConfig` with all 19 variables, checked at startup. Tests: `config.spec.ts`.
+- Deviation: TypeScript 5.9.3 is pinned in the root `package.json` too; otherwise npm installs TypeScript 6 there and ESLint and `ts-jest` use it.
+- Deviation: npm 12 blocks install scripts. `argon2` and `@parcel/watcher` (from Jest) are recorded as denied in `allowScripts`; both work without them.
+- Review finding 1 (`NODE_ENV` can be forgotten on the deployment, so the JWT placeholder would be accepted): accepted. Added to task 1.11 and the Railway setup; to be done in B5 and B6.
+- Review finding 2 (wrong Node version only warns): accepted. `engine-strict=true` in `.npmrc`.
