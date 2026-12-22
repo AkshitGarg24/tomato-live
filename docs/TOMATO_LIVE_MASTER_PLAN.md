@@ -400,7 +400,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Queue + scheduled jobs | **BullMQ** (`@nestjs/bullmq`) | Delayed jobs (offer expiry), repeatable jobs (sweepers — each run executes once even with several workers), retries |
 | Auth | `@nestjs/jwt`, custom guards, **argon2id** password hashing | Simple, explainable |
 | Rate limiting | `@nestjs/throttler` with Redis storage | Bonus feature; shared across instances |
-| Logging | `nestjs-pino` (JSON, request id, `access_token` redacted) | Structured logs |
+| Logging | `nestjs-pino` (JSON, request id, no tokens or query strings) | Structured logs |
 | Metrics | `prom-client` → `/metrics` | Standard format; same numbers feed `/api/admin/stats` |
 | Security headers | `helmet`, CORS allow-list | |
 | AI | OpenAI SDK, tool calling; model set by `OPENAI_MODEL` | Provider chosen by the team |
@@ -417,7 +417,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 |---|---|---|
 | Redis GEO for live positions | PostGIS | Positions change every 5 s; Redis keeps the write path in memory. PostGIS fits polygon zones and analytics, which are non-goals. |
 | BullMQ on Redis | Kafka; a Postgres-backed queue (pg-boss) | Kafka is far beyond 50k orders/day. A Postgres queue removes one dependency but Redis is needed anyway for GEO and pub/sub; BullMQ has delayed and repeatable jobs built in. |
-| SSE | WebSocket | Tracking is one-way; SSE is plain HTTP, reconnects automatically in browsers, and the brief names it. |
+| SSE | WebSocket | Tracking is one-way; SSE is plain HTTP, has a standard way to resume after a disconnect (`Last-Event-ID`), and the brief names it. |
 | DB constraints + conditional updates for dispatch safety | Redis locks (Redlock), a single-threaded dispatcher | Locks in Redis can expire or be lost; a single dispatcher is a bottleneck and a single point of failure. Constraints are enforced by the database on every write path. |
 
 ---
@@ -758,7 +758,7 @@ The key and the order are created in the same transaction, so one can never exis
 | Base path | `/api` |
 | Format | JSON, UTF-8 |
 | Field naming | `snake_case` (matches the brief's `offer_id`, `rider_capacity`) |
-| Auth | `Authorization: Bearer <JWT>`. SSE also accepts `?access_token=<JWT>` because the browser `EventSource` cannot set headers; this parameter is **redacted from logs**. |
+| Auth | `Authorization: Bearer <JWT>` on every endpoint, including SSE. Tokens are never accepted in the URL, because URLs are stored in browser history and platform logs. The frontend reads the stream with `fetch`, which can set headers (`EventSource` cannot). D34 |
 | Request id | Every response has `X-Request-Id` (generated, or echoed from the request). It appears in logs and errors. |
 | Time | ISO-8601 UTC, e.g. `2026-12-21T08:30:00.000Z` |
 | Coordinates | `lat` ∈ [−90, 90], `lng` ∈ [−180, 180] |
@@ -781,7 +781,7 @@ Every error — validation, auth, not found, unknown route, unexpected crash —
 }
 ```
 
-Validation errors list fields in `details.fields`: `[{ "field": "items[0].quantity", "issue": "must be a positive integer" }]`. Crashes return `500 INTERNAL_ERROR` with a generic message; the stack trace goes only to the logs, with the same `request_id`.
+Validation errors list fields (at most the first 50 problems) in `details.fields`: `[{ "field": "items[0].quantity", "issue": "must be a positive integer" }]`. Crashes return `500 INTERNAL_ERROR` with a generic message; the stack trace goes only to the logs, with the same `request_id`.
 
 ### 10.3 Status codes
 
@@ -796,6 +796,7 @@ Validation errors list fields in `details.fields`: `[{ "field": "items[0].quanti
 | 404 | Not found, or not visible to this caller |
 | 409 | State conflict (invalid transition, offer expired, already assigned, at capacity, payment required, duplicate webhook event) |
 | 413 | Request body over the size limit |
+| 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
 | 500 / 503 | Server error / dependency down (readiness check) |
@@ -822,6 +823,7 @@ Validation errors list fields in `details.fields`: `[{ "field": "items[0].quanti
 | `RIDER_AT_CAPACITY` | 409 | Rider is full |
 | `DUPLICATE_EVENT` | 409 | Webhook event id already processed 🟡 D9 |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the size limit |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | Request body in an unsupported charset or compression |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Same key, different body |
 | `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu |
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
@@ -938,7 +940,7 @@ Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (a
 Details in §14.
 
 - Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`.
-- Auth: `Authorization: Bearer` or `?access_token=`.
+- Auth: `Authorization: Bearer` only (D34).
 - On connect: one `snapshot` event, then live events: `status`, `dispatch`, `assignment`, `location`, `eta`, `delay`, a heartbeat comment every 15 s, and `end` after DELIVERED / CANCELLED.
 
 ### 11.7 `POST /api/riders/:id/location` [fixed]
@@ -1295,8 +1297,8 @@ ETA is not computed in the ping path. The process that holds the customer's SSE 
 
 **Event ids and reconnect:**
 - Events that come from the `order_events` table (`status`, `dispatch`, `assignment`, `delay`) carry `id: <order_events.id>`.
-- `location` and `eta` events carry **no id**, so the browser's last-event id always points at the latest timeline event.
-- On reconnect the browser sends `Last-Event-ID`. The server replays timeline events with a larger id **from Postgres**, then sends the latest position and ETA. Old positions are not replayed; only the latest matters.
+- `location` and `eta` events carry **no id**, so the client's last-event id always points at the latest timeline event.
+- On reconnect the client sends `Last-Event-ID` (our frontend does this itself, because it uses `fetch`). The server replays timeline events with a larger id **from Postgres**, then sends the latest position and ETA. Old positions are not replayed; only the latest matters.
 
 Because every API process subscribes for its own connected clients, a ping received by one instance reaches a customer connected to another.
 
@@ -1491,7 +1493,7 @@ About 30 scenarios (each status, late and on time, no rider, rider offline) in `
 | Webhook | raw-body HMAC, constant-time compare, timestamp window, event-id de-duplication |
 | AI | tools bound to one order in code; user text and tool data treated as data; status check |
 | Eval hooks | off unless `EVAL_HOOKS_ENABLED=true`; counts capped per call; `mock-provider/pay` also requires eval mode |
-| Logs | no stack traces in responses; `access_token` redacted |
+| Logs | no stack traces in responses; the `Authorization` header and query strings are never logged |
 | Dependencies | `npm audit` and Dependabot in CI |
 
 ### 17.4 Rate limiting (bonus)
@@ -1781,6 +1783,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D31 | Events published after commit; sweepers recover missed triggers within 10 s (no outbox relay, no Redis replay list) | Decided 2026-12-21 (review) |
 | D32 | Global lock order order → offer → rider; retry on deadlock / serialization errors | Decided 2026-12-21 (review) |
 | D33 | Sweepers are BullMQ repeatable jobs (no `@nestjs/schedule`) | Decided 2026-12-21 (review) |
+| D34 | The SSE stream takes the token only from the `Authorization` header; no token in URLs | Decided 2026-12-22 |
 
 ---
 

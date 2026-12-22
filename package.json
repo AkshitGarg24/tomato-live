@@ -28,6 +28,7 @@
   },
   "allowScripts": {
     "argon2": false,
-    "@parcel/watcher": false
+    "@parcel/watcher": false,
+    "@scarf/scarf": false
   }
 }

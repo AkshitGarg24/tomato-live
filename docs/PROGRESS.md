@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; B1 done; next: batch B2)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; B1 and B2 done; next: batch B3)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check)
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-22
@@ -48,6 +48,10 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 ## Change log
 
+- **2026-12-22 — No tokens in URLs (D34)** and two small error-format additions, decided while planning batch B2:
+  - §6, §10.1, §11.6, §14.1, §17.3, §26: `?access_token=` removed. The SSE stream takes the token only from the `Authorization` header, because URLs are stored in browser history and platform logs. The brief does not mention a token in the URL. Section 12: the frontend reads the stream with `fetch` and handles reconnecting. Section 8: `/docs` and the README state how `/track` authenticates.
+  - §10.3–10.4: added `UNSUPPORTED_MEDIA_TYPE` (415).
+  - §10.2: `details.fields` lists at most 50 problems.
 - **2026-12-22 — Workflow v3 (no plugins):** the Elephant-Goldfish marketplace is blocked by the development machine's enterprise policy, so no plugin is installed (no workarounds). The same draft-with-context / review-with-fresh-eyes process now uses Claude Code built-ins: plan mode for section and batch plans, and three project subagents in `.claude/agents/` (`design-reviewer`, `code-reviewer`, `drift-checker`). Review reports are committed under `docs/reviews/`. `egm_lite_checklist.md` removed from ignore rules (task 1.1) and from the master plan.
 - **2026-12-22 — Section 1 plan written** (`docs/sections/01-foundations.md`: 13 tasks, 6 batches). Master plan changes approved by the owner:
   - §10.3–10.4: added `PAYLOAD_TOO_LARGE` (413) and `SERVICE_UNAVAILABLE` (503).
@@ -107,6 +111,7 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
+- 2026-12-22: Section 1 batch B2 done (tasks 1.4–1.6: request id and logs, error format, docs and security headers). Review: three minor findings, two fixed, one rejected. No open questions. Next: install Colima, `/clear`, then P6 for B3 (tasks 1.7–1.8).
 - 2026-12-22: Section 1 batch B1 done (tasks 1.1–1.3: repo setup, NestJS skeleton, configuration). Review: two minor findings, both accepted; `NODE_ENV=production` must be set in B5 (Docker image) and B6 (Railway). No open questions. Next: `/clear`, then P6 for B2 (tasks 1.4–1.6). Before B3: install Colima.
 - 2026-12-22: Workflow v3 (reviewer subagents instead of the plugin). Next: prompt P5 for Section 1 (set "in progress", commit), then `/clear` and P6 for B1. Before B3: install Colima.
 - 2026-12-22: Section 1 plan written and reviewed with the owner.

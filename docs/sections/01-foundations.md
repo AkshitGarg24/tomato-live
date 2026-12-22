@@ -64,8 +64,8 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 | 1.1 | Repo setup. `.npmrc` is created **before any install**. npm workspaces, Node 26 pin, LF line endings, ignore rules (`.env`, `.DS_Store`); stop tracking `.DS_Store`. Script that fails if the lockfile contains a non-public registry URL | 6, 7 | `.npmrc`, `.nvmrc`, `.gitattributes`, `.editorconfig`, `.gitignore`, `package.json`, `package-lock.json`, `scripts/check-registry.mjs` | `npm config get registry` in the repo shows npmjs; script passes, and fails on a sample bad lockfile; `git config user.email` is the personal one | low |
 | 1.2 | NestJS 11 skeleton: strict TypeScript, ESLint, Prettier, Jest (unit and integration configs). `argon2` hash/verify check on Node 26 | 6, 7 | `apps/api/{package.json,tsconfig*.json,nest-cli.json,jest*.config.*}`, `apps/api/src/{main,api.module}.ts`, `eslint.config.mjs`, `.prettierrc` | build, lint and typecheck pass; `argon2.spec.ts` | low |
 | 1.3 | Typed configuration for all §24 variables. A missing or invalid variable stops startup with a message naming it, never printing its value | 24 | `apps/api/src/common/config/*`, `.env.example` | `config.spec.ts`: defaults, missing, invalid, number and list parsing, no secret in the message; `.env.example` lists every variable | low |
-| 1.4 | Request id and JSON logs: method, path, status, duration, `request_id`. `access_token` and the `Authorization` header redacted | 10.1, 23 | `apps/api/src/common/{logger,request-id}/*` | `request-id.spec.ts`: generated, reused, unsafe value replaced; `logger.spec.ts`: neither token appears in output | low |
-| 1.5 | Global exception filter, `AppException`, error-code list, global `ValidationPipe` with `details.fields` | 10.1–10.4 | `apps/api/src/common/{errors,filters,pipes}/*` | `error-format.spec.ts` with a test-only controller: validation (nested field path), unknown field stripped, unknown route, malformed JSON → 400 `VALIDATION_FAILED`, large body → 413 `PAYLOAD_TOO_LARGE`, crash → 500 with no stack in the response | medium |
+| 1.4 | Request id and JSON logs: method, path, status, duration, `request_id`. The path is logged without its query string, and the `Authorization` header is never logged | 10.1, 23 | `apps/api/src/common/{logger,request-id}/*` | `request-id.spec.ts`: generated, reused, unsafe value replaced; `logger.spec.ts`: a token in the header or the URL never appears in output | low |
+| 1.5 | Global exception filter, `AppException`, error-code list, global `ValidationPipe` with `details.fields` | 10.1–10.4 | `apps/api/src/common/{errors,filters,pipes}/*` | `error-format.spec.ts` with a test-only controller: validation (nested field path), unknown field stripped, unknown route, malformed JSON → 400 `VALIDATION_FAILED`, large body → 413 `PAYLOAD_TOO_LARGE`, unsupported charset → 415 `UNSUPPORTED_MEDIA_TYPE`, at most 50 problems listed, crash → 500 with no stack in the response | medium |
 | 1.6 | Swagger at `/docs` and `/docs-json` with the shared error schema; `helmet`; CORS allow-list | 6, 11.14, 17.3 | `apps/api/src/{bootstrap,swagger}.ts` | `platform.spec.ts`: both docs URLs → 200, security headers present, allowed and refused origins | low |
 | 1.7 | `docker-compose.yml` (Postgres 16, Redis 7 with `noeviction`). Drizzle and ioredis providers; startup fails if either is unreachable; Redis version and eviction policy logged, warning if not `noeviction`. ioredis uses `family: 0` for Railway's private network. Testcontainers setup | 5.3, 6, 25.1, 25.4 | `docker-compose.yml`, `apps/api/src/{database,redis}/*`, `apps/api/test/integration/setup/*` | `providers.int-spec.ts`: query and ping work; wrong URL → clear startup failure within a time limit | medium |
 | 1.8 | `GET /health/live` and `GET /health/ready`. Ready checks both stores with a short timeout and returns 503 `SERVICE_UNAVAILABLE`, naming the failed store | 11.14, 23 | `apps/api/src/health/*` | `health.int-spec.ts`: both up → 200; Redis stopped → ready 503 and live still 200; same for Postgres | low |
@@ -78,7 +78,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 ## Batches
 
 - [x] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
-- [ ] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
+- [x] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
 - [ ] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
 - [ ] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
 - [ ] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
@@ -141,3 +141,13 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Deviation: npm 12 blocks install scripts. `argon2` and `@parcel/watcher` (from Jest) are recorded as denied in `allowScripts`; both work without them.
 - Review finding 1 (`NODE_ENV` can be forgotten on the deployment, so the JWT placeholder would be accepted): accepted. Added to task 1.11 and the Railway setup; to be done in B5 and B6.
 - Review finding 2 (wrong Node version only warns): accepted. `engine-strict=true` in `.npmrc`.
+
+**B2 (2026-12-22)**
+- ✅ 1.4 Request id and one JSON log line per request, also for unreadable bodies. Tests: `request-id.spec.ts`, `logger.spec.ts`.
+- ✅ 1.5 `AppException`, error-code list, global exception filter and `ValidationPipe`. Tests: `error-format.spec.ts`.
+- ✅ 1.6 `/docs`, `/docs-json`, `helmet` defaults, CORS allow-list. Tests: `platform.spec.ts`.
+- Deviation: tokens in URLs removed from the design (D34); 415 code and 50-problem limit added.
+- Deviation: `@scarf/scarf` (usage statistics, from Swagger UI) is recorded as denied in `allowScripts`.
+- Review finding 1 (a crash after the response started was logged as `info`): accepted, logged as `error`.
+- Review finding 2 (such a response looked complete to the client): accepted, the connection is closed instead.
+- Review finding 3 (`/docs` may be blank over plain HTTP in some browsers): rejected. `helmet` keeps its defaults; use Chrome locally.

@@ -1,0 +1,31 @@
+import { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
+import { Logger as NestLogger } from 'nestjs-pino';
+import { Logger } from 'pino';
+import { AppConfig } from './common/config/app-config';
+import { ApiExceptionFilter } from './common/filters/api-exception.filter';
+import { jsonParseError } from './common/filters/json-parse-error.middleware';
+import { httpLogger } from './common/logger/logger';
+import { createValidationPipe } from './common/pipes/validation.pipe';
+import { REQUEST_ID_HEADER, requestId } from './common/request-id/request-id.middleware';
+import { setupSwagger } from './swagger';
+
+/**
+ * Everything that applies to all HTTP requests. The order matters: a request needs its id and its
+ * log line before anything can fail. Must be called before app.init() or app.listen(), because Nest
+ * adds its own middleware there.
+ */
+export function configureApp(app: NestExpressApplication, logger: Logger): void {
+  const config = app.get(AppConfig);
+
+  app.useLogger(app.get(NestLogger));
+  app.use(requestId);
+  app.use(httpLogger(logger));
+  app.use(helmet());
+  app.enableCors({ origin: config.CORS_ORIGINS, exposedHeaders: [REQUEST_ID_HEADER] });
+  app.useBodyParser('json', { limit: '100kb' });
+  app.use(jsonParseError);
+  app.useGlobalPipes(createValidationPipe());
+  app.useGlobalFilters(new ApiExceptionFilter());
+  setupSwagger(app);
+}
