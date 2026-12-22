@@ -1,0 +1,36 @@
+# Postgres and Redis for local development. Values match .env.example.
+# Start both and wait until they are ready: docker compose up -d --wait
+# The integration tests start the same images themselves (apps/api/test/integration/setup).
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: tomato
+      POSTGRES_PASSWORD: tomato
+      POSTGRES_DB: tomato
+    ports:
+      # Only reachable from this computer, because the password is public.
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: during its first start the image runs a temporary server without TCP.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'tomato']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-bookworm
+    # When memory is full, refuse new writes instead of deleting queued jobs (master plan §5.3).
+    command: ['redis-server', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '127.0.0.1:6379:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:

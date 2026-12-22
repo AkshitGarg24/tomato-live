@@ -1,11 +1,12 @@
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
+import { StartupError } from '../errors/startup-error';
 import { AppConfig } from './app-config';
 
 /** The public value in .env.example. Anyone can read it, so production must not use it. */
 export const JWT_SECRET_PLACEHOLDER = 'local-development-only-do-not-use-in-production';
 
-export class ConfigError extends Error {
+export class ConfigError extends StartupError {
   constructor(problems: string[]) {
     super(['Invalid configuration:', ...problems.map((problem) => `- ${problem}`)].join('\n'));
     this.name = 'ConfigError';

@@ -2,10 +2,11 @@ import 'reflect-metadata';
 import { Type } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
-import { ApiModule } from '../../src/api.module';
+import { ApiModule, Stores } from '../../src/api.module';
 import { configureApp } from '../../src/bootstrap';
 import { loadConfig } from '../../src/common/config/load-config';
 import { createLogger } from '../../src/common/logger/logger';
+import { fakeStores } from './fake-stores';
 
 export interface TestApp {
   app: NestExpressApplication;
@@ -13,10 +14,14 @@ export interface TestApp {
   logLines: string[];
 }
 
-/** Starts the real application setup, plus test-only controllers, with the logs kept in memory. */
+/**
+ * Starts the real application setup, plus test-only controllers, with the logs kept in memory.
+ * Unit tests use fake stores, so they need no Docker.
+ */
 export async function createTestApp(
   controllers: Type[] = [],
   env: NodeJS.ProcessEnv = {},
+  stores: Stores = fakeStores(),
 ): Promise<TestApp> {
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -30,7 +35,7 @@ export async function createTestApp(
   const logger = createLogger({ write: (line) => void logLines.push(line) });
 
   const testingModule = await Test.createTestingModule({
-    imports: [ApiModule.forRoot(config, logger)],
+    imports: [ApiModule.forRoot(config, logger, stores)],
     controllers,
   }).compile();
   const app = testingModule.createNestApplication<NestExpressApplication>();

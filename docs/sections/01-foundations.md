@@ -19,6 +19,10 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - Q: `JWT_SECRET` in `.env.example`? → A: A working placeholder for local use; startup fails if it is used with `NODE_ENV=production`. (owner, 2026-12-22)
 - Q: `EVAL_HOOKS_ENABLED` in `.env.example`? → A: `true`. When the variable is not set, it is still `false`. (owner, 2026-12-22)
 - Q: Default `PROCESS_ROLE`? → A: `all`. (owner, 2026-12-22)
+- Q: (B3) What happens when Postgres or Redis is unreachable at startup? → A: One attempt per store, at most 5 s, then exit with a clear message. (owner, 2026-12-22)
+- Q: (B3) What does `/health/ready` return? → A: The status of each store (`checks`), in both the 200 and the 503 response. (owner, 2026-12-22)
+- Q: (B3) Time limits for later queries? → A: Postgres 10 s, Redis 5 s, fixed in code. Postgres also cancels a query itself after 8 s (review finding 1). (owner, 2026-12-22)
+- Q: (B3) Who sets up Docker on this Mac? → A: The owner, with Claude's help. The project uses its own Docker config folder through `DOCKER_CONFIG`; nothing in the code refers to it. (owner, 2026-12-22)
 
 ## Implementation choices (approved with this file)
 
@@ -79,7 +83,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 
 - [x] **B1** — 1.1, 1.2, 1.3: the empty project. None is useful alone, and the registry must be correct before the first install. No Docker needed.
 - [x] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
-- [ ] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
+- [x] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
 - [ ] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
 - [ ] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
 - [ ] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
@@ -151,3 +155,14 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Review finding 1 (a crash after the response started was logged as `info`): accepted, logged as `error`.
 - Review finding 2 (such a response looked complete to the client): accepted, the connection is closed instead.
 - Review finding 3 (`/docs` may be blank over plain HTTP in some browsers): rejected. `helmet` keeps its defaults; use Chrome locally.
+
+**B3 (2026-12-22)**
+- ✅ 1.7 `docker-compose.yml`; Postgres (Drizzle) and Redis (ioredis) connections with time limits; startup fails with a clear message; versions and eviction policy logged; Testcontainers setup. Tests: `providers.int-spec.ts`, `with-timeout.spec.ts`.
+- ✅ 1.8 `/health/live` and `/health/ready`. Tests: `health.spec.ts`, `health.int-spec.ts` (outage and recovery of each store).
+- Deviation: `main.ts` connects before Nest starts and passes the connections to the modules. Inside a provider, Nest would print a stack trace and exit before our message.
+- Deviation: the Postgres version is logged too (needed for the B6 live check). Closing the connections is already done here; `SIGTERM` handling stays in 1.9.
+- Deviation: `cpu-features`, `protobufjs` and `ssh2` (from Testcontainers) are recorded as denied in `allowScripts`.
+- Review finding 1 (a client-side query timeout could leave a transaction open, and the next user of the connection could save its changes): accepted, reproduced and fixed with `statement_timeout` 8 s, below `query_timeout` 10 s. Test added.
+- Review finding 2 (a Redis command that timed out during an outage was still sent after the reconnect): accepted, reproduced and fixed with `enableOfflineQueue: false`. Test added.
+- Review finding 3 (`/health/ready` reports Postgres as down when all 10 connections are busy for more than 2 s): no code change. In Section 7, choose the pool size together with `WORKER_CONCURRENCY` (default 20).
+- For B6: the README explains the optional `DOCKER_CONFIG` folder and `docker compose up -d --wait`.

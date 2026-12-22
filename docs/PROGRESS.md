@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1 and B2 done and committed, B3–B6 left; next: B3)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B3 done, B4–B6 left; **B3 is not committed yet**; next: commit B3, then B4)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 changes in the change log
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-22
@@ -111,6 +111,13 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 
 (Newest first.)
 
+- 2026-12-22: Section 1 batch B3 done (tasks 1.7–1.8: Postgres and Redis connections, health checks). Review: one major and two minor findings; two fixed with tests, one noted for Section 7. Report: `docs/reviews/section-01/B3-code-review.md`.
+  - **Stopped at:** B3 closed, but **not committed**, at the owner's instruction. 85 API unit tests, 16 integration tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
+  - **Next:** the owner decides when to commit B3 (code, tests, review report and these documents). Then `/clear` and P6 for B4 (tasks 1.9–1.10: process modes, clean shutdown, metrics).
+  - **Before B4:** Colima must be running (`colima start` from inside the repo, after each Mac restart). Start Claude Code from a new terminal inside the repo, so that the reviewer subagent also gets the project's Docker settings.
+  - **To check by hand:** `npm run dev` with the local databases (so far only the built app was run by hand), and `/docs` in Chrome.
+  - **Remember later:** Section 7: choose the Postgres pool size (now 10) together with `WORKER_CONCURRENCY` (20), and give BullMQ its own Redis connections. Section 8: a separate Redis connection for subscriptions. B6: README notes on `DOCKER_CONFIG` and `docker compose up -d --wait`.
+  - **Open questions:** none.
 - 2026-12-22: Section 1 batch B2 done (tasks 1.4–1.6: request id and logs, error format, docs and security headers). Review: three minor findings, two fixed, one rejected. Committed as `c31ad1e`.
   - **Stopped at:** B2 closed; 75 API tests and 5 script tests pass. Nothing is deployed yet (first deploy is B6).
   - **Next:** install Colima (B3 is the first batch that needs Docker), `/clear`, then P6 for B3 (tasks 1.7–1.8: Postgres and Redis connections, health checks).

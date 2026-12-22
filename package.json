@@ -29,6 +29,9 @@
   "allowScripts": {
     "argon2": false,
     "@parcel/watcher": false,
-    "@scarf/scarf": false
+    "@scarf/scarf": false,
+    "cpu-features": false,
+    "protobufjs": false,
+    "ssh2": false
   }
 }
