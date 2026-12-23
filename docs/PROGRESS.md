@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B5 done and committed, B6 left; task 1.12 stays open until the first CI run on GitHub is green; next: push, check that run, then B6)
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B5 done and merged to `main` with green CI, B6 left; next: B6)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 changes in the change log
 - **Live URL:** — (not deployed yet)
 - **Last updated:** 2026-12-23
@@ -113,8 +113,8 @@ Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook
 (Newest first.)
 
 - 2026-12-23: Section 1 batch B5 done (tasks 1.11–1.12: Docker image, CI, Dependabot). Review: two minor findings, both fixed. Report: `docs/reviews/section-01/B5-code-review.md`.
-  - **Stopped at:** B5 closed and committed by the owner. 95 API unit tests, 26 integration tests, 5 script tests and 7 image checks pass. Nothing is deployed yet (first deploy is B6).
-  - **Next:** the owner pushes with the personal GitHub account (a personal access token needs the `workflow` permission). When the CI run is green and GitHub shows no error for `dependabot.yml`, mark 1.12 ✅ in the section file. Then `/clear` and P6 for B6 (task 1.13: first Railway deploy, README).
+  - **Stopped at:** B5 closed and merged to `main` (pull request #1, `3978600`). CI is green on `main`, and Dependabot works. 95 API unit tests, 26 integration tests, 5 script tests and 7 image checks pass. Nothing is deployed yet (first deploy is B6).
+  - **Next:** `/clear` and P6 for B6 (task 1.13: first Railway deploy, README).
   - **Before B6:** the owner needs a Railway account. `gh` on this Mac is logged in with a company account, so it is not used for this project.
   - **To check by hand:** `/docs` in Chrome (open since B2).
   - **Open questions:** `CLAUDE.md` still names `prom-client` in its stack list; the owner decides whether to update that line.

@@ -86,7 +86,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - [x] **B2** — 1.4, 1.5, 1.6: everything that shapes an HTTP response. Errors need the request id, and the docs need the error schema. No Docker needed.
 - [x] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
 - [x] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
-- [x] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests. (The first run on GitHub is still to be confirmed after the push.)
+- [x] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
 - [ ] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
 ## Testcontainers with Colima (README, macOS only)
@@ -181,7 +181,8 @@ The README also says that Colima can take a few seconds to forward a new contain
 
 **B5 (2026-12-23)**
 - ✅ 1.11 Multi-stage `Dockerfile` (production packages only, user `node`, `NODE_ENV=production`, starts `node` directly) and an allow-list `.dockerignore`. Tests: `scripts/check-image.mjs` (7 checks), also tried against two images broken on purpose.
-- 🟨 1.12 `ci.yml` and `dependabot.yml` written; every CI command passes locally. **Open until the first run on GitHub is green** and GitHub accepts `dependabot.yml`.
+- ✅ 1.12 `ci.yml` and `dependabot.yml`. CI is green on GitHub for pull request #1 and on `main` (`3978600`), and both Dependabot update jobs succeeded.
+- `npm audit` reports 19 moderate findings, all from `glob` and `minimatch` in development tools (Jest, NestJS CLI). Runtime packages: 0. Not fixed, because the proposed fix installs NestJS CLI 12.
 - Decisions (owner, 2026-12-23): the image checks are a committed script that also runs in CI; Dependabot runs weekly, with minor and patch updates grouped, for npm and GitHub Actions.
 - Deviation: `docker-compose.yml` has a fixed project name, because the image check uses its network. New scripts: `npm run image:build` and `npm run check:image`.
 - Deviation: Dependabot also ignores major updates of `@types/node`, which must match Node 26.
