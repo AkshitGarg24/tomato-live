@@ -17,7 +17,9 @@
     "typecheck": "npm run typecheck -w apps/api",
     "test": "node --test \"scripts/*.test.mjs\" && npm run test -w apps/api",
     "test:integration": "npm run test:integration -w apps/api",
-    "check:registry": "node scripts/check-registry.mjs"
+    "check:registry": "node scripts/check-registry.mjs",
+    "image:build": "docker build --tag tomato-live .",
+    "check:image": "node scripts/check-image.mjs"
   },
   "devDependencies": {
     "cross-env": "^10.1.0",
