@@ -1,6 +1,10 @@
 # Postgres and Redis for local development. Values match .env.example.
 # Start both and wait until they are ready: docker compose up -d --wait
 # The integration tests start the same images themselves (apps/api/test/integration/setup).
+
+# Fixed, because scripts/check-image.mjs uses the network that is named after it.
+name: tomato-live
+
 services:
   postgres:
     image: postgres:16-bookworm

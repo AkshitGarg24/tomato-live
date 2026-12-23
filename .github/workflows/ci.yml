@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  # Railway's "Wait for CI" needs a workflow that runs on push.
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces the running checks. On main, every commit has its own
+  # group, because GitHub cancels a waiting run when a newer one joins the same group.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Before the install, so that nothing is downloaded from another registry.
+      - name: Check that all packages are public
+        run: npm run check:registry
+      - name: Install packages
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+      - name: Check formatting
+        run: npm run format:check
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Integration tests
+        run: npm run test:integration
+
+      - name: Audit packages (report only)
+        run: npm audit
+        continue-on-error: true
+
+      # A real .env file, so that the image check can prove that it stays out of the image.
+      - name: Create .env
+        run: cp .env.example .env
+      - name: Build image
+        run: npm run image:build
+      - name: Check image
+        run: npm run check:image

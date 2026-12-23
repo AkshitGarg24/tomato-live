@@ -1,0 +1,14 @@
+# Nothing enters the image build unless it is listed here, so a new secret file stays out.
+*
+
+!package.json
+!package-lock.json
+!.npmrc
+!apps/api/package.json
+!apps/api/nest-cli.json
+!apps/api/tsconfig*.json
+!apps/api/src
+
+# Also inside the folders above.
+**/.env*
+**/.DS_Store
