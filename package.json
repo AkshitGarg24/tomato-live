@@ -17,6 +17,8 @@
     "typecheck": "npm run typecheck -w apps/api",
     "test": "node --test \"scripts/*.test.mjs\" && npm run test -w apps/api",
     "test:integration": "npm run test:integration -w apps/api",
+    "db:generate": "npm run db:generate -w apps/api --",
+    "db:migrate": "npm run db:migrate -w apps/api",
     "check:registry": "node scripts/check-registry.mjs",
     "image:build": "docker build --tag tomato-live .",
     "check:image": "node scripts/check-image.mjs",
@@ -33,6 +35,7 @@
     "@parcel/watcher": false,
     "@scarf/scarf": false,
     "cpu-features": false,
+    "esbuild": false,
     "protobufjs": false,
     "ssh2": false
   }

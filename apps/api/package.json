@@ -6,6 +6,8 @@
     "dev": "nest start --watch | pino-pretty --messageKey message",
     "build": "nest build",
     "start": "node dist/main.js",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "nest build && node dist/migrate.js",
     "typecheck": "tsc --noEmit",
     "test": "jest --config jest.config.mjs",
     "test:integration": "nest build && jest --config jest.integration.config.mjs"
@@ -37,6 +39,7 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "drizzle-kit": "^0.31.11",
     "jest": "^30.5.2",
     "pino-pretty": "^13.2.0",
     "supertest": "^7.3.2",

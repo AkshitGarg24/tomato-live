@@ -4,10 +4,10 @@
 
 ## Current status
 
-- **Current section:** 2 — Database schema 🟨 in progress (Track A; plan approved 2026-12-24: `docs/sections/02-database-schema.md`, 8 tasks, 3 batches). Next: `/clear`, then prompt P6 for B1 (tasks 2.1–2.3). Section 1 is done (`docs/sections/01-foundations.md`)
+- **Current section:** 2 — Database schema 🟨 in progress (Track A; plan approved 2026-12-24: `docs/sections/02-database-schema.md`, 8 tasks, 3 batches). B1 is done. Next: `/clear`, then prompt P6 for B2 (tasks 2.4–2.6). Section 1 is done (`docs/sections/01-foundations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 and 2026-12-24 changes in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
-- **Last updated:** 2026-12-24
+- **Last updated:** 2026-12-25
 
 ## Roadmap
 
@@ -120,6 +120,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: Section 2 batch B1 done (tasks 2.1–2.3: first four tables, migration program, one database per test file). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-02/B1-code-review.md`.
+  - **Stopped at:** B1 closed. 97 API unit tests, 48 integration tests, 12 script tests and 7 image checks pass, but the integration tests are not fully stable (see the open question). The local database has the four tables. The live database is still empty; it gets them in B3.
+  - **Next:** `/clear` and P6 for B2 (tasks 2.4–2.6: orders, offers, payments and support tables).
+  - **Remember later:** see the B1 notes in the section file.
+  - **Open questions:** two Section 1 integration tests each failed once in the last 8 runs (details in the B1 notes). Find the cause before B2 or while planning it, because a random failure also blocks CI and the deploy.
 - 2026-12-24: **Section 1 closed.** Drift check: no mismatch with the brief, 10 items fixed (`docs/reviews/section-01/drift.md`). Commit `9980a43` is live with green CI; the smoke check passes 5 of 5, and the owner saw the clean shutdown of the old version in the logs. 97 API unit tests, 26 integration tests, 12 script tests and 7 image checks pass.
   - **Next:** `/clear` and P1 for Section 2 (Database schema). It also adds the migration step that runs before each deploy.
   - **Remember later:** see the B6 note below and the B3–B6 notes in the section file.

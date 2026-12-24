@@ -3,6 +3,9 @@ docs/
 CLAUDE.md
 .claude/
 
+# Written by drizzle-kit.
+apps/api/src/database/migrations/
+
 node_modules/
 dist/
 coverage/
