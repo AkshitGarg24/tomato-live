@@ -2,7 +2,7 @@
 
 **Track:** A   **Risk:** low
 **Master plan sections:** §5, §6, §7, §10.1–10.2, §23, §24, §25 (plus §17.3 headers and CORS, §11.14 platform endpoints)
-**Status:** in progress
+**Status:** done (2026-12-24)
 
 ## Goal
 
@@ -131,10 +131,10 @@ The README also says that Colima can take a few seconds to forward a new contain
 - [x] Code review report saved in `docs/reviews/section-01/` and resolved for every batch
 - [x] CI green on `main`
 - [x] Deployed; live check passed
-- [ ] Drift check run (`docs/reviews/section-01/drift.md`) and resolved
+- [x] Drift check run (`docs/reviews/section-01/drift.md`) and resolved
 - [x] `CLAUDE.md` Commands section filled in
 - [x] PROGRESS.md updated, with the live URL
-- [ ] Owner given explanation + judge questions
+- [x] Owner given explanation + judge questions
 
 ## Notes and review findings
 
