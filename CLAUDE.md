@@ -67,11 +67,11 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 - NestJS 11 (Express adapter), `class-validator` + `class-transformer`, `@nestjs/swagger` at `/docs`
 - PostgreSQL 16 via **Drizzle ORM** + drizzle-kit migrations
 - Redis 7 (`maxmemory-policy noeviction`) via `ioredis`; **BullMQ** (`@nestjs/bullmq`) for queues, delayed jobs and repeatable sweeper jobs (no `@nestjs/schedule`)
-- JWT (`@nestjs/jwt`), argon2; `@nestjs/throttler` (Redis storage); `nestjs-pino`; `prom-client`; `helmet`
+- JWT (`@nestjs/jwt`), argon2; `@nestjs/throttler` (Redis storage); `nestjs-pino`; `@prometheus-io/client`; `helmet`
 - OpenAI SDK (tool calling) with a deterministic fallback
 - Jest + Supertest + Testcontainers
 - Frontend later: React + Vite + TS + Tailwind + MapLibre, served by the same deployable
-- Deploy: Docker image, two services from one image via `PROCESS_ROLE=api|worker|all`; hosting Railway Hobby plan (D30, decided)
+- Deploy: Docker image, two services from one image via `PROCESS_ROLE=api|worker|all`; hosting Railway (free trial first, Hobby before judging; D30)
 
 ## Independent reviews (reviewer subagents in `.claude/agents/`)
 
@@ -104,12 +104,18 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 
 ## Commands
 
-(Fill in during Section 1.)
+Setup details: `README.md`. Deployment: `docs/deployment.md`.
 
 ```
 npm install
-docker compose up -d        # postgres + redis
+docker compose up -d --wait # postgres + redis
 npm run dev                 # api + worker (PROCESS_ROLE=all)
-npm test                    # unit
-npm run test:integration    # needs Docker
+npm run lint
+npm run format:check        # npm run format fixes it
+npm run typecheck
+npm test                    # unit + script tests
+npm run test:integration    # needs Docker; not while npm run dev is running
+npm run check:registry      # all packages are public
+npm run image:build         # then: npm run check:image
+npm run smoke -- <url>      # checks a running deployment
 ```

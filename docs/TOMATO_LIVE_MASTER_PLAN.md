@@ -1720,7 +1720,7 @@ Configuration is validated at startup; a missing required variable stops the app
 
 ### 25.2 Hosting 🟡 D30 (decided: Railway)
 
-**Railway** (Hobby plan): Postgres, Redis, an `api` service and a `worker` service in one project, deployed from GitHub with the Dockerfile. Free tiers that sleep are unsuitable. Before relying on it: confirm current pricing, and configure a spending **alert** rather than a hard limit that could stop the services during the judging window.
+**Railway** (free trial first, Hobby plan before the final load test and judging): Postgres, Redis, an `api` service and a `worker` service in one project, deployed from GitHub with the Dockerfile. Free tiers that sleep are unsuitable. Before relying on it: confirm current pricing, and configure a spending **alert** rather than a hard limit that could stop the services during the judging window. The trial stops all services after 30 days or when its $5 credit is spent, so it is not used for judging. Steps and upgrade rule: `docs/deployment.md`.
 
 Alternatives considered: Render (paid instance per service, usually higher total), Fly.io (more setup), a VPS with `docker compose` and Caddy (cheapest long-term, but updates, HTTPS, backups and restarts are self-managed).
 
@@ -1779,7 +1779,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D27 | Delay reasons from rules in code; the model only writes the sentence | Accepted |
 | D28 | Rate limiting on in the judged deployment; keyed by user; harness routes ≥ 10× the judges' load | Decided 2026-12-21 (review) |
 | D29 | Frontend served by the same deployable | Accepted |
-| D30 | Hosting: Railway (Hobby plan) | Decided 2026-12-21 |
+| D30 | Hosting: Railway (free trial first, Hobby plan before judging) | Decided 2026-12-21, trial added 2026-12-24 |
 | D31 | Events published after commit; sweepers recover missed triggers within 10 s (no outbox relay, no Redis replay list) | Decided 2026-12-21 (review) |
 | D32 | Global lock order order → offer → rider; retry on deadlock / serialization errors | Decided 2026-12-21 (review) |
 | D33 | Sweepers are BullMQ repeatable jobs (no `@nestjs/schedule`) | Decided 2026-12-21 (review) |

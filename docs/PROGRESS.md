@@ -44,10 +44,11 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway Hobby plan), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). All other decisions: as in master plan §26.
 
 ## Change log
 
+- **2026-12-24 — Hosting plan (D30):** §25.2 and §26: start on Railway's free trial, upgrade to Hobby before the final load test and judging. The trial stops all services after 30 days or when its $5 credit is spent. Free alternatives were compared: they sleep, have too low limits, or need a self-managed server.
 - **2026-12-22 — Metrics library:** §6 now names `@prometheus-io/client`. npm marks `prom-client` as deprecated and replaced by it (B4 review finding 3).
 - **2026-12-22 — No tokens in URLs (D34)** and two small error-format additions, decided while planning batch B2:
   - §6, §10.1, §11.6, §14.1, §17.3, §26: `?access_token=` removed. The SSE stream takes the token only from the `Authorization` header, because URLs are stored in browser history and platform logs. The brief does not mention a token in the URL. Section 12: the frontend reads the stream with `fetch` and handles reconnecting. Section 8: `/docs` and the README state how `/track` authenticates.

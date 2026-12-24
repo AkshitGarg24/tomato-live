@@ -24,6 +24,9 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - Q: (B3) Time limits for later queries? → A: Postgres 10 s, Redis 5 s, fixed in code. Postgres also cancels a query itself after 8 s (review finding 1). (owner, 2026-12-22)
 - Q: (B3) Who sets up Docker on this Mac? → A: The owner, with Claude's help. The project uses its own Docker config folder through `DOCKER_CONFIG`; nothing in the code refers to it. (owner, 2026-12-22)
 - Q: (B4) What if an open request never finishes after `SIGTERM`? → A: After 15 s the app logs an error and exits with code 1. (owner, 2026-12-22)
+- Q: (B6) Which Railway plan? → A: The free trial first, Hobby before the final load test and judging. Judging should finish within 30 days. (owner, 2026-12-24)
+- Q: (B6) Which database images on Railway? → A: The official `postgres:16-bookworm` and `redis:7-bookworm`, as in local development and tests. (owner, 2026-12-24)
+- Q: (B6) Protect `/metrics` with `METRICS_TOKEN` on Railway? → A: No, it stays open. (owner, 2026-12-24)
 
 ## Implementation choices (approved with this file)
 
@@ -108,8 +111,8 @@ The README also says that Colima can take a few seconds to forward a new contain
 - One project in **Singapore**, the closest listed region to India: Postgres 16, Redis 7, and services `api` and `worker`, both built from the GitHub repo's Dockerfile.
 - Settings are entered in the dashboard. Railway's config files (`railway.json`) are deprecated, so none are added.
 - `api`: `PROCESS_ROLE=api`, health check `/health/live`, public HTTPS domain. `worker`: `PROCESS_ROLE=worker`, no public domain, no HTTP health check.
-- Both: "Wait for CI" on, 30 s draining time so `SIGTERM` can finish, sleeping when idle off, restart policy "always".
-- Usage **email alert** only; no hard limit, because that could stop the services during judging. Hobby is $5/month including $5 of usage; confirm the price at signup.
+- Both: "Wait for CI" on, 30 s draining time so `SIGTERM` can finish, sleeping when idle off, restart policy "always" (on the trial: "on failure", 10 restarts, because "always" needs a paid plan).
+- Free trial first, Hobby before judging. After the upgrade: usage **email alert** at $10; no hard limit, because that could stop the services during judging. Hobby is $5/month including $5 of usage (checked 2026-12-24).
 - **Set on both `api` and `worker`, exactly:** `EVAL_HOOKS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test` (no quotes, no spaces). This secret is public in the brief, so it may appear in the docs.
 - Also set on both: `NODE_ENV=production`. Without it the app assumes `development` and would accept the public `JWT_SECRET` placeholder. The Docker image sets it too (task 1.11).
 - All other secrets, such as `JWT_SECRET`, are typed into Railway by the owner only, never pasted into chat or committed, and must be the same on both services.
@@ -189,3 +192,13 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Review finding 1 (a waiting CI run on `main` could be cancelled by a newer push): accepted. Every commit on `main` has its own group.
 - Review finding 2 (`docker stop --time` is an old option name): accepted, replaced by `-t`.
 - For later: Section 12 must add `apps/web` to `.dockerignore` and the `Dockerfile`.
+
+**B6 (in progress)**
+- Files written and reviewed (2026-12-24): `scripts/smoke.mjs` with tests in `scripts/smoke.test.mjs`, `docs/deployment.md`, `README.md`. The deploy and the live checks are still open.
+- Deviation: Railway builds `api` and `worker` separately from the same commit, not one shared image.
+- Review finding 1 (Railway might check health only during a deploy): rejected. Railway's documentation says that it keeps checking after the deploy and restarts a replica that repeatedly fails.
+- Review finding 2 (the guide did not say how shared variables reach a service): accepted, reference lines added.
+- Review finding 3 (`noeviction` has no effect without a memory limit): accepted, `--maxmemory 400mb` on Railway. Check the real use in the Section 10 load test.
+- Review finding 4 (`CLAUDE.md` and `PROGRESS.md` still named only the Hobby plan): accepted, updated.
+- Review finding 5 (README used `.nvmrc` before the clone): accepted, `nvm install 26`.
+- For later: Railway closes an HTTP request after 15 minutes, or after 5 minutes without data. Section 8 needs regular messages on the SSE stream and clients that reconnect.
