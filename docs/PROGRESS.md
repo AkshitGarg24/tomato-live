@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 2 — Database schema ⬜ not started (Track A; next: `/clear`, then prompt P1 for Section 2). Section 1 is done (`docs/sections/01-foundations.md`)
+- **Current section:** 2 — Database schema 🟨 in progress (Track A; plan approved 2026-12-24: `docs/sections/02-database-schema.md`, 8 tasks, 3 batches). Next: `/clear`, then prompt P6 for B1 (tasks 2.1–2.3). Section 1 is done (`docs/sections/01-foundations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 and 2026-12-24 changes in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-24
@@ -14,7 +14,7 @@
 | # | Section | Master plan § | Status |
 |---|---|---|---|
 | 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ✅ |
-| 2 | Database schema: tables, constraints, indexes, migrations | 8 | ⬜ |
+| 2 | Database schema: tables, constraints, indexes, migrations | 8 | 🟨 |
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ⬜ |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
@@ -44,10 +44,16 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). All other decisions: as in master plan §26.
 
 ## Change log
 
+- **2026-12-24 — Section 2 plan written** (`docs/sections/02-database-schema.md`: 8 tasks, 3 batches). Master plan changes approved by the owner:
+  - §8.1, §8.2, §26: one restaurant per owner (D35).
+  - §8.2: `orders.dropoff_address` and `orders.notes`, which §11.3 accepts but no table stored.
+  - §8.2: stricter constraints (order total, rider on picked-up orders, one payment per event, one successful payment per order, allowed values of text columns, foreign key on `order_events`) and indexes for foreign keys and cleanup jobs.
+  - §8.2: `idempotency_keys.response_body` is `json`, so that a replay keeps the key order.
+  - §25.3, §25.4, §26: migrations run before each deploy of both services, with a lock (D36); locally with `npm run db:migrate`.
 - **2026-12-24 — Master plan matched to Section 1** after the drift check (`docs/reviews/section-01/drift.md`): §5.2 (what the worker loads), §6 (CI steps), §7 (files), §10.1 (request id rule), §17.1 and §24 (`JWT_SECRET` length), §25.1 (official database images, not managed), §25.3 (two builds from one commit), §25.4 (`--wait`). No design decision changed.
 - **2026-12-24 — Hosting plan (D30):** §25.2 and §26: start on Railway's free trial, upgrade to Hobby before the final load test and judging. The trial stops all services after 30 days or when its $5 credit is spent. Free alternatives were compared: they sleep, have too low limits, or need a self-managed server.
 - **2026-12-22 — Metrics library:** §6 now names `@prometheus-io/client`. npm marks `prom-client` as deprecated and replaced by it (B4 review finding 3).

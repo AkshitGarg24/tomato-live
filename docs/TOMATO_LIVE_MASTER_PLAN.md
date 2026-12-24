@@ -488,7 +488,7 @@ All ids are **UUIDs**. Timestamps are `timestamptz` (UTC). Money is stored as **
 ```mermaid
 erDiagram
     users ||--o| riders : "is (same id)"
-    users ||--o{ restaurants : owns
+    users ||--o| restaurants : owns
     users ||--o{ orders : places
     restaurants ||--o{ menu_items : has
     restaurants ||--o{ orders : receives
@@ -520,7 +520,7 @@ erDiagram
 | Column | Type | Notes |
 |---|---|---|
 | id | uuid PK | |
-| owner_user_id | uuid FK users | |
+| owner_user_id | uuid FK users, UNIQUE | one restaurant per owner (D35) |
 | name | text | |
 | lat, lng | double | pickup point |
 | avg_prep_minutes | int default 15 | used by ETA and delay rules |
@@ -535,6 +535,8 @@ erDiagram
 | name | text | |
 | price_paise | int, CHECK > 0 | |
 | is_available | boolean | |
+
+Index: `(restaurant_id)`.
 
 **`riders`**
 
@@ -558,16 +560,19 @@ erDiagram
 | status | enum `PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED` | |
 | payment_status | enum `PENDING, SUCCEEDED, REFUND_PENDING, REFUNDED` | |
 | dispatch_status | enum `NOT_STARTED, SEARCHING, OFFERED, ASSIGNED, NO_RIDER_AVAILABLE` | shown to customers ("looking for a rider") |
-| subtotal_paise, delivery_fee_paise, total_paise | int | `total = subtotal + delivery_fee` |
+| subtotal_paise, delivery_fee_paise, total_paise | int | **`CHECK (total_paise = subtotal_paise + delivery_fee_paise)`** |
 | currency | text default `INR` | |
 | pickup_lat/lng, dropoff_lat/lng | double | |
+| dropoff_address, notes | text, nullable | `delivery.address` and `notes` from the request (§11.3) |
 | promised_delivery_at | timestamptz | fixed at creation; defines "late" |
 | delay_reason | text, nullable | from the classifier (§16.4) |
 | dispatch_attempts | int default 0 | |
 | cancel_reason, cancelled_by | text, nullable | |
 | created_at, accepted_at, ready_at, assigned_at, picked_up_at, delivered_at, cancelled_at, updated_at | timestamptz | |
 
-Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`, `(rider_id) WHERE status IN ('READY','PICKED_UP')`, `(ready_at) WHERE status = 'READY' AND rider_id IS NULL` (waiting orders, used by matcher and sweeper).
+**`CHECK`:** an order that is `PICKED_UP` or `DELIVERED` has a `rider_id`.
+
+Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`, `(rider_id) WHERE status IN ('READY','PICKED_UP')`, `(ready_at) WHERE status = 'READY' AND rider_id IS NULL` (waiting orders, used by matcher and sweeper), `(id) WHERE payment_status = 'REFUND_PENDING'` (refund sweeper).
 
 **`order_items`**
 
@@ -580,15 +585,17 @@ Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`
 | unit_price_paise | int, CHECK > 0 | |
 | quantity | int, CHECK > 0 | |
 
+Index: `(order_id)`.
+
 **`order_events`** (timeline)
 
 | Column | Type | Notes |
 |---|---|---|
 | id | bigserial PK | monotonic; also the SSE event id for status-type events |
-| order_id | uuid | indexed `(order_id, id)` |
+| order_id | uuid FK | indexed `(order_id, id)` |
 | type | text | `ORDER_PLACED, PAYMENT_SUCCEEDED, STATUS_CHANGED, OFFER_CREATED, OFFER_EXPIRED, OFFER_DECLINED, RIDER_ASSIGNED, …` |
 | payload | jsonb | |
-| actor_type, actor_id | text | who caused it |
+| actor_type, actor_id | text | who caused it; `actor_type` CHECK: `customer`, `restaurant`, `rider`, `admin`, `system` |
 | created_at | timestamptz | |
 
 **`offers`**
@@ -614,6 +621,8 @@ CREATE UNIQUE INDEX offers_one_accepted_per_order ON offers(order_id) WHERE stat
 CREATE UNIQUE INDEX offers_one_pending_per_rider  ON offers(rider_id) WHERE status = 'PENDING';
 -- Expiry sweeper lookup
 CREATE INDEX offers_pending_expiry ON offers(expires_at) WHERE status = 'PENDING';
+-- Cool-down check (D6) and audit
+CREATE INDEX offers_order_rider ON offers(order_id, rider_id);
 ```
 
 The one-pending-offer-per-rider index is deliberately **stricter than the capacity rule**: a capacity-2 rider can carry 2 orders but is offered them one at a time.
@@ -624,12 +633,14 @@ The one-pending-offer-per-rider index is deliberately **stricter than the capaci
 |---|---|---|
 | id | uuid PK | |
 | order_id | uuid FK | |
-| provider_event_id | text | |
+| provider_event_id | text FK webhook_events, UNIQUE | one payment per event |
 | amount_paise | int | `round(amount × 100)` of the provider's rupee `amount` |
 | amount_mismatch | boolean | true when amount ≠ order total; flagged for ops |
-| status | text | `SUCCEEDED`, `DUPLICATE_PAYMENT` |
+| status | text, CHECK | `SUCCEEDED`, `DUPLICATE_PAYMENT` |
 | raw | jsonb | |
 | created_at | timestamptz | |
+
+Indexes: `(order_id)`; UNIQUE `(order_id) WHERE status = 'SUCCEEDED'` (an order is paid at most once).
 
 **`webhook_events`**
 
@@ -639,7 +650,7 @@ The one-pending-offer-per-rider index is deliberately **stricter than the capaci
 | type | |
 | signature_timestamp | the `t` value |
 | received_at, processed_at | |
-| result | `processed`, `ignored` |
+| result | CHECK: `processed`, `ignored` |
 
 **`idempotency_keys`**
 
@@ -647,11 +658,11 @@ The one-pending-offer-per-rider index is deliberately **stricter than the capaci
 |---|---|
 | user_id + key | composite PK (keys are per user) |
 | request_hash | SHA-256 of the canonical request body |
-| response_status, response_body | stored response for replay |
+| response_status, response_body | stored response for replay; the body is `json`, not `jsonb`, so that its key order is kept |
 | order_id | |
-| created_at | rows older than 24 h are deleted by a sweeper |
+| created_at | indexed; rows older than 24 h are deleted by a sweeper |
 
-**`support_interactions`** — `id, user_id, order_id, question, answer, mode (llm|fallback), fallback_reason, tools_called jsonb, delay_reason, latency_ms, created_at`. Audit trail for AI answers.
+**`support_interactions`** — `id, user_id, order_id, question, answer, mode (llm|fallback), fallback_reason, tools_called jsonb, delay_reason, latency_ms, created_at`. Audit trail for AI answers. CHECK on `mode` and `fallback_reason` (values in §11.12).
 
 Bonus features add their own columns by migration when they are built (§18).
 
@@ -1735,7 +1746,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
-3. Migrations run once as a release step before the new version takes traffic.
+3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys.
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
 5. A smoke-test script runs against the live URL: actors → order → webhook → dispatch → accept → audit.
 
@@ -1745,6 +1756,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 cp .env.example .env
 docker compose up -d --wait   # postgres + redis; the app exits if they are not ready
 npm install
+npm run db:migrate            # creates or updates the tables; repeat after pulling new migrations
 npm run dev                   # PROCESS_ROLE=all
 npm run simulate              # from Section 10; watch it at http://localhost:3000/ops once the dashboard exists
 ```
@@ -1791,6 +1803,8 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D32 | Global lock order order → offer → rider; retry on deadlock / serialization errors | Decided 2026-12-21 (review) |
 | D33 | Sweepers are BullMQ repeatable jobs (no `@nestjs/schedule`) | Decided 2026-12-21 (review) |
 | D34 | The SSE stream takes the token only from the `Authorization` header; no token in URLs | Decided 2026-12-22 |
+| D35 | One restaurant per owner (`restaurants.owner_user_id` is unique) | Decided 2026-12-24 |
+| D36 | Migrations run as pre-deploy command of both `api` and `worker`, with a Postgres advisory lock | Decided 2026-12-24 |
 
 ---
 
