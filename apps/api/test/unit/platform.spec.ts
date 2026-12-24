@@ -59,6 +59,31 @@ describe('platform', () => {
     });
   });
 
+  it.each([
+    {
+      path: '/health/ready',
+      status: '503',
+      code: 'SERVICE_UNAVAILABLE',
+      details: { checks: { postgres: 'up', redis: 'down' } },
+    },
+    { path: '/metrics', status: '401', code: 'UNAUTHENTICATED', details: {} },
+  ])('documents that $path can return $status', async ({ path, status, code, details }) => {
+    const response = await http().get('/docs-json').expect(200);
+    const { paths } = response.body as {
+      paths: Record<string, { get: { responses: Record<string, unknown> } }>;
+    };
+
+    expect(paths[path]?.get.responses[status]).toEqual({
+      description: expect.stringContaining(code) as string,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ErrorResponse' },
+          example: { error: expect.objectContaining({ code, details }) as object },
+        },
+      },
+    });
+  });
+
   it.each(['/test', '/docs', '/unknown'])('sends security headers for %s', async (path) => {
     const { headers } = await http().get(path);
 

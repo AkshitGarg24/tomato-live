@@ -23,7 +23,6 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
-    "cross-env": "^10.1.0",
     "eslint": "^10.17.0",
     "prettier": "^3.10.3",
     "typescript": "5.9.3",

@@ -6,7 +6,7 @@
 
 ## Goal
 
-A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connects to Postgres and Redis, and has the shared error format, logging, `/docs`, health checks and metrics. It is tested in CI and live on Railway. It has no business features yet.
+A NestJS app that runs as `api`, `worker` or `all` from one `Dockerfile`, connects to Postgres and Redis, and has the shared error format, logging, `/docs`, health checks and metrics. It is tested in CI and live on Railway. It has no business features yet.
 
 ## Questions answered before starting
 
@@ -44,7 +44,6 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 | `reflect-metadata`, `rxjs` | Required by NestJS |
 | `eslint`, `typescript-eslint`, `prettier` | CI lint step |
 | `ts-jest`, `@nestjs/testing`, `@nestjs/cli`, type packages | Build and tests |
-| `cross-env` | Cross-platform scripts (already in CLAUDE.md) |
 
 `@nestjs/config` is not added: `class-validator` checks the variables and Node loads `.env` itself.
 
@@ -80,7 +79,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 | 1.9 | Process modes: `api`, `worker` (no HTTP server), `all`. Clean shutdown on `SIGTERM`: stop accepting requests, finish open ones, close Postgres and Redis. Each process logs one startup line: role, `eval_hooks_enabled`, and `webhook_secret_sha256` (first 8 characters of the secret's SHA-256 hash), which shows the right value reached the process without printing a secret | 5.2, 25.3 | `apps/api/src/{main,worker.module}.ts` | `process-role.int-spec.ts` starts the built app as a child process: `worker` opens no port and stays running; each mode exits with code 0 on SIGTERM; an open request completes; the startup line shows the flag and hash, and never the secret itself | medium |
 | 1.10 | `GET /metrics`: Node process metrics and request duration by route **template** (not the raw URL); optional `METRICS_TOKEN` | 11.14, 23, 24 | `apps/api/src/common/metrics/*` | `metrics.spec.ts`: histogram present, ids do not create new labels, wrong token → 401 when a token is set | low |
 | 1.11 | Multi-stage Dockerfile: production dependencies only, non-root user, sets `NODE_ENV=production`, starts `node` directly so it receives `SIGTERM` | 6, 25 | `Dockerfile`, `.dockerignore` | Image starts as `api` and `worker` against compose; `/health/ready` → 200; `argon2` loads inside the image; no `.env` in the image | medium |
-| 1.12 | GitHub Actions on push to `main` and on PRs: registry check → lint → typecheck → unit → integration → image build. `npm audit` (report only). Dependabot ignores **major** version updates for `@nestjs/*` and `typescript` (minor and patch updates still arrive), so it cannot propose NestJS 12 or TypeScript 6/7 | 6, 17.3 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Workflow green on GitHub; `dependabot.yml` has both `ignore` rules with `version-update:semver-major` | low |
+| 1.12 | GitHub Actions on push to `main` and on PRs: registry check → lint → format check → typecheck → unit → integration → image build → image check. `npm audit` (report only). Dependabot ignores **major** version updates for `@nestjs/*` and `typescript` (minor and patch updates still arrive), so it cannot propose NestJS 12 or TypeScript 6/7 | 6, 17.3 | `.github/workflows/ci.yml`, `.github/dependabot.yml` | Workflow green on GitHub; `dependabot.yml` has both `ignore` rules with `version-update:semver-major` | low |
 | 1.13 | First Railway deploy. Written dashboard steps, smoke script for the live URL, README start (local setup for macOS and Windows + WSL2, CI badge). The macOS setup documents what Testcontainers needs with Colima (see below) | 25 | `docs/deployment.md`, `scripts/smoke.mjs`, `README.md` | Live checks listed below; `docs/deployment.md` contains the uptime-monitor note; searching the repo for "colima" finds it only in `README.md` and `docs/` | medium |
 
 ## Batches
@@ -90,7 +89,7 @@ A NestJS app that runs as `api`, `worker` or `all` from one Docker image, connec
 - [x] **B3** — 1.7, 1.8: Postgres and Redis connections and the health checks that report them. First batch that needs Docker.
 - [x] **B4** — 1.9, 1.10: how the process runs and is observed. Needs the connections from B3 to test clean shutdown.
 - [x] **B5** — 1.11, 1.12: packaging and CI. Both build the same image, and CI runs all earlier tests.
-- [ ] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
+- [x] **B6** — 1.13: separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
 ## Testcontainers with Colima (README, macOS only)
 
@@ -128,13 +127,13 @@ The README also says that Colima can take a few seconds to forward a new contain
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green
-- [ ] Code review report saved in `docs/reviews/section-01/` and resolved for every batch
-- [ ] CI green on `main`
-- [ ] Deployed; live check passed
+- [x] All batch tests green, full suite green
+- [x] Code review report saved in `docs/reviews/section-01/` and resolved for every batch
+- [x] CI green on `main`
+- [x] Deployed; live check passed
 - [ ] Drift check run (`docs/reviews/section-01/drift.md`) and resolved
-- [ ] `CLAUDE.md` Commands section filled in
-- [ ] PROGRESS.md updated, with the live URL
+- [x] `CLAUDE.md` Commands section filled in
+- [x] PROGRESS.md updated, with the live URL
 - [ ] Owner given explanation + judge questions
 
 ## Notes and review findings
@@ -193,8 +192,11 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Review finding 2 (`docker stop --time` is an old option name): accepted, replaced by `-t`.
 - For later: Section 12 must add `apps/web` to `.dockerignore` and the `Dockerfile`.
 
-**B6 (in progress)**
-- Files written and reviewed (2026-12-24): `scripts/smoke.mjs` with tests in `scripts/smoke.test.mjs`, `docs/deployment.md`, `README.md`. The deploy and the live checks are still open.
+**B6 (2026-12-24)**
+- ✅ 1.13 First Railway deploy at <https://api-production-30caa016.up.railway.app>, smoke script, step-by-step deployment guide, README. Tests: `scripts/smoke.test.mjs`.
+- Live checks run from outside: smoke check 5 of 5; HTTPS (plain HTTP is redirected); security headers; our own `X-Request-Id` comes back unchanged through Railway's proxy; malformed JSON returns the standard error; `/docs` files load; `/metrics` shows Node 26 and about 104 MB of memory for `api`.
+- Checks inside the dashboard (variables, startup lines of both services, database versions, `worker` running, clean shutdown) were done by the owner following `docs/deployment.md` step 8.
+- The account has a Limited Trial (restricted outgoing connections). It does not affect Section 1; check OpenAI access at the start of Section 9.
 - Deviation: Railway builds `api` and `worker` separately from the same commit, not one shared image.
 - Review finding 1 (Railway might check health only during a deploy): rejected. Railway's documentation says that it keeps checking after the deploy and restarts a replica that repeatedly fails.
 - Review finding 2 (the guide did not say how shared variables reach a service): accepted, reference lines added.
@@ -202,3 +204,8 @@ The README also says that Colima can take a few seconds to forward a new contain
 - Review finding 4 (`CLAUDE.md` and `PROGRESS.md` still named only the Hobby plan): accepted, updated.
 - Review finding 5 (README used `.nvmrc` before the clone): accepted, `nvm install 26`.
 - For later: Railway closes an HTTP request after 15 minutes, or after 5 minutes without data. Section 8 needs regular messages on the SSE stream and clients that reconnect.
+
+**Drift check (2026-12-24)** — report: `docs/reviews/section-01/drift.md`. No mismatch with the brief. All 10 items accepted and fixed:
+- Items 1–3 and 5–9: master plan §5.2, §6, §7, §10.1, §17.1, §24, §25.1, §25.3, §25.4 and this file now describe what the code and the deployment do.
+- Item 4: `/docs` shows the 503 of `/health/ready` and the 401 of `/metrics`, through the new decorator `ApiErrorResponse`. Later endpoints use it for their errors. Tests: `platform.spec.ts`.
+- Item 10: `cross-env` removed, because no script used it. It is added again when a script needs it.

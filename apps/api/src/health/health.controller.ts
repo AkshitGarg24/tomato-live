@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiErrorResponse } from '../common/errors/api-error-response.decorator';
 import { AppException } from '../common/errors/app.exception';
 import { LiveResponse, ReadyResponse } from './health-response.dto';
 import { HealthService } from './health.service';
@@ -21,6 +22,10 @@ export class HealthController {
   @Get('ready')
   @ApiOperation({ summary: 'Postgres and Redis are reachable, otherwise 503 SERVICE_UNAVAILABLE' })
   @ApiOkResponse({ type: ReadyResponse })
+  @ApiErrorResponse('SERVICE_UNAVAILABLE', '"details.checks" shows the status of each store.', {
+    message: 'Not reachable: redis.',
+    details: { checks: { postgres: 'up', redis: 'down' } },
+  })
   async ready(): Promise<ReadyResponse> {
     const checks = await this.health.checkStores();
     const down = Object.entries(checks)

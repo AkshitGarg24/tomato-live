@@ -1,106 +1,166 @@
 # Deployment (Railway)
 
-How Tomato Live is deployed, and how to check it. Decision D30 in the master plan. Railway's limits and prices were read on 2026-12-24.
+How to deploy Tomato Live on Railway step by step, and how to check it. Decision D30 in the master plan. Railway's limits, prices and menu names were read from its documentation on 2026-12-24.
 
-**Live URL:** not deployed yet
+**Live URL:** <https://api-production-30caa016.up.railway.app> (first deploy: 2026-12-24)
 
-## Overview
+**Contents**
+- [How it fits together](#how-it-fits-together)
+- [Railway words used here](#railway-words-used-here)
+- [Where every value goes](#where-every-value-goes)
+- First deploy: [Step 1 Account](#step-1-account-and-project) · [2 Secrets](#step-2-generate-the-three-secrets) · [3 Postgres](#step-3-postgres) · [4 Redis](#step-4-redis) · [5 Shared variables](#step-5-shared-variables) · [6 `api`](#step-6-api) · [7 `worker`](#step-7-worker) · [8 Live checks](#step-8-live-checks)
+- [Problems](#problems)
+- [Later: new versions, plan upgrade, uptime monitor](#later)
+
+## How it fits together
 
 One Railway project in Singapore, with four services:
 
-| Service | Source | Reachable from the internet |
+| Service | Runs | Reachable from the internet |
 |---|---|---|
 | `Postgres` | Docker image `postgres:16-bookworm` | No |
 | `Redis` | Docker image `redis:7-bookworm` | No |
 | `api` | This repository's `Dockerfile` | Yes, over HTTPS |
 | `worker` | This repository's `Dockerfile` | No |
 
-The database images are the ones used in `docker-compose.yml` and in the tests. Railway builds `api` and `worker` separately, but from the same commit and the same `Dockerfile`.
+The order of the steps matters: `api` and `worker` stop at startup if the databases do not exist yet.
 
-What happens after a push to `main`:
+## Railway words used here
 
-1. GitHub Actions runs `ci.yml`. Railway waits, and skips the deploy if it fails.
-2. Railway builds the image and starts the new version. The app exits if Postgres or Redis is not reachable.
-3. `api` receives traffic only after `/health/live` returns 200.
-4. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
+| Word | Meaning |
+|---|---|
+| Project canvas | The page that opens when you click a project. Each service is a box on it |
+| Service | One running program. **Click its box** to open a panel with the tabs **Deployments**, **Variables** and **Settings** |
+| Variables tab | Settings passed to **this one service**. This is where passwords go |
+| Project settings | The **Settings** button at the **top right of the canvas**. Not the same as the Settings tab of a service |
+| Shared variable | A value stored once in the project settings and used by several services |
+| Volume | A disk that keeps its files when a service restarts |
+| Staged changes | Railway collects your changes and shows their number in a banner on the canvas. They take effect only after you click **Deploy** in the banner. **Details** shows them |
+| `${{Name.VARIABLE}}` | "Use the value of `VARIABLE` from the service `Name`". Type it exactly like this; Railway fills in the value |
 
-## Railway plan
+Some field names below are marked with *: Railway's documentation does not give their exact name, so the dashboard may use slightly different words.
 
-| | Trial (now) | Hobby (from judging) |
-|---|---|---|
-| Price | Free, $5 credit once | $5 a month, includes $5 of usage |
-| Ends | After 30 days **or** when the credit is spent. **All services stop** | When cancelled |
-| Restart policy | "On Failure", at most 10 restarts | "Always" |
+## Where every value goes
 
-**Upgrade to Hobby at the first of these:**
-1. before the final load test and judging;
-2. 5 days before the trial ends;
-3. when less than $1.50 of credit is left.
+`<secret 1>` to `<secret 3>` are the values that you generate in step 2.
 
-After the upgrade:
-- Set the restart policy of all four services to "Always".
-- Set a usage **email alert** at $10. Set **no hard limit**, because it would stop the services.
-- Run the live checks again.
+| Variable | Value | Enter it in | Step |
+|---|---|---|---|
+| `POSTGRES_PASSWORD` | `<secret 1>` | `Postgres` service → **Variables** | 3 |
+| `REDIS_PASSWORD` | `<secret 2>` | `Redis` service → **Variables** | 4 |
+| `JWT_SECRET` | `<secret 3>` | **Project settings** → **Shared Variables** | 5 |
+| `WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | **Project settings** → **Shared Variables** | 5 |
+| `NODE_ENV` | `production` | **Project settings** → **Shared Variables** | 5 |
+| `EVAL_HOOKS_ENABLED` | `true` | **Project settings** → **Shared Variables** | 5 |
+| `PROCESS_ROLE` | `api` or `worker` | `api` and `worker` services → **Variables** | 6, 7 |
+| `PORT` | `3000` | `api` service → **Variables** | 6 |
 
-Cancel only after the results are known: cancelling stops all services. Trial data is deleted 30 days after the trial ends.
+You enter each secret **once**. `api` and `worker` receive the passwords through references such as `${{Postgres.DATABASE_URL}}`, so you never type a password into them.
 
-**Trial ends on:** fill in · **Credit left:** check weekly in Railway's usage page
+---
 
-## First setup
+## Step 1: Account and project
 
-### 1. Account and project
+1. Log out of any other GitHub account in the browser, and log in with the **personal** one.
+2. Open <https://railway.com> and log in with GitHub.
+3. When GitHub asks which repositories Railway may access, choose **Only select repositories*** and select `tomato-live`. This question may appear only in step 6, when you connect the repository.
+4. Look at the type of trial. **A "Limited Trial" is fine for this deploy.**
+   - It restricts connections from our app to other servers on the internet. Nothing needs those until the AI support feature (Section 9).
+   - Open <https://railway.com/verify> once to try to get the full trial. It is free and automatic, and depends on the GitHub account.
+   - If it stays limited, continue. Upgrading to Hobby also removes the restriction.
+5. Open the account settings and set the **preferred region*** to Singapore, also shown as "Southeast Asia". New services then start there.
+6. Open the dashboard → **New Project** → **Empty project**. The project canvas opens.
+7. Click **Settings** at the top right of the canvas → **General**, and change the name to `tomato-live`.
 
-1. Log in to Railway with the **personal** GitHub account. Check that the browser is not logged in to GitHub with another account.
-2. When Railway asks for access to repositories, choose **only** `tomato-live`.
-3. Check that the account has the full trial. A "Limited Trial" restricts outgoing connections, which the AI support feature needs later. It can be verified at `railway.com/verify`.
-4. Set the preferred region to Singapore (Southeast Asia) in the account settings.
-5. Create an empty project named `tomato-live`.
+**Result:** an empty canvas in a project named `tomato-live`.
 
-### 2. Secrets
+## Step 2: Generate the three secrets
 
-Three values are secret: `POSTGRES_PASSWORD`, `REDIS_PASSWORD` and `JWT_SECRET`. Run this once for **each** of them:
+In a terminal on your computer, run this command **three times**:
 
 ```bash
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Type each value directly into Railway. Do not commit it, send it in a chat or reuse it elsewhere. The values contain only letters and digits, so they are safe inside a URL.
+Each run prints one line of 64 letters and digits. Save them in a password manager under these names:
 
-`WEBHOOK_SECRET` is not secret: the competition brief publishes it.
+| Run | Save as | Used in |
+|---|---|---|
+| 1 | `POSTGRES_PASSWORD` | Step 3 |
+| 2 | `REDIS_PASSWORD` | Step 4 |
+| 3 | `JWT_SECRET` | Step 5 |
 
-Railway collects changes and applies them only when you press **Deploy**. For each database below, enter **all** settings first and then deploy.
+- Use a different value for each.
+- Never put them in a file of this repository, in `.env.example`, in a commit or in a chat.
+- `WEBHOOK_SECRET` is not generated. The competition brief publishes its value, and the judges need exactly that one.
 
-### 3. Postgres
+**Result:** three saved values. Nothing has been entered in Railway yet.
 
-1. Add a service from the Docker image `postgres:16-bookworm`. Name it exactly `Postgres`, because other variables use this name.
-2. Add a volume with the mount path `/var/lib/postgresql/data`.
-3. Add the variables:
+## Step 3: Postgres
+
+**3a. Create the service**
+1. On the canvas, click **Add a Service**, or **New** at the top right → **Docker Image**.
+2. In **Image name**, type `postgres:16-bookworm` and press Enter. Do not choose **Database**: that installs another version.
+3. A new box appears. If it starts now and fails, ignore that: its settings are still missing.
+
+**3b. Name it `Postgres`**
+1. Click the box → **Settings** tab, and change the service name* to `Postgres`, with a capital P.
+
+The name must be exact, because step 6 uses it in `${{Postgres.DATABASE_URL}}`.
+
+**3c. Add the disk**
+1. Right-click an empty place on the canvas and choose the option to create a **volume**. The same option is in the command menu (`Cmd + K`, on Windows `Ctrl + K`).
+2. Select the service `Postgres`.
+3. Mount path: `/var/lib/postgresql/data`
+
+**3d. Add the variables**
+1. Click the `Postgres` box → **Variables** tab → **RAW Editor**.
+2. Paste this, and replace `<secret 1>` with your `POSTGRES_PASSWORD`, without the `<` and `>`:
 
 ```text
 POSTGRES_USER=tomato
 POSTGRES_DB=tomato
-POSTGRES_PASSWORD=<generated>
+POSTGRES_PASSWORD=<secret 1>
 PGDATA=/var/lib/postgresql/data/pgdata
 DATABASE_URL=postgres://${{POSTGRES_USER}}:${{POSTGRES_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:5432/${{POSTGRES_DB}}
 ```
 
-`PGDATA` is a folder inside the volume, because Postgres refuses to start in a folder that is not empty, and a new disk can already contain `lost+found`.
+3. Do not change anything else. The `${{...}}` parts stay as they are, also in the last line: do not type the password there.
+4. Save.
 
-4. Check that the region is Singapore. Do not add public access.
-5. Deploy. The log must end with `database system is ready to accept connections`.
+`PGDATA` is a folder inside the disk. Postgres refuses to start in a folder that is not empty, and a new disk can already contain a folder named `lost+found`.
 
-### 4. Redis
+**3e. Check and deploy**
+1. **Settings** tab: the region is Singapore. Do not add a public domain or **Public Access**.
+2. Click **Deploy** in the banner on the canvas.
+3. Click the `Postgres` box → **Deployments** tab → the newest deployment, to see its log.
 
-1. Add a service from the Docker image `redis:7-bookworm`. Name it exactly `Redis`. Do not use Railway's Redis template: it installs Redis 8, and Redis 7 cannot read its data files.
-2. Add a volume with the mount path `/data`.
-3. Add the variables:
+**Result:** the log contains `database system is ready to accept connections`, and the service keeps running.
+
+## Step 4: Redis
+
+**4a. Create the service**
+1. **New** → **Docker Image** → `redis:7-bookworm` → Enter. Do not use Railway's Redis template: it installs Redis 8, and Redis 7 cannot read its data files.
+
+**4b. Name it `Redis`**
+1. Click the box → **Settings** tab → change the service name* to `Redis`, with a capital R.
+
+**4c. Add the disk**
+1. Create a volume as in step 3c, and select the service `Redis`.
+2. Mount path: `/data`
+
+**4d. Add the variables**
+1. Click the `Redis` box → **Variables** tab → **RAW Editor**.
+2. Paste this, and replace only `<secret 2>` with your `REDIS_PASSWORD`:
 
 ```text
-REDIS_PASSWORD=<generated>
+REDIS_PASSWORD=<secret 2>
 REDIS_URL=redis://default:${{REDIS_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:6379
 ```
 
-4. Set the custom start command:
+**4e. Set the start command**
+1. **Settings** tab → **Custom Start Command**.
+2. Paste this line **unchanged**. `$REDIS_PASSWORD` stays as it is: it is filled in when Redis starts.
 
 ```text
 /bin/sh -c 'exec docker-entrypoint.sh redis-server --requirepass "$REDIS_PASSWORD" --maxmemory 400mb --maxmemory-policy noeviction --appendonly yes --dir /data'
@@ -108,35 +168,52 @@ REDIS_URL=redis://default:${{REDIS_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:6379
 
 | Part | Why |
 |---|---|
-| `/bin/sh -c` | Railway replaces `$REDIS_PASSWORD` only inside a shell |
+| `/bin/sh -c` | `$REDIS_PASSWORD` is filled in only inside a shell |
 | `exec docker-entrypoint.sh` | The image's own start script: Redis runs without root rights and receives `SIGTERM` |
 | `--maxmemory 400mb` | Redis counts as full at 400 MB. Without a limit it would grow until the container is killed (1 GB on the trial). The rest is spare memory for rewriting the data file |
 | `--maxmemory-policy noeviction` | A full Redis refuses new data instead of deleting queued jobs |
 | `--appendonly yes` | Every change is written to a file. A crash loses about 1 s of data at most |
 
-5. Check that the region is Singapore. Do not add public access.
-6. Deploy. The log must contain `Ready to accept connections`.
+**4f. Check and deploy**
+1. **Settings** tab: the region is Singapore. No public domain, no **Public Access**.
+2. Click **Deploy** in the banner.
 
-### 5. Shared variables
+**Result:** the log contains `Ready to accept connections`, and the service keeps running.
 
-In the project settings, add these shared variables, without quotes or spaces:
+## Step 5: Shared variables
+
+These four values must be the same in `api` and `worker`, so they are stored once.
+
+1. Click **Settings** at the **top right of the canvas**. This is the project's settings page, not the Settings tab of a service.
+2. Open **Shared Variables** and choose the environment `production`.
+3. Add these one by one: enter the name and the value, then click **Add**.
+
+| Name | Value |
+|---|---|
+| `NODE_ENV` | `production` |
+| `EVAL_HOOKS_ENABLED` | `true` |
+| `WEBHOOK_SECRET` | `whsec_aiopen_r2_test` |
+| `JWT_SECRET` | your `<secret 3>` |
+
+Do not add quotes or spaces. You do not need the **Share** button here, because steps 6 and 7 add references to these values.
+
+**Result:** the list shows four shared variables. No service uses them yet.
+
+## Step 6: `api`
+
+**6a. Create the service**
+1. Back on the canvas: **New** → **GitHub Repo*** → select `tomato-live`.
+2. If the repository is not in the list, open the GitHub settings of the Railway app from there, and give it access to `tomato-live` only.
+3. If you can choose between **Deploy Now** and **Add variables**, choose **Add variables**. If it deploys anyway and fails with `Invalid configuration`, ignore that for now.
+4. **Settings** tab: change the service name* to `api`, in small letters.
+
+**6b. Add the variables**
+1. **Variables** tab → **RAW Editor**.
+2. Paste this **unchanged**. There is nothing to replace, and no secret to type:
 
 ```text
-NODE_ENV=production
-EVAL_HOOKS_ENABLED=true
-WEBHOOK_SECRET=whsec_aiopen_r2_test
-JWT_SECRET=<generated>
-```
-
-They are shared so that `api` and `worker` always have the same values.
-
-### 6. `api` and `worker`
-
-Add two services from the GitHub repository `tomato-live`, branch `main`. Name them `api` and `worker`.
-
-Variables for both. A shared variable reaches a service only through a reference like these:
-
-```text
+PROCESS_ROLE=api
+PORT=3000
 NODE_ENV=${{shared.NODE_ENV}}
 EVAL_HOOKS_ENABLED=${{shared.EVAL_HOOKS_ENABLED}}
 WEBHOOK_SECRET=${{shared.WEBHOOK_SECRET}}
@@ -145,57 +222,136 @@ DATABASE_URL=${{Postgres.DATABASE_URL}}
 REDIS_URL=${{Redis.REDIS_URL}}
 ```
 
-Settings:
+**6c. Change the settings**
 
-| Setting | `api` | `worker` |
+All of these are in the **Settings** tab of `api`. Scroll through the whole page.
+
+| Setting | Value | Why |
 |---|---|---|
-| `PROCESS_ROLE` (variable) | `api` | `worker` |
-| `PORT` (variable) | `3000` | not set |
-| Region | Singapore | Singapore |
-| Wait for CI | on | on |
-| Health check path | `/health/live` | none (it has no HTTP server) |
-| Draining time | 30 s | 30 s |
-| Serverless | off | off |
-| Restart policy | "On Failure", 10 | "On Failure", 10 |
-| Public domain | generate one, target port 3000 | none |
+| Branch* | `main` | Only tested code is deployed |
+| **Wait for CI** | on | Railway deploys only after the tests on GitHub have passed |
+| Region* | Singapore | Same place as the databases |
+| Custom Start Command | leave empty | The `Dockerfile` contains it |
+| Healthcheck path* | `/health/live` | The new version gets traffic only after this returns 200 |
+| **Serverless** (under Deploy) | off | The app must never sleep |
+| Restart policy* | On Failure, 10 | "Always" needs a paid plan |
+| Draining time* | 30 seconds | Time to finish open requests during a deploy. The default is 0 |
 
-- **If "Wait for CI" or the draining time is not available on the trial, stop** and decide before continuing.
-- The draining time is 0 s by default, which would end open requests during every deploy.
-- If the draining time is not in the settings, set the variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` instead.
-- All other variables in `.env.example` keep their default values. `METRICS_TOKEN` is not set on purpose: `/metrics` is public and contains no secret data.
+- **Draining time not found?** Add the variable `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` in the **Variables** tab instead.
+- **"Wait for CI" not found?** Check that the service is connected to the branch `main`. If it is still missing, stop and decide before continuing.
 
-## Live checks
+**6d. Deploy**
+1. Click **Deploy** in the banner. The first build takes a few minutes.
+2. Open **Deployments** → the newest deployment. **Build Logs** shows how the image is built. The deploy log shows the running app.
 
-After every deploy:
+**6e. Create the public address**
+1. **Settings** tab → **Networking** → **Public Networking** → **Generate Domain**.
+2. If it asks for a port, enter `3000`. To check it later, click the edit icon next to the domain.
+3. Copy the address, such as `https://something.up.railway.app`. This is the live URL.
 
-```bash
-npm run smoke -- https://<live URL>
+**Result:** the deploy log contains `Connected to Postgres`, `Connected to Redis` and `Process started`, and `<live URL>/health/ready` shows `"status":"ok"` in the browser.
+
+## Step 7: `worker`
+
+1. **New** → **GitHub Repo*** → `tomato-live` again. It is the same repository; only the settings differ.
+2. **Settings** tab: change the service name* to `worker`.
+3. **Variables** tab → **RAW Editor**. Paste this **unchanged**:
+
+```text
+PROCESS_ROLE=worker
+NODE_ENV=${{shared.NODE_ENV}}
+EVAL_HOOKS_ENABLED=${{shared.EVAL_HOOKS_ENABLED}}
+WEBHOOK_SECRET=${{shared.WEBHOOK_SECRET}}
+JWT_SECRET=${{shared.JWT_SECRET}}
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+REDIS_URL=${{Redis.REDIS_URL}}
 ```
 
-After the first deploy, and after a change of variables or plan:
+4. **Settings** tab: the same values as in step 6c, with one difference: leave the **healthcheck path empty**. The worker has no web server, so a health check would always fail.
+5. Do **not** generate a domain.
+6. Click **Deploy** in the banner.
 
-- [ ] The smoke check passes.
-- [ ] The Variables tab of **both** `api` and `worker` shows `EVAL_HOOKS_ENABLED=true` and `WEBHOOK_SECRET=whsec_aiopen_r2_test`.
-- [ ] The log of **both** services has a `Process started` line with the right `role`, `eval_hooks_enabled: true` and `webhook_secret_sha256: 3842e289`.
-- [ ] The log of `api` shows Postgres 16, and Redis 7 with `maxmemory_policy: noeviction`.
-- [ ] `worker` is still running after a few minutes.
-- [ ] After a redeploy, the log of the old version shows `Shutting down` and no `Shutdown took longer` message.
-- [ ] `/docs` opens in Chrome.
+**Result:** the deploy log contains `Process started` with `"role":"worker"`, and the service keeps running.
 
-## Uptime monitor
+## Step 8: Live checks
+
+In a terminal in this repository:
+
+```bash
+npm run smoke -- https://api-production-30caa016.up.railway.app
+```
+
+It must print five lines that start with `ok`. Then check by hand:
+
+| Check | Where |
+|---|---|
+| [ ] `EVAL_HOOKS_ENABLED` is `true` and `WEBHOOK_SECRET` is `whsec_aiopen_r2_test` | `api` → **Variables**, and `worker` → **Variables** |
+| [ ] The `Process started` line has the right `role`, `eval_hooks_enabled: true` and `webhook_secret_sha256: 3842e289` | Deploy log of `api`, and of `worker` |
+| [ ] Postgres is version 16. Redis is version 7 with `maxmemory_policy: noeviction` | Deploy log of `api`, lines `Connected to ...` |
+| [ ] `worker` is still running after 5 minutes | Canvas |
+| [ ] `/docs` opens | Chrome: `<live URL>/docs` |
+| [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
+
+Write down the day the trial ends: ____
+
+After every later deploy, the smoke check alone is enough. Repeat the whole table after a change of variables or plan.
+
+`METRICS_TOKEN` is not set on purpose: `/metrics` is public and contains no secret data. All other variables in `.env.example` keep their default values.
+
+---
+
+## Problems
+
+Look at the deploy log of the failing service first.
+
+| What you see | Cause and solution |
+|---|---|
+| `Invalid configuration:` and a list | The listed variables are missing or wrong in this service's **Variables** tab. If a shared one is listed, check its name in step 5 |
+| `Cannot connect to Postgres (DATABASE_URL)` | `Postgres` is not running, or its name is not exactly `Postgres` |
+| `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
+| Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
+| Postgres: `directory ... exists but is not empty` | `PGDATA` is missing (step 3d) |
+| Postgres: `password authentication failed` | `POSTGRES_PASSWORD` was changed after the first start. Postgres reads it only when it creates the database. **While there is no important data:** open the volume's settings → **Wipe Volume** (deletes everything in it), and Postgres starts again with the new password |
+| Redis: `Can't handle RDB format version` | The disk contains data from Redis 8. While there is no important data, use **Wipe Volume** |
+| The health check fails, but the log contains `Process started` | `PORT` is not `3000`, or the path is not `/health/live`. For `worker`: remove the health check |
+| The browser shows an error page from Railway | The domain uses another port. Set it to `3000` (step 6e) |
+| A change has no effect | It is still staged. Click **Deploy** in the banner |
+| The deploy is waiting or was skipped | The tests on GitHub are still running or have failed |
+| Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |
+
+## Later
+
+### New versions
+
+After a push to `main`, nothing needs to be done in Railway:
+
+1. GitHub Actions runs `ci.yml`. Railway waits, and skips the deploy if it fails.
+2. Railway builds `api` and `worker` from the same commit and starts the new versions. The app exits if Postgres or Redis is not reachable.
+3. `api` receives traffic only after `/health/live` returns 200.
+4. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
+
+### Upgrade to Hobby
+
+| | Trial (now) | Hobby (from judging) |
+|---|---|---|
+| Price | Free, $5 credit once | $5 a month, includes $5 of usage |
+| Ends | After 30 days **or** when the credit is spent. **All services stop** | When cancelled |
+| Restart policy | "On Failure", at most 10 restarts | "Always" |
+
+Check the usage once a week at <https://railway.com/workspace/usage>. **Upgrade at the first of these:**
+1. before the final load test and judging;
+2. 5 days before the trial ends;
+3. when less than $1.50 of credit is left.
+
+After the upgrade:
+1. In the **Settings** tab of all four services, set the restart policy to "Always". Click **Deploy** in the banner.
+2. On the usage page, click **Set Usage Limits** and set **Custom email alert** to $10 for compute usage. Leave **Hard limit** for compute usage empty, because it would stop the services.
+3. Repeat step 8.
+
+Cancel only after the results are known: cancelling stops all services. Trial data is deleted 30 days after the trial ends.
+
+### Uptime monitor
 
 Railway checks only `/health/live`, so it does **not** notice a Postgres or Redis outage. This is intended: Railway restarts a service whose check fails, and restarting the app does not repair a database.
 
 An external uptime monitor must therefore call `https://<live URL>/health/ready` and alert on **any response other than 200**. It is switched on for judging (master plan §29).
-
-## Problems
-
-| What you see | Likely cause |
-|---|---|
-| `Invalid configuration:` and a list | The named variables are missing or wrong |
-| `Cannot connect to Postgres (DATABASE_URL)` or `Cannot connect to Redis (REDIS_URL)` | The database is not running, or a service is not named exactly `Postgres` or `Redis` |
-| Postgres: `directory ... exists but is not empty` | `PGDATA` is missing |
-| `password authentication failed` after changing `POSTGRES_PASSWORD` | Postgres uses this variable only when it creates the database. Change the password in Postgres too |
-| The health check fails, but the log shows `Process started` | `PORT` or the health check path is wrong |
-| Deploy is waiting or was skipped | CI is still running or has failed on GitHub |
-| Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |

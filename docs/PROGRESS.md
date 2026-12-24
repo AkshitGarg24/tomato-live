@@ -4,10 +4,10 @@
 
 ## Current status
 
-- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B5 done and merged to `main` with green CI, B6 left; next: B6)
-- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 changes in the change log
-- **Live URL:** — (not deployed yet)
-- **Last updated:** 2026-12-23
+- **Current section:** 1 — Foundations 🟨 in progress (plan approved 2026-12-22: `docs/sections/01-foundations.md`; batches B1–B6 done; next: close the section with prompt P10)
+- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 and 2026-12-24 changes in the change log
+- **Live URL:** <https://api-production-30caa016.up.railway.app>
+- **Last updated:** 2026-12-24
 
 ## Roadmap
 
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-24 — Master plan matched to Section 1** after the drift check (`docs/reviews/section-01/drift.md`): §5.2 (what the worker loads), §6 (CI steps), §7 (files), §10.1 (request id rule), §17.1 and §24 (`JWT_SECRET` length), §25.1 (official database images, not managed), §25.3 (two builds from one commit), §25.4 (`--wait`). No design decision changed.
 - **2026-12-24 — Hosting plan (D30):** §25.2 and §26: start on Railway's free trial, upgrade to Hobby before the final load test and judging. The trial stops all services after 30 days or when its $5 credit is spent. Free alternatives were compared: they sleep, have too low limits, or need a self-managed server.
 - **2026-12-22 — Metrics library:** §6 now names `@prometheus-io/client`. npm marks `prom-client` as deprecated and replaced by it (B4 review finding 3).
 - **2026-12-22 — No tokens in URLs (D34)** and two small error-format additions, decided while planning batch B2:
@@ -113,6 +114,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-24: Section 1 batch B6 done (task 1.13: first Railway deploy, smoke script, deployment guide, README). Review: one major and four minor findings; the major one was rejected after checking Railway's documentation, the others were fixed. Report: `docs/reviews/section-01/B6-code-review.md`.
+  - **Stopped at:** `api`, `worker`, Postgres and Redis run on Railway (commit `3765393`, green CI). The smoke check passes 5 of 5 against the live URL. 95 API unit tests, 26 integration tests and 12 script tests pass.
+  - **Next:** close Section 1 (P10): drift check, full-section explanation. Then `/clear` and P1 for Section 2.
+  - **Railway trial:** it is a Limited Trial and ends after 30 days (about 2027-01-23) or when the $5 credit is spent; then all services stop. Check the usage weekly. Upgrade rule: `docs/deployment.md`.
+  - **Remember later:** Section 2: migration step before each deploy. Section 8: Railway closes a request after 15 minutes, or after 5 minutes without data. Section 9: the Limited Trial may block OpenAI. Before judging: Hobby plan, restart policy "Always", uptime monitor on `/health/ready`.
+  - **Open questions:** none.
 - 2026-12-23: Section 1 batch B5 done (tasks 1.11–1.12: Docker image, CI, Dependabot). Review: two minor findings, both fixed. Report: `docs/reviews/section-01/B5-code-review.md`.
   - **Stopped at:** B5 closed and merged to `main` (pull request #1, `3978600`). CI is green on `main`, and Dependabot works. 95 API unit tests, 26 integration tests, 5 script tests and 7 image checks pass. Nothing is deployed yet (first deploy is B6).
   - **Next:** `/clear` and P6 for B6 (task 1.13: first Railway deploy, README).

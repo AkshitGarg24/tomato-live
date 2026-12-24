@@ -4,9 +4,9 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations are done: configuration, logging, error format, health checks, metrics, Docker image and CI. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations are done: configuration, logging, error format, health checks, metrics, Docker image, CI and the first deploy. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
-**Live URL:** not deployed yet
+**Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
 ## Run it locally
 

@@ -306,7 +306,7 @@ One Docker image starts in one of three modes, chosen by the `PROCESS_ROLE` envi
 | `worker` | Queue processors + sweepers | Production background service |
 | `all` | Both in one process | Local development, single-container deploy |
 
-`api` uses `NestFactory.create(...)` (HTTP server). `worker` uses `NestFactory.createApplicationContext(...)` (same modules and services, no HTTP server). This satisfies "async worker, never inside the HTTP request" while staying one deployable.
+`api` uses `NestFactory.create(...)` (HTTP server). `worker` uses `NestFactory.createApplicationContext(...)` (no HTTP server). This satisfies "async worker, never inside the HTTP request" while staying one deployable. `AppModule` sets up the shared parts (configuration, logger, Postgres, Redis) once for every mode and adds `ApiModule`, `WorkerModule` or both. The worker therefore has no `/health` and no `/metrics`.
 
 ### 5.3 Data stores
 
@@ -409,7 +409,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Frontend | React + Vite + TypeScript + Tailwind + MapLibre (OpenStreetMap tiles) | §20 |
 | Monorepo | **npm workspaces** (`apps/api`, `apps/web`) | No extra tooling |
 | Container | Multi-stage Dockerfile; `docker-compose.yml` for local | One-command setup |
-| CI | GitHub Actions: lint → typecheck → unit → integration → build image | |
+| CI | GitHub Actions: registry check → lint → format check → typecheck → unit → integration → build image → check image | |
 
 **Alternatives** for each major choice are recorded in ADRs as each section is built (§19.5). The ones most likely to come up in the walkthrough:
 
@@ -431,8 +431,11 @@ tomato-live/
 │   ├── api/                         # NestJS backend (what the judges test)
 │   │   ├── src/
 │   │   │   ├── main.ts              # starts api / worker / all from PROCESS_ROLE
+│   │   │   ├── app.module.ts        # root of every role: shared parts + the modules of the role
 │   │   │   ├── api.module.ts
 │   │   │   ├── worker.module.ts
+│   │   │   ├── bootstrap.ts         # everything that applies to all HTTP requests
+│   │   │   ├── swagger.ts           # /docs and /docs-json
 │   │   │   ├── common/              # errors, filters, pipes, guards, logger, request id, config
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
 │   │   │   ├── redis/               # redis clients (commands, subscriber)
@@ -447,6 +450,9 @@ tomato-live/
 │   │       ├── unit/  integration/  races/  contract/
 │   └── web/                         # React frontend
 ├── scripts/
+│   ├── check-registry.mjs           # every package comes from the public npm registry
+│   ├── check-image.mjs              # checks the built Docker image
+│   ├── smoke.mjs                    # checks a running deployment
 │   ├── simulate.ts                  # G2: 200 orders, 100 moving riders
 │   ├── eval-scenario.ts             # judges' scenario + audit + report
 │   └── sign-webhook.ts              # send a correctly signed (or forged/replayed) webhook
@@ -455,6 +461,7 @@ tomato-live/
 │   ├── TOMATO_LIVE_MASTER_PLAN.md   # this document
 │   ├── PROGRESS.md                  # roadmap, status, decisions, change log
 │   ├── WORKFLOW.md                  # how each section is built and reviewed
+│   ├── deployment.md                # Railway steps, live checks, problems
 │   ├── sections/                    # one task checklist per section (01-foundations.md, …)
 │   ├── reviews/                     # reviewer subagent reports, per section
 │   ├── adr/                         # decision records
@@ -759,7 +766,7 @@ The key and the order are created in the same transaction, so one can never exis
 | Format | JSON, UTF-8 |
 | Field naming | `snake_case` (matches the brief's `offer_id`, `rider_capacity`) |
 | Auth | `Authorization: Bearer <JWT>` on every endpoint, including SSE. Tokens are never accepted in the URL, because URLs are stored in browser history and platform logs. The frontend reads the stream with `fetch`, which can set headers (`EventSource` cannot). D34 |
-| Request id | Every response has `X-Request-Id` (generated, or echoed from the request). It appears in logs and errors. |
+| Request id | Every response has `X-Request-Id` (echoed from the request if it is 1–128 letters, digits, `.`, `_` or `-`; otherwise a new UUID). It appears in logs and errors. |
 | Time | ISO-8601 UTC, e.g. `2026-12-21T08:30:00.000Z` |
 | Coordinates | `lat` ∈ [−90, 90], `lng` ∈ [−180, 180] |
 | Unknown fields | **Stripped, not rejected**: `ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true })` 🟡 D14 |
@@ -1472,7 +1479,7 @@ About 30 scenarios (each status, late and on time, no rider, rider offline) in `
 
 ### 17.1 Authentication and authorisation (M1)
 
-- **JWT** (HS256, `JWT_SECRET` of at least 32 random bytes), 24 h expiry. Passwords hashed with **argon2id**.
+- **JWT** (HS256, `JWT_SECRET` of at least 32 characters, checked at startup; 32 random bytes written as 64 hex characters recommended), 24 h expiry. Passwords hashed with **argon2id**.
 - A global `JwtAuthGuard` (opt out with `@Public()`), a `RolesGuard` with `@Roles(...)`, and **ownership checks inside services** (for example "is this the order's restaurant?"). Roles alone are not enough.
 - Token checks need no database query, which keeps the location endpoint fast.
 
@@ -1690,7 +1697,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 | `PROCESS_ROLE` | `all` / `api` / `worker` | §5.2 |
 | `DATABASE_URL` | `postgres://…` | |
 | `REDIS_URL` | `redis://…` | |
-| `JWT_SECRET` | 64 random characters | |
+| `JWT_SECRET` | 64 random hex characters | at least 32 characters; the public placeholder is refused in production |
 | `JWT_EXPIRES_IN` | `24h` | |
 | `WEBHOOK_SECRET` | **`whsec_aiopen_r2_test`** | required by the brief |
 | `WEBHOOK_TOLERANCE_SECONDS` | `300` | replay window |
@@ -1715,7 +1722,7 @@ Configuration is validated at startup; a missing required variable stops the app
 
 - **Always on** — no plan that sleeps when idle (timers, sweepers and SSE would stop).
 - Long-lived HTTP connections allowed (SSE).
-- Managed **Postgres 16** and **Redis 7** with `maxmemory-policy noeviction` (and persistence enabled if the provider offers it).
+- **Postgres 16** and **Redis 7** with `maxmemory-policy noeviction`. They run as the official Docker images with their own volumes, not as managed databases, so versions and settings equal local development. Redis persistence is on (append-only file).
 - HTTPS URL.
 
 ### 25.2 Hosting 🟡 D30 (decided: Railway)
@@ -1726,8 +1733,8 @@ Alternatives considered: Render (paid instance per service, usually higher total
 
 ### 25.3 Release process
 
-1. CI green on `main` → image built.
-2. Platform deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`) from the same image.
+1. CI green on `main`. CI builds an image only to check it.
+2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run once as a release step before the new version takes traffic.
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
 5. A smoke-test script runs against the live URL: actors → order → webhook → dispatch → accept → audit.
@@ -1736,10 +1743,10 @@ Alternatives considered: Render (paid instance per service, usually higher total
 
 ```bash
 cp .env.example .env
-docker compose up -d     # postgres + redis
+docker compose up -d --wait   # postgres + redis; the app exits if they are not ready
 npm install
-npm run dev              # PROCESS_ROLE=all
-npm run simulate         # watch it at http://localhost:3000/ops once the dashboard exists
+npm run dev                   # PROCESS_ROLE=all
+npm run simulate              # from Section 10; watch it at http://localhost:3000/ops once the dashboard exists
 ```
 
 ---
