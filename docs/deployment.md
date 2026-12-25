@@ -23,7 +23,7 @@ One Railway project in Singapore, with four services:
 | `api` | This repository's `Dockerfile` | Yes, over HTTPS |
 | `worker` | This repository's `Dockerfile` | No |
 
-The order of the steps matters: `api` and `worker` stop at startup if the databases do not exist yet.
+The order of the steps matters: the pre-deploy command, `api` and `worker` all fail if the databases do not exist yet.
 
 ## Railway words used here
 
@@ -307,7 +307,7 @@ After every later deploy, the smoke check alone is enough. Repeat the whole tabl
 
 ## Problems
 
-Look at the deploy log of the failing service first.
+Look at the log of the pre-deploy command of the failing service first, then at its deploy log. The pre-deploy command checks all settings and connects to Postgres, so those errors appear there and the app does not start.
 
 | What you see | Cause and solution |
 |---|---|
@@ -316,7 +316,7 @@ Look at the deploy log of the failing service first.
 | `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
 | Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
 | `Migration failed: waited longer than 60000 ms for a lock` | Another migration or a long transaction is still running. Wait until it has ended, then redeploy |
-| `Migration failed:` and another reason | The SQL does not fit the live data. Nothing was changed, because all migrations run in one transaction. Correct the migration in a new commit |
+| `Migration failed:` and another reason | The SQL does not fit the live data. Nothing was changed, because all migrations run in one transaction. Correct **the failing migration itself** in a new commit: a new migration after it would not help, because the failing one runs first again. This is allowed only because it was never applied to the live database. A local database that already applied the old file does not notice the change; recreate it with `docker compose down --volumes` (deletes all local data), `docker compose up -d --wait` and `npm run db:migrate` |
 | `Migrations older than the newest applied one would be skipped` | Two branches each added a migration, and the newer one was applied first. In `apps/api/src/database/migrations`, delete the named migration: its `.sql` file, its snapshot in `meta/` and its entry in `meta/_journal.json`. Then run `npm run db:generate -- --name <name>`. This is allowed only because the named migration was never applied to the live database |
 | `Pre-deploy command timed out` | A migration took longer than 300 s. Find out why before you raise the limit |
 | Postgres: `directory ... exists but is not empty` | `PGDATA` is missing (step 3d) |
@@ -336,7 +336,7 @@ After a push to `main`, nothing needs to be done in Railway:
 
 1. GitHub Actions runs `ci.yml`. Railway waits, and skips the deploy if it fails.
 2. Railway builds `api` and `worker` from the same commit.
-3. The pre-deploy command of each service applies the missing migrations. If it fails, the new version does not start.
+3. The pre-deploy command of each service applies the missing migrations. If it fails, the new version does not start. Railway does not document whether the old version keeps running then, and we have not tested it. After such a failure, run the smoke check at once.
 4. Railway starts the new versions. The app exits if Postgres or Redis is not reachable.
 5. `api` receives traffic only after `/health/live` returns 200.
 6. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
@@ -345,7 +345,7 @@ Between steps 3 and 6 the old version runs on the new tables. Migrations therefo
 
 ### Look at the live database
 
-Postgres is not reachable from the internet. `railway ssh` opens a shell inside its container.
+Postgres is not reachable from the internet. `railway ssh` opens a shell inside its container. These steps come from Railway's documentation and have not been tried yet.
 
 1. Install Railway's command line tool from the public npm registry: `npm install -g @railway/cli --allow-scripts=@railway/cli --registry=https://registry.npmjs.org/`. The package downloads the program in an install script, which npm blocks without `--allow-scripts`.
 2. `railway login`, with the **personal** account.

@@ -378,7 +378,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | `riders` | riders (capacity, load) | location |
 | `dispatch` | offers, dispatch logic, queue processors, sweepers | orders, riders, location |
 | `tracking` | SSE gateway, ETA | orders, location |
-| `support` | AI tool calls, delay classifier | orders, location |
+| `support` | support_interactions, AI tool calls, delay classifier | orders, location |
 | `admin` | stats, audit | all (read only) |
 | `eval` | test hooks (only when `EVAL_HOOKS_ENABLED=true`) | auth, restaurants, riders, location |
 | `common` | error format, validation, logging, request id, config, DB and Redis providers | — |
@@ -411,7 +411,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Container | Multi-stage Dockerfile; `docker-compose.yml` for local | One-command setup |
 | CI | GitHub Actions: registry check → lint → format check → typecheck → migration check → unit → integration → build image → check image | |
 
-**Alternatives** for each major choice are recorded in ADRs as each section is built (§19.5). The ones most likely to come up in the walkthrough:
+**Alternatives** for each major choice are recorded in ADRs (§19.5). The ones most likely to come up in the walkthrough:
 
 | Choice | Rejected alternative | Reason |
 |---|---|---|
@@ -431,6 +431,7 @@ tomato-live/
 │   ├── api/                         # NestJS backend (what the judges test)
 │   │   ├── src/
 │   │   │   ├── main.ts              # starts api / worker / all from PROCESS_ROLE
+│   │   │   ├── migrate.ts           # separate program: applies the migrations before a deploy
 │   │   │   ├── app.module.ts        # root of every role: shared parts + the modules of the role
 │   │   │   ├── api.module.ts
 │   │   │   ├── worker.module.ts
@@ -446,8 +447,10 @@ tomato-live/
 │   │   │   │   ├── support/         # ai.service, tools/, delay-classifier.ts
 │   │   │   │   ├── admin/  eval/
 │   │   │   └── health/
-│   │   └── test/
-│   │       ├── unit/  integration/  races/  contract/
+│   │   ├── test/
+│   │   │   ├── unit/  integration/  races/  contract/
+│   │   │   └── support/             # helpers shared by the tests
+│   │   └── drizzle.config.ts        # settings for generating migrations
 │   └── web/                         # React frontend
 ├── scripts/
 │   ├── check-registry.mjs           # every package comes from the public npm registry
@@ -499,6 +502,12 @@ erDiagram
     riders ||--o{ offers : receives
     orders ||--o{ payments : "paid by"
     riders ||--o{ orders : delivers
+    menu_items ||--o{ order_items : "ordered as"
+    webhook_events ||--o| payments : "recorded as"
+    users ||--o{ idempotency_keys : sends
+    orders ||--o{ idempotency_keys : "created with"
+    users ||--o{ support_interactions : asks
+    orders ||--o{ support_interactions : "asked about"
 ```
 
 ### 8.2 Tables
@@ -649,9 +658,9 @@ Indexes: `(order_id)`; UNIQUE `(order_id) WHERE status = 'SUCCEEDED'` (an order 
 |---|---|
 | id text **PK** | provider event `id` — the primary key makes processing an event twice impossible |
 | type | |
-| signature_timestamp | the `t` value |
-| received_at, processed_at | |
-| result | CHECK: `processed`, `ignored` |
+| signature_timestamp | the `t` value (Unix seconds), stored as `timestamptz` |
+| received_at, processed_at | `processed_at` is empty until the end of the transaction |
+| result | CHECK: `processed`, `ignored`; empty until the end of the transaction |
 
 **`idempotency_keys`**
 
@@ -659,7 +668,7 @@ Indexes: `(order_id)`; UNIQUE `(order_id) WHERE status = 'SUCCEEDED'` (an order 
 |---|---|
 | user_id + key | composite PK (keys are per user) |
 | request_hash | SHA-256 of the canonical request body |
-| response_status, response_body | stored response for replay; the body is `json`, not `jsonb`, so that its key order is kept |
+| response_status, response_body | stored response for replay; the body is `json`, not `jsonb`, so that its key order is kept. Both are empty until the end of the transaction |
 | order_id | uuid FK orders, nullable; set once the order exists |
 | created_at | indexed; rows older than 24 h are deleted by a sweeper |
 
@@ -1396,7 +1405,7 @@ In one transaction:
 
 ```sql
 INSERT INTO webhook_events (id, type, signature_timestamp, received_at)
-VALUES ($event_id, $type, $t, now())
+VALUES ($event_id, $type, to_timestamp($t), now())
 ON CONFLICT (id) DO NOTHING
 RETURNING id;
 ```
@@ -1416,6 +1425,7 @@ The event record and its effects commit together, so a crash cannot leave one wi
 | `round(amount × 100)` differs from `total_paise` | Recorded with `amount_mismatch = true`; order still paid; shown to ops |
 | New event id for an already-paid order | Recorded as `DUPLICATE_PAYMENT` for refund; no state change; `200` |
 | Payment for a CANCELLED order | Recorded; `REFUND_PENDING`; `200` |
+| Payment for an unknown order | Event stored as `ignored`, no payment row; `200 ignored`, `ORDER_NOT_FOUND` (§11.10) |
 | Unknown `type` | `200 ignored` |
 
 ### 15.5 Mock provider and signing script
@@ -1610,7 +1620,7 @@ Simulator flag `--chaos`: some riders ignore offers (timeout path), some accept 
 
 ### 19.5 Architecture Decision Records
 
-`docs/adr/` gets one short record per major decision as it is built: context, decision, alternatives rejected, consequences. Planned: DB constraints for dispatch safety (vs locks), Redis GEO (vs PostGIS), SSE (vs WebSocket), BullMQ (vs a Postgres queue), events after commit with sweeper recovery (vs an outbox relay), rule-based delay classification, webhook duplicate handling.
+`docs/adr/` gets one short record per major decision: context, decision, alternatives rejected, consequences. Planned: DB constraints for dispatch safety (vs locks), Redis GEO (vs PostGIS), SSE (vs WebSocket), BullMQ (vs a Postgres queue), events after commit with sweeper recovery (vs an outbox relay), rule-based delay classification, webhook duplicate handling. The records for Sections 4, 5 and 7 are written when those sections are closed, all others in Section 13.
 
 ### 19.6 Engineering basics
 
@@ -1749,7 +1759,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys.
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
-5. A smoke-test script runs against the live URL: actors → order → webhook → dispatch → accept → audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json` and the error format. Later sections add the business flow: actors → order → webhook → dispatch → accept → audit.
 
 ### 25.4 Local
 
