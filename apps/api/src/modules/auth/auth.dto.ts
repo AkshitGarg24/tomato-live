@@ -1,16 +1,15 @@
 import { ApiProperty, PickType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsNotEmpty, IsString, Length } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsString } from 'class-validator';
 import { userRole } from '../../database/schema/actors';
 import type { Role } from '../../common/auth/auth-user';
 import { IsName, MAX_NAME_LENGTH } from '../../common/validation/is-name.decorator';
-
-/** Postgres accepts only lowercase emails (D38). */
-function normalizeEmail({ value }: { value: unknown }): unknown {
-  if (typeof value !== 'string') return value;
-  // Half of a Unicode pair, such as "\ud800", makes @IsEmail() throw. Null is refused with a 400.
-  return /\p{Surrogate}/u.test(value) ? null : value.trim().toLowerCase();
-}
+import {
+  IsPassword,
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from '../../common/validation/is-password.decorator';
+import { normalizeEmail } from '../../common/validation/normalize-email';
 
 export class LoginDto {
   @ApiProperty({ example: 'asha@example.com', description: 'Capital letters do not matter.' })
@@ -26,9 +25,12 @@ export class LoginDto {
 }
 
 export class RegisterDto extends PickType(LoginDto, ['email']) {
-  @ApiProperty({ example: 'correct-horse-battery', minLength: 8, maxLength: 128 })
-  @IsString()
-  @Length(8, 128)
+  @ApiProperty({
+    example: 'correct-horse-battery',
+    minLength: MIN_PASSWORD_LENGTH,
+    maxLength: MAX_PASSWORD_LENGTH,
+  })
+  @IsPassword()
   password!: string;
 
   @ApiProperty({ example: 'Asha Rao', minLength: 1, maxLength: MAX_NAME_LENGTH })

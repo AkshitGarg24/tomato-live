@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsEmail,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -13,6 +14,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsPassword } from '../validation/is-password.decorator';
+import { normalizeEmail } from '../validation/normalize-email';
 import { IsIncreasing } from './is-increasing.decorator';
 import { toBoolean, toList, toNumber, toNumberList } from './parsers';
 
@@ -51,6 +54,16 @@ export class AppConfig {
     message: '$property must be a number followed by s, m, h or d, such as 24h',
   })
   JWT_EXPIRES_IN: string = '24h';
+
+  // The first admin, created by migrate.ts. loadConfig() checks that both or neither are set.
+  @IsOptional()
+  @Transform(normalizeEmail)
+  @IsEmail()
+  ADMIN_EMAIL?: string;
+
+  @IsOptional()
+  @IsPassword()
+  ADMIN_PASSWORD?: string;
 
   @IsString()
   @IsNotEmpty()

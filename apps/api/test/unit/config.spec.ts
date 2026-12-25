@@ -18,6 +18,8 @@ const ALL_VARIABLES = [
   'REDIS_URL',
   'JWT_SECRET',
   'JWT_EXPIRES_IN',
+  'ADMIN_EMAIL',
+  'ADMIN_PASSWORD',
   'WEBHOOK_SECRET',
   'WEBHOOK_TOLERANCE_SECONDS',
   'EVAL_HOOKS_ENABLED',
@@ -59,6 +61,8 @@ describe('loadConfig', () => {
       PORT: 3000,
       PROCESS_ROLE: 'all',
       JWT_EXPIRES_IN: '24h',
+      ADMIN_EMAIL: undefined,
+      ADMIN_PASSWORD: undefined,
       WEBHOOK_TOLERANCE_SECONDS: 300,
       EVAL_HOOKS_ENABLED: false,
       OPENAI_API_KEY: undefined,
@@ -151,6 +155,29 @@ describe('loadConfig', () => {
     });
 
     expect(message).toContain('JWT_SECRET');
+    expect(message).not.toContain('hidden');
+  });
+
+  it('reads the first admin, with the email in lowercase', () => {
+    const admin = { ADMIN_EMAIL: ' Ops@Example.com ', ADMIN_PASSWORD: ' admin password ' };
+
+    expect(loadConfig({ ...required, ...admin })).toMatchObject({
+      ADMIN_EMAIL: 'ops@example.com',
+      ADMIN_PASSWORD: ' admin password ',
+    });
+  });
+
+  it.each([
+    [{ ADMIN_EMAIL: 'ops@example.com' }, 'must be set together'],
+    [{ ADMIN_PASSWORD: 'hidden-password' }, 'must be set together'],
+    [{ ADMIN_EMAIL: 'ops@example.com', ADMIN_PASSWORD: ' ' }, 'must be set together'],
+    [{ ADMIN_EMAIL: 'hidden', ADMIN_PASSWORD: 'hidden-password' }, 'ADMIN_EMAIL must be an email'],
+    [{ ADMIN_EMAIL: 'ops@example.com', ADMIN_PASSWORD: 'hidden' }, 'ADMIN_PASSWORD must be 8 to'],
+  ])('refuses the first admin %j', (admin, problem) => {
+    const message = errorMessage({ ...required, ...admin });
+
+    expect(message.split('\n- ')).toHaveLength(2);
+    expect(message).toContain(problem);
     expect(message).not.toContain('hidden');
   });
 

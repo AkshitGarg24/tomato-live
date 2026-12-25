@@ -1,0 +1,21 @@
+import { ValidateBy } from 'class-validator';
+
+// Not @IsLatitude() and @IsLongitude(): they also accept text, which would reach the calculations.
+
+export function IsLat(): PropertyDecorator {
+  return isWithin('isLat', 90);
+}
+
+export function IsLng(): PropertyDecorator {
+  return isWithin('isLng', 180);
+}
+
+function isWithin(name: string, limit: number): PropertyDecorator {
+  return ValidateBy({
+    name,
+    validator: {
+      validate: (value: unknown) => typeof value === 'number' && Math.abs(value) <= limit,
+      defaultMessage: () => `$property must be a number from -${limit} to ${limit}`,
+    },
+  });
+}

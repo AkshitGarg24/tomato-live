@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import * as argon2 from 'argon2';
 import { Client } from 'pg';
 import { createLogger } from '../../src/common/logger/logger';
 import { MIGRATION_LOCK, runMigrations } from '../../src/database/run-migrations';
@@ -40,7 +41,7 @@ beforeEach(async () => {
 afterEach(() => client.end());
 
 /** Runs the built program, as the hosting platform does. */
-async function runProgram(databaseUrl = url) {
+async function runProgram(databaseUrl = url, admin: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, [MIGRATE], {
     env: {
       ...process.env,
@@ -49,6 +50,10 @@ async function runProgram(databaseUrl = url) {
       REDIS_URL: 'redis://localhost',
       JWT_SECRET: 'j'.repeat(32),
       WEBHOOK_SECRET: 'webhook-secret',
+      // Otherwise the program would take them from the developer's own .env file.
+      ADMIN_EMAIL: '',
+      ADMIN_PASSWORD: '',
+      ...admin,
     },
   });
   let output = '';
@@ -178,4 +183,91 @@ it('gives up when the lock never becomes free', async () => {
     'Migration failed: waited longer than 200 ms for a lock.',
   );
   expect(await tableNames()).toEqual([]);
+});
+
+describe('the first admin', () => {
+  const ADMIN = { ADMIN_EMAIL: 'Ops@Example.com', ADMIN_PASSWORD: 'first-password' };
+
+  interface UserRow {
+    email: string;
+    password_hash: string;
+    name: string;
+    role: string;
+  }
+
+  async function userRows(): Promise<UserRow[]> {
+    const { rows } = await client.query<UserRow>(
+      'SELECT email, password_hash, name, role FROM users',
+    );
+    return rows;
+  }
+
+  it('is created once, and a later run does not change it', async () => {
+    const first = await runProgram(url, ADMIN);
+    const created = await userRows();
+
+    expect(first.exitCode).toBe(0);
+    expect(first.output).toContain('First admin created');
+    expect(created).toEqual([
+      {
+        email: 'ops@example.com',
+        password_hash: expect.any(String) as string,
+        name: 'Admin',
+        role: 'admin',
+      },
+    ]);
+    expect(await argon2.verify(created[0]!.password_hash, 'first-password')).toBe(true);
+
+    const second = await runProgram(url, { ...ADMIN, ADMIN_PASSWORD: 'second-password' });
+
+    expect(second.exitCode).toBe(0);
+    expect(second.output).toContain('The admin already exists');
+    expect(await userRows()).toEqual(created);
+    expect(first.output + second.output).not.toMatch(/first-password|second-password|argon2|ops@/i);
+  });
+
+  it('is created once when two programs run at the same time', async () => {
+    await runProgram();
+    const results = await Promise.all([runProgram(url, ADMIN), runProgram(url, ADMIN)]);
+
+    expect(results.map(({ exitCode }) => exitCode)).toEqual([0, 0]);
+    expect(await userRows()).toHaveLength(1);
+  });
+
+  it('is skipped when the variables are not set', async () => {
+    expect((await runProgram()).exitCode).toBe(0);
+    expect(await userRows()).toEqual([]);
+  });
+
+  it('stops before the database changes when only one variable is set', async () => {
+    const { exitCode, output } = await runProgram(url, { ADMIN_PASSWORD: 'first-password' });
+
+    expect(exitCode).toBe(1);
+    expect(output).toContain('ADMIN_EMAIL and ADMIN_PASSWORD must be set together');
+    expect(output).not.toContain('first-password');
+    expect(await tableNames()).toEqual([]);
+  });
+
+  it('never promotes an existing account', async () => {
+    await runProgram();
+    await client.query(
+      `INSERT INTO users (email, name, role) VALUES ('ops@example.com', 'Asha', 'customer')`,
+    );
+    const { exitCode, output } = await runProgram(url, ADMIN);
+
+    expect(exitCode).toBe(1);
+    expect(output).toContain('ADMIN_EMAIL belongs to a user who is not an admin.');
+    expect(output).not.toContain('first-password');
+    expect(await userRows()).toMatchObject([{ role: 'customer', password_hash: null }]);
+  });
+
+  it('does not print the values of a failed query', async () => {
+    await runProgram();
+    await client.query(`ALTER TABLE users ADD CONSTRAINT no_admin CHECK (role <> 'admin')`);
+    const { exitCode, output } = await runProgram(url, ADMIN);
+
+    expect(exitCode).toBe(1);
+    expect(output).toContain('Creating the first admin failed: new row for relation "users"');
+    expect(output).not.toMatch(/first-password|argon2|ops@/i);
+  });
 });

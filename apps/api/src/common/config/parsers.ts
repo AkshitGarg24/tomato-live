@@ -1,6 +1,6 @@
 import { TransformFnParams } from 'class-transformer';
 
-// Environment variables are always text. A value that cannot be parsed becomes NaN or stays text,
+// Environment variables and query parameters are always text. A value that cannot be parsed becomes NaN or stays text,
 // so the validation decorators reject it.
 
 export function toNumber({ value }: TransformFnParams): number {
@@ -24,6 +24,6 @@ export function toNumberList(params: TransformFnParams): number[] {
 }
 
 // Number() alone would accept '' (as 0), '0x10' and '1e3'.
-function parseNumber(text: string): number {
+export function parseNumber(text: string): number {
   return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
 }

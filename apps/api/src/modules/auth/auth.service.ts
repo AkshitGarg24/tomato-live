@@ -1,13 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, SQL } from 'drizzle-orm';
 import { AppException } from '../../common/errors/app.exception';
-import { DATABASE, type Database } from '../../database/connect-database';
+import {
+  DATABASE,
+  type Database,
+  type DatabaseOrTransaction,
+} from '../../database/connect-database';
 import { restaurants, users } from '../../database/schema/actors';
 import { LoginDto, LoginResponse, RegisterDto, RegisterResponse, UserDto } from './auth.dto';
 import { PasswordService } from './password.service';
 import { TokenService } from './token.service';
 
 type User = typeof users.$inferSelect & { restaurantId: string | null };
+type NewUser = Pick<typeof users.$inferInsert, 'email' | 'passwordHash' | 'name' | 'role'>;
 
 @Injectable()
 export class AuthService {
@@ -19,16 +24,25 @@ export class AuthService {
 
   async register({ email, password, name }: RegisterDto): Promise<RegisterResponse> {
     const passwordHash = await this.passwords.hash(password);
+    const user = await this.createUser(this.database, {
+      email,
+      passwordHash,
+      name,
+      role: 'customer',
+    });
+    return { user: toUserDto(user), token: this.tokens.issue(user).token };
+  }
+
+  /** The caller creates the second row of a restaurant or rider, in the same transaction. */
+  async createUser(database: DatabaseOrTransaction, values: NewUser): Promise<User> {
     // Not a search first: two requests at the same time would both find nothing.
-    const [created] = await this.database
+    const [created] = await database
       .insert(users)
-      .values({ email, passwordHash, name, role: 'customer' })
+      .values(values)
       .onConflictDoNothing({ target: users.email })
       .returning();
     if (!created) throw new AppException('EMAIL_TAKEN', 'A user with this email already exists.');
-
-    const user: User = { ...created, restaurantId: null };
-    return { user: toUserDto(user), token: this.tokens.issue(user).token };
+    return { ...created, restaurantId: null };
   }
 
   async login({ email, password }: LoginDto): Promise<LoginResponse> {
@@ -60,7 +74,7 @@ export class AuthService {
 }
 
 /** Names every field, so that the password hash can never be part of a response. */
-function toUserDto(user: User): UserDto {
+export function toUserDto(user: User): UserDto {
   return {
     id: user.id,
     email: user.email,

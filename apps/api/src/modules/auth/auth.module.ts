@@ -36,6 +36,6 @@ const ALGORITHM = 'HS256';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
-  exports: [TokenService],
+  exports: [AuthService, PasswordService, TokenService],
 })
 export class AuthModule {}

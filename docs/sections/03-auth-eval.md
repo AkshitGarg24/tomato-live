@@ -81,7 +81,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`.
 ## Batches
 
 - [x] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
-- [ ] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
+- [x] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
 - [ ] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
 - [ ] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
@@ -121,3 +121,14 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 - Not checked: the "Authorize" button in `/docs` in a browser.
 - For B2: use `@IsName()` for the names of restaurants and menu items. Create users with `PasswordService` and `ON CONFLICT DO NOTHING`, as in `AuthService.register`, so that the transaction of 3.4 is not aborted.
 - For later: a new endpoint needs a token by default. Test controllers without a token need `@Public()`.
+
+**B2 (2026-12-25)**
+- ✅ 3.3 `GET /api/restaurants`, `GET /api/restaurants/:id/menu`, `POST /api/restaurants/:id/menu-items`; shared helpers `@IdParam()`, `PageQuery` and `toPage()`, `toPaise()` and `toRupees()`, `@IsPrice()`, `@IsLat()`, `@IsLng()`. Tests: `restaurants.int-spec.ts`, `money.spec.ts`.
+- ✅ 3.4 `POST /api/admin/users` in one transaction; new modules `admin` and `riders`. Tests: `admin-users.int-spec.ts`.
+- ✅ 3.5 First admin in the migration command; `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Tests: `migrate.int-spec.ts`, `config.spec.ts`.
+- Decisions (owner, 2026-12-25): `radius_km` is 5 by default and at most 50, and is ignored without `near`; a restaurant created by an admin is open at once; `restaurant` and `rider` are ignored for a role that does not use them; a menu item costs at most ₹100,000; the menu is sorted by name; `POST menu-items` returns the item as in the menu; an unknown cursor gives an empty page; `distance_km` has 2 decimals; the first admin is named "Admin"; both admin variables are empty in `.env.example`.
+- Deviation: `@IsPassword()` in `src/common/validation/` is used for registration and for `ADMIN_PASSWORD`. `normalizeEmail` moved there from `auth.dto.ts`.
+- Review finding 1 (`"capacity": null` caused a 500): accepted, reproduced and fixed. Test added.
+- For B3: `RestaurantsService.create` and `RidersService.create` insert one row each; the eval hook needs multi-row inserts. `near.lat` needs its own limit of ±85, because `@IsLat()` allows ±90.
+- For B4: `migrate.js` prints extra log lines when the admin variables are set. Without them it prints one line, which `check-image.mjs` reads as JSON.
+- For later: `@IsOptional()` also accepts `null`; use a default value instead where Postgres does not allow `null`. Section 4: `PageQuery` expects a sort order that ends with the id. Section 7: a restaurant may have a latitude up to ±90, but Redis GEO searches only up to about ±85.

@@ -1,4 +1,5 @@
-import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle, NodePgDatabase, NodePgQueryResultHKT } from 'drizzle-orm/node-postgres';
+import type { PgDatabase } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import { Logger } from 'pino';
 import { describeError, StartupError } from '../common/errors/startup-error';
@@ -9,6 +10,9 @@ export const DATABASE = Symbol('DATABASE');
 
 /** Drizzle for queries. $client is the connection pool below it. */
 export type Database = NodePgDatabase & { $client: Pool };
+
+/** For methods that can also be part of a transaction which another module has started. */
+export type DatabaseOrTransaction = PgDatabase<NodePgQueryResultHKT>;
 
 const MAX_CONNECTIONS = 10;
 const CONNECT_TIMEOUT_MS = 5_000;

@@ -30,6 +30,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   if (config.NODE_ENV === 'production' && config.JWT_SECRET === JWT_SECRET_PLACEHOLDER) {
     problems.push('JWT_SECRET must not be the public placeholder from .env.example in production');
   }
+  if ('ADMIN_EMAIL' in provided !== 'ADMIN_PASSWORD' in provided) {
+    problems.push('ADMIN_EMAIL and ADMIN_PASSWORD must be set together, or not at all');
+  }
   if (problems.length > 0) throw new ConfigError(problems);
 
   return config;
