@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 2 — Database schema 🟨 in progress (Track A; plan approved 2026-12-24: `docs/sections/02-database-schema.md`, 8 tasks, 3 batches). B1 is done. Next: `/clear`, then prompt P6 for B2 (tasks 2.4–2.6). Section 1 is done (`docs/sections/01-foundations.md`)
+- **Current section:** 2 — Database schema 🟨 in progress (Track A; plan approved 2026-12-24: `docs/sections/02-database-schema.md`, 8 tasks, 3 batches). B1 and B2 are done. Next: `/clear`, then prompt P6 for B3 (tasks 2.7–2.8). Section 1 is done (`docs/sections/01-foundations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the 2026-12-22 and 2026-12-24 changes in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-25
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-25 — Foreign keys in §8.2**, decided while planning batch B2: `order_items.menu_item_id`, `idempotency_keys.order_id`, `support_interactions.user_id` and `order_id`. Defaults and empty columns are listed in the section file. After the B2 review: order amounts cannot be negative, and a fallback reason exists exactly when `mode` is `fallback`.
 - **2026-12-24 — Section 2 plan written** (`docs/sections/02-database-schema.md`: 8 tasks, 3 batches). Master plan changes approved by the owner:
   - §8.1, §8.2, §26: one restaurant per owner (D35).
   - §8.2: `orders.dropoff_address` and `orders.notes`, which §11.3 accepts but no table stored.
@@ -120,6 +121,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: Section 2 batch B2 done (tasks 2.4–2.6: orders, offers, payments and support tables; all 12 tables of §8.2 now exist). Review: three minor findings, all fixed. Report: `docs/reviews/section-02/B2-code-review.md`.
+  - **Stopped at:** B2 closed; the owner commits it. 97 API unit tests, 98 integration tests and 12 script tests pass. The live database is still empty; it gets the tables in B3.
+  - **Next:** commit B2, `/clear` and P6 for B3 (tasks 2.7–2.8: migration checks in CI and in the image, Railway pre-deploy command). B3 needs the owner's Railway account.
+  - **Remember later:** see the B2 notes in the section file (Sections 4 and 5).
+  - **Open questions:** none. The unstable tests from B1 are most likely fixed (`4db24ef`); if one fails again, look for another cause.
 - 2026-12-25: Section 2 batch B1 done (tasks 2.1–2.3: first four tables, migration program, one database per test file). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-02/B1-code-review.md`.
   - **Stopped at:** B1 closed. 97 API unit tests, 48 integration tests, 12 script tests and 7 image checks pass, but the integration tests are not fully stable (see the open question). The local database has the four tables. The live database is still empty; it gets them in B3.
   - **Next:** `/clear` and P6 for B2 (tasks 2.4–2.6: orders, offers, payments and support tables).

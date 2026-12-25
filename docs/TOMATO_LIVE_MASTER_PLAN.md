@@ -560,7 +560,7 @@ Index: `(restaurant_id)`.
 | status | enum `PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED` | |
 | payment_status | enum `PENDING, SUCCEEDED, REFUND_PENDING, REFUNDED` | |
 | dispatch_status | enum `NOT_STARTED, SEARCHING, OFFERED, ASSIGNED, NO_RIDER_AVAILABLE` | shown to customers ("looking for a rider") |
-| subtotal_paise, delivery_fee_paise, total_paise | int | **`CHECK (total_paise = subtotal_paise + delivery_fee_paise)`** |
+| subtotal_paise, delivery_fee_paise, total_paise | int | **`CHECK (total_paise = subtotal_paise + delivery_fee_paise)`**; CHECK `subtotal_paise > 0` and `delivery_fee_paise >= 0` |
 | currency | text default `INR` | |
 | pickup_lat/lng, dropoff_lat/lng | double | |
 | dropoff_address, notes | text, nullable | `delivery.address` and `notes` from the request (§11.3) |
@@ -580,7 +580,7 @@ Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`
 |---|---|---|
 | id | uuid PK | |
 | order_id | uuid FK | |
-| menu_item_id | uuid, nullable | null for ad-hoc items (§11.3) |
+| menu_item_id | uuid FK menu_items, nullable | null for ad-hoc items (§11.3) |
 | name | text | |
 | unit_price_paise | int, CHECK > 0 | |
 | quantity | int, CHECK > 0 | |
@@ -659,10 +659,10 @@ Indexes: `(order_id)`; UNIQUE `(order_id) WHERE status = 'SUCCEEDED'` (an order 
 | user_id + key | composite PK (keys are per user) |
 | request_hash | SHA-256 of the canonical request body |
 | response_status, response_body | stored response for replay; the body is `json`, not `jsonb`, so that its key order is kept |
-| order_id | |
+| order_id | uuid FK orders, nullable; set once the order exists |
 | created_at | indexed; rows older than 24 h are deleted by a sweeper |
 
-**`support_interactions`** — `id, user_id, order_id, question, answer, mode (llm|fallback), fallback_reason, tools_called jsonb, delay_reason, latency_ms, created_at`. Audit trail for AI answers. CHECK on `mode` and `fallback_reason` (values in §11.12).
+**`support_interactions`** — `id, user_id, order_id, question, answer, mode (llm|fallback), fallback_reason, tools_called jsonb, delay_reason, latency_ms, created_at`. Audit trail for AI answers. CHECK on `mode` and `fallback_reason` (values in §11.12); a `fallback_reason` exists exactly when `mode` is `fallback`. `user_id` and `order_id` are foreign keys; `order_id` is null when the customer has no active order.
 
 Bonus features add their own columns by migration when they are built (§18).
 

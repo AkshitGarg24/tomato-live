@@ -14,6 +14,20 @@ const JOURNAL = join(__dirname, '../../src/database/migrations/meta/_journal.jso
 const TAGS = (
   JSON.parse(readFileSync(JOURNAL, 'utf8')) as { entries: { tag: string }[] }
 ).entries.map(({ tag }) => tag);
+const ALL_TABLES = [
+  'idempotency_keys',
+  'menu_items',
+  'offers',
+  'order_events',
+  'order_items',
+  'orders',
+  'payments',
+  'restaurants',
+  'riders',
+  'support_interactions',
+  'users',
+  'webhook_events',
+];
 
 let url: string;
 let client: Client;
@@ -77,7 +91,7 @@ it('creates all tables in an empty database, and changes nothing the second time
 
   expect(first.exitCode).toBe(0);
   expect(JSON.parse(first.output)).toMatchObject({ message: 'Migrations applied', applied: TAGS });
-  expect(tables).toEqual(expect.arrayContaining(['menu_items', 'restaurants', 'riders', 'users']));
+  expect(tables).toEqual(ALL_TABLES);
   expect(await appliedCount()).toBe(TAGS.length);
 
   const second = await runProgram();

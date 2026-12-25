@@ -16,6 +16,8 @@ All tables of master plan §8.2 exist, locally and on Railway, created by commit
 - Q: Can one owner have several restaurants? → A: No, `restaurants.owner_user_id` is unique (D35). (owner, 2026-12-24)
 - Q: Where do migrations run on Railway? → A: As pre-deploy command of both `api` and `worker`, with a Postgres advisory lock (D36). (owner, 2026-12-24)
 - Q: How does the local database get migrations? → A: By hand, with `npm run db:migrate`. (owner, 2026-12-24)
+- Q: Is `order_items.menu_item_id` a foreign key? → A: Yes. A menu item that was ordered cannot be deleted. (owner, 2026-12-25)
+- Q: Defaults and empty columns that §8.2 does not state? → A: New orders start as `PLACED`, `PENDING`, `NOT_STARTED`. Coordinates, `promised_delivery_at`, `created_at` and `updated_at` are required; the other times are empty until they happen. `order_events.payload` defaults to `{}` and `actor_id` may be empty. `support_interactions.order_id` may be empty. `idempotency_keys` and `support_interactions` have foreign keys to `users` and `orders`. `cancelled_by` stays free text; Section 4 decides its content. (owner, 2026-12-25)
 
 ## Additions to §8 (approved, also written into the master plan)
 
@@ -23,6 +25,8 @@ All tables of master plan §8.2 exist, locally and on Railway, created by commit
 |---|---|---|
 | `restaurants` | `owner_user_id` UNIQUE | A login with two restaurants; the token holds only one |
 | `orders` | CHECK `total_paise = subtotal_paise + delivery_fee_paise` | A wrong total. Section 11 replaces it when it adds `surge_fee_paise` |
+| `orders` | CHECK `subtotal_paise > 0` and `delivery_fee_paise >= 0` (added 2026-12-25, B2 review) | Negative amounts with a correct sum |
+| `support_interactions` | CHECK: `fallback_reason` exists exactly when `mode` is `fallback` (added 2026-12-25, B2 review) | A contradictory audit trail |
 | `orders` | CHECK: `PICKED_UP` and `DELIVERED` need a `rider_id` | A delivered order without a rider |
 | `order_events` | `order_id` is a foreign key | Events without an order |
 | `payments` | `provider_event_id` UNIQUE, foreign key to `webhook_events` | Two payments from one event |
@@ -87,7 +91,7 @@ All tables of master plan §8.2 exist, locally and on Railway, created by commit
 ## Batches
 
 - [x] **B1** — 2.1, 2.2, 2.3: the first tables and the tools to create them. The command and the test databases need at least one real migration.
-- [ ] **B2** — 2.4, 2.5, 2.6: the remaining tables. They refer to each other and use the same test setup. Offers and payments need orders.
+- [x] **B2** — 2.4, 2.5, 2.6: the remaining tables. They refer to each other and use the same test setup. Offers and payments need orders.
 - [ ] **B3** — 2.7, 2.8: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
 Pushing B1 or B2 to `main` before B3 is safe: no code uses the tables, and the live database stays empty until B3.
@@ -128,3 +132,16 @@ If the pre-deploy command fails, Railway does not continue that deployment. Its 
 - Open: 2 of the last 8 integration runs had one failing test, each time a different one from Section 1: "refuses a write during an outage at once and never sends it later" (Redis) and "role api answers requests" (404 instead of 200). The other 6 runs passed. Cause not known; both tests use `freePort()`, so a port conflict is possible but not proven. Not checked whether it also happens without B1.
 - For B2: `npm run db:generate -- --name <name>` names a migration. A new test file that needs tables must call `createTestDatabase()`.
 - For B3: the README and `CLAUDE.md` do not list the two new commands yet (task 2.8).
+
+**B2 (2026-12-25)**
+- ✅ 2.4 `orders`, `order_items`, `order_events`, `idempotency_keys` (migration `0001_orders`). Tests: `schema-orders.int-spec.ts`.
+- ✅ 2.5 `offers` with its three unique partial indexes (migration `0002_offers`). Tests: `schema-offers.int-spec.ts`.
+- ✅ 2.6 `webhook_events`, `payments`, `support_interactions` (migration `0003_payments`). Tests: `schema-payments.int-spec.ts`.
+- Addition: helpers that create valid rows are shared in `test/integration/setup/test-rows.ts`. `migrate.int-spec.ts` now expects exactly 12 tables.
+- The index for a customer's newest orders needs `.desc().nullsFirst()`. Drizzle writes `NULLS LAST` by default, and Postgres then sorts the rows itself.
+- Unstable tests from B1: `freePort()` chose ports that macOS also gives to other programs. Two programs can then share a port, and a request can reach the wrong one (reproduced with a 404). Fixed in a separate commit (`4db24ef`); the integration tests then passed 10 times in a row. Not proven that this caused the failures in B1.
+- Review finding 1 (no test for many orders competing for one rider): accepted, test added.
+- Review finding 2 (negative amounts with a correct sum): accepted, `orders_amounts_range` added.
+- Review finding 3 (`mode` and `fallback_reason` can contradict each other): accepted, `support_interactions_reason_only_for_fallback` added.
+- For Section 4: decide the content of `orders.cancelled_by`. Every update of an order must set `updated_at`; the default is only for new orders.
+- For Section 5: decide the response to a payment for an unknown order. The foreign key rejects it, and the plan does not cover it.
