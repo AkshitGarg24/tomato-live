@@ -2,7 +2,7 @@
 
 **Track:** A   **Risk:** low (token guards and eval hook: medium)
 **Master plan sections:** §4, §11.1–11.2, §11.11, §17.1–17.2 (plus §5.5 module rules, §8.3 Redis keys for rider positions)
-**Status:** in progress
+**Status:** done
 
 ## Goal
 
@@ -98,12 +98,12 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green
-- [ ] Code review report saved in `docs/reviews/section-03/` and resolved for every batch
-- [ ] Deployed; live check passed
-- [ ] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
+- [x] All batch tests green, full suite green
+- [x] Code review report saved in `docs/reviews/section-03/` and resolved for every batch
+- [x] Deployed; live check passed
+- [x] Drift check run and resolved
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
 
 ## Notes and review findings
 
@@ -151,5 +151,10 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 - Review finding 1 (the smoke check passed if both ids were missing): accepted and fixed. Test added.
 - Review finding 2 (a route hidden from the documentation is not tested): limitation accepted, comment added.
 - Live checks passed on the version with B1–B3 (`5c9d7b9`): smoke check 6 of 6; 220 actors in one call: 201 in 0.60 s.
-- **Open, by the owner on Railway:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api`, admin login and "Authorize" in `/docs`, no token and no password in the log of `api`. Needed before Section 3 is closed.
+- Checked by the owner on Railway (2026-12-25): first admin created, admin login and "Authorize" in `/docs` work, no token and no password in the log of `api`.
 - For later: a new public route must be added to the list in `public-routes.spec.ts` (Section 5: the payment webhook).
+
+**Section closed (2026-12-25)**
+- Drift check (`docs/reviews/section-03/drift.md`): no mismatch with the brief. All 10 items accepted and fixed. No endpoint behaves differently: only documents, a comment and the descriptions in `/docs` changed.
+- Every endpoint lists its 400, 401 and 403 errors in `/docs`, and `public-routes.spec.ts` checks this. `@Roles()` documents the 403 itself. A new endpoint needs `@ApiNeedsToken()` and, if it has input, `@ApiInvalidInput()`.
+- Live: commit `7aa6c53`, green CI, smoke check 6 of 6.

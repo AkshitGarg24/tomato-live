@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). All batches (B1–B4) are done. Next: the owner's admin checks on Railway, then prompt P10 to close the section. Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
+- **Current section:** 4 — Orders & state machine ⬜ not started (Track B, high risk). Next: `/clear`, then prompt P2 for Section 4. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24 and 2026-12-25 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-25
@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ✅ |
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ✅ |
-| 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | 🟨 |
+| 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ✅ |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
 | 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-25 — Master plan matched to Section 3** after the drift check (`docs/reviews/section-03/drift.md`): §7 (folders in `common/`), §10.1 (public endpoints), §10.3 (login returns 200), §11.1, §11.2 (limits of names, prices, radius and cursor; order of the menu), §11.1, §11.11, §17.1 (24 h is the default lifetime of a token). No design decision changed.
 - **2026-12-25 — Smoke check (§25.3)**, approved while planning batch B4 of Section 3: `npm run smoke` also calls the eval hook and checks the tokens. No design decision changed.
 - **2026-12-25 — Rider keys in Redis (§8.3)**, approved while planning batch B3 of Section 3: the eval hook also writes `geo:riders`, `riders:last_seen` and `rider:{id}:loc`; `ts` is in epoch milliseconds; `speed` and `heading` are missing while unknown. No design decision changed.
 - **2026-12-25 — Section 3 plan written** (`docs/sections/03-auth-eval.md`: 7 tasks, 4 batches). Master plan changes approved by the owner:
@@ -132,6 +133,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: **Section 3 closed.** Drift check: no mismatch with the brief, all 10 items fixed (`docs/reviews/section-03/drift.md`). The owner checked the first admin, the admin login and the log on Railway.
+  - **Stopped at:** commit `7aa6c53` is live with green CI, and the smoke check passes 6 of 6. 177 API unit tests, 239 integration tests and 24 script tests pass.
+  - **Next:** `/clear` and P2 for Section 4 (Orders & state machine, Track B, high risk).
+  - **Remember later:** Section 4: `GET /api/restaurants/:id/orders` and the B2 notes in the Section 3 file. Section 5: add the payment webhook to the public list in `public-routes.spec.ts`. Sections 6 and 7: the B3 notes. Section 12: demo data script.
+  - **Open questions:** none.
 - 2026-12-25: Section 3 batch B4 done (task 3.7: token check of all routes, smoke check for the eval hook, deployment guide, README). Review: two minor findings, one fixed with a test, one accepted as a limitation. Report: `docs/reviews/section-03/B4-code-review.md`.
   - **Stopped at:** B4 closed and committed, not pushed. B1–B3 are live (`5c9d7b9`, green CI). The live smoke check passes 6 of 6, and 220 actors in one call took 0.60 s. 174 API unit tests, 239 integration tests and 24 script tests pass.
   - **Next:** the owner sets the admin variables on `api` and checks the login and the log (`docs/deployment.md`, steps 6b and 8). Push B4. Then P10 to close Section 3 (drift check).
