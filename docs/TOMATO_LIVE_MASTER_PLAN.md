@@ -370,7 +370,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 
 | Module | Owns | Calls |
 |---|---|---|
-| `auth` | users, JWT, guards | — |
+| `auth` | users, JWT, guards | — (reads `restaurants` to put `restaurant_id` in the token) |
 | `restaurants` | restaurants, menu_items | auth |
 | `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants |
 | `payments` | payments, webhook_events, signature check | orders |
@@ -379,8 +379,8 @@ Each module owns its tables. **Other modules change those tables only by calling
 | `dispatch` | offers, dispatch logic, queue processors, sweepers | orders, riders, location |
 | `tracking` | SSE gateway, ETA | orders, location |
 | `support` | support_interactions, AI tool calls, delay classifier | orders, location |
-| `admin` | stats, audit | all (read only) |
-| `eval` | test hooks (only when `EVAL_HOOKS_ENABLED=true`) | auth, restaurants, riders, location |
+| `admin` | stats, audit, creating users | all (read only, except creating users through `auth`, `restaurants` and `riders`) |
+| `eval` | test hooks (always loaded; a guard answers `EVAL_DISABLED` unless `EVAL_HOOKS_ENABLED=true`) | auth, restaurants, riders, location |
 | `common` | error format, validation, logging, request id, config, DB and Redis providers | — |
 
 ---
@@ -517,7 +517,7 @@ erDiagram
 | Column | Type | Notes |
 |---|---|---|
 | id | uuid PK | |
-| email | text UNIQUE | |
+| email | text UNIQUE, CHECK `email = lower(email)` | always lowercase (D38) |
 | password_hash | text, nullable | argon2id; null for eval-created users |
 | name | text | |
 | role | enum `customer, restaurant, rider, admin` | |
@@ -816,13 +816,13 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | Code | When |
 |---|---|
 | 200 | Reads, status changes, accepts, webhook processed |
-| 201 | Order created (also on idempotent replay) |
+| 201 | Order created (also on idempotent replay); user, menu item or eval actors created |
 | 202 | Location ping accepted |
 | 400 | Invalid request, validation failed, bad or expired webhook signature |
-| 401 | Missing / invalid / expired JWT |
+| 401 | Missing / invalid / expired JWT; failed login |
 | 403 | Role not allowed |
 | 404 | Not found, or not visible to this caller |
-| 409 | State conflict (invalid transition, offer expired, already assigned, at capacity, payment required, duplicate webhook event) |
+| 409 | State conflict (invalid transition, offer expired, already assigned, at capacity, payment required, duplicate webhook event, email already registered) |
 | 413 | Request body over the size limit |
 | 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
@@ -836,11 +836,12 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `VALIDATION_FAILED` | 400 | Body, query or params invalid, including a body that is not valid JSON (then `details` has no `fields`) |
 | `INVALID_SIGNATURE` | 400 | Webhook signature missing, malformed or wrong 🟡 D8 |
 | `SIGNATURE_EXPIRED` | 400 | Webhook timestamp outside ±300 s 🟡 D8 |
-| `UNAUTHENTICATED` | 401 | No / invalid token |
+| `UNAUTHENTICATED` | 401 | No / invalid token; login with a wrong password or an unknown email (same answer for both) |
 | `FORBIDDEN` | 403 | Role not allowed |
 | `NOT_FOUND` | 404 | Missing, or not visible to the caller |
 | `ROUTE_NOT_FOUND` | 404 | Unknown URL |
 | `EVAL_DISABLED` | 404 | Eval hooks are off |
+| `EMAIL_TAKEN` | 409 | A user with this email already exists |
 | `INVALID_TRANSITION` | 409 | Illegal state change |
 | `PAYMENT_REQUIRED` | 409 | ACCEPTED requested before payment |
 | `RIDER_NOT_ASSIGNED` | 409 | Pickup requested while no rider is assigned |
@@ -904,12 +905,14 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 
 | Method & path | Who | Body | Response |
 |---|---|---|---|
-| `POST /api/auth/register` | public | `{ email, password (min 8), name }` | `201 { user, token }` — creates a `customer` |
+| `POST /api/auth/register` | public | `{ email, password (8–128 characters), name }` | `201 { user, token }` — creates a `customer` |
 | `POST /api/auth/login` | public | `{ email, password }` | `200 { user, token, expires_in }` |
 | `GET /api/auth/me` | any | — | `200 { user }` |
 | `POST /api/admin/users` | admin | `{ email, password, name, role, restaurant?: { name, lat, lng }, rider?: { capacity } }` | `201 { user }` |
 
 JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry.
+
+`user` is `{ id, email, name, role, restaurant_id, created_at }`; `restaurant_id` is `null` for other roles. Emails are trimmed and lowercased (D38). A duplicate email gets `409 EMAIL_TAKEN`. In `POST /api/admin/users`, `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2). The first admin is created by the migration command (D37).
 
 ### 11.2 Restaurants and menu [ours]
 
@@ -918,7 +921,11 @@ JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry.
 | `GET /api/restaurants?near=lat,lng&radius_km=5` | any |
 | `GET /api/restaurants/:id/menu` | any |
 | `POST /api/restaurants/:id/menu-items` | restaurant (own), admin |
-| `GET /api/restaurants/:id/orders?status=` | restaurant (own), admin |
+| `GET /api/restaurants/:id/orders?status=` (built in Section 4, in the `orders` module) | restaurant (own), admin |
+
+- **List:** `{ data: [{ id, name, lat, lng, is_open, avg_prep_minutes, distance_km }], next_cursor }`, nearest first, `limit` 20 by default (max 100). Without `near`: all restaurants in id order, and `distance_km` is `null`.
+- **Menu:** `{ restaurant_id, items: [{ id, name, price, is_available }] }`.
+- **New menu item:** `{ name, price, is_available? }` → `201`; `price` in rupees with at most 2 decimals.
 
 ### 11.3 `POST /api/orders` [fixed]
 
@@ -1036,9 +1043,9 @@ Details in §15.
 
 ### 11.11 `POST /api/eval/actors` [fixed]
 
-Enabled only when `EVAL_HOOKS_ENABLED=true`; otherwise `404 EVAL_DISABLED`. No authentication (the harness has no token yet). Each count is capped at 500 per call. 🟡 D20
+Enabled only when `EVAL_HOOKS_ENABLED=true`; otherwise `404 EVAL_DISABLED`. No authentication (the harness has no token yet). Each count is at most 500 per call; more gets `400 VALIDATION_FAILED`. A missing count is 0. 🟡 D20
 
-**Request:** exactly as in the brief. `rider_capacity` optional (default 2). `near` required.
+**Request:** exactly as in the brief. `rider_capacity` optional (1–5, default 2). `near` required; `near.lat` must be within ±85, because Redis GEO stores no positions closer to the poles.
 
 | Actor | Created with |
 |---|---|
@@ -1048,7 +1055,7 @@ Enabled only when `EVAL_HOOKS_ENABLED=true`; otherwise `404 EVAL_DISABLED`. No a
 
 All created users have `is_eval = true`. Tokens are 24 h JWTs.
 
-**Response (exact shape):**
+**Response `201` (exact shape):**
 ```json
 {
   "riders":      [ { "id": "…", "token": "…", "capacity": 2 } ],
@@ -1624,7 +1631,7 @@ Simulator flag `--chaos`: some riders ignore offers (timeout path), some accept 
 
 ### 19.6 Engineering basics
 
-One-command `docker compose up`, seed script with demo data, CI badge, Conventional Commits.
+One-command `docker compose up`, seed script with demo data (built in Section 12, when the frontend shows what it needs), CI badge, Conventional Commits.
 
 ---
 
@@ -1721,6 +1728,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 | `REDIS_URL` | `redis://…` | |
 | `JWT_SECRET` | 64 random hex characters | at least 32 characters; the public placeholder is refused in production |
 | `JWT_EXPIRES_IN` | `24h` | |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | optional, both or neither | first admin, created by the migration command (D37); on Railway set only on `api` |
 | `WEBHOOK_SECRET` | **`whsec_aiopen_r2_test`** | required by the brief |
 | `WEBHOOK_TOLERANCE_SECONDS` | `300` | replay window |
 | `EVAL_HOOKS_ENABLED` | `true` on the judged deployment | enables `/api/eval/*` and the mock provider |
@@ -1757,7 +1765,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
-3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys.
+3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
 5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json` and the error format. Later sections add the business flow: actors → order → webhook → dispatch → accept → audit.
 
@@ -1767,7 +1775,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 cp .env.example .env
 docker compose up -d --wait   # postgres + redis; the app exits if they are not ready
 npm install
-npm run db:migrate            # creates or updates the tables; repeat after pulling new migrations
+npm run db:migrate            # creates or updates the tables, and the first admin if set in .env; repeat after pulling new migrations
 npm run dev                   # PROCESS_ROLE=all
 npm run simulate              # from Section 10; watch it at http://localhost:3000/ops once the dashboard exists
 ```
@@ -1816,6 +1824,8 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D34 | The SSE stream takes the token only from the `Authorization` header; no token in URLs | Decided 2026-12-22 |
 | D35 | One restaurant per owner (`restaurants.owner_user_id` is unique) | Decided 2026-12-24 |
 | D36 | Migrations run as pre-deploy command of both `api` and `worker`, with a Postgres advisory lock | Decided 2026-12-24 |
+| D37 | The migration command creates the first admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD`. It never changes an existing admin and never promotes another account | Decided 2026-12-25 |
+| D38 | Emails are stored in lowercase: the API converts them, Postgres checks them | Decided 2026-12-25 |
 
 ---
 

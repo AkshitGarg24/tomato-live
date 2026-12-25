@@ -1,0 +1,110 @@
+# Section 3 — Auth & roles, restaurants & menu, eval hook
+
+**Track:** A   **Risk:** low (token guards and eval hook: medium)
+**Master plan sections:** §4, §11.1–11.2, §11.11, §17.1–17.2 (plus §5.5 module rules, §8.3 Redis keys for rider positions)
+**Status:** in progress
+
+## Goal
+
+Users can register, log in and call endpoints that their role allows. Restaurants have menus. The judges' harness can create riders, restaurants and customers with working tokens through `POST /api/eval/actors`, on the live deployment.
+
+## Questions answered before starting
+
+All answered by the owner on 2026-12-25.
+
+- Q: How is the first admin created? → A: Optional `ADMIN_EMAIL` and `ADMIN_PASSWORD`; the migration command creates the admin if it is missing.
+- Q: When is the demo data script built? → A: Section 12, when the frontend shows what it needs.
+- Q: Upper and lower case in emails? → A: The API trims and lowercases them; a CHECK in Postgres guarantees lowercase.
+- Q: Error for a duplicate email? → A: `409 EMAIL_TAKEN` (new code).
+- Q: Error for a failed login? → A: `401 UNAUTHENTICATED`, the same for a wrong password and an unknown email.
+- Q: Where is `GET /api/restaurants/:id/orders` built? → A: Section 4, in the `orders` module.
+- Q: More than 500 actors of one type? → A: `400 VALIDATION_FAILED`.
+- Q: Success status of `POST /api/eval/actors`? → A: `201`.
+
+## Implementation choices (approved with this file)
+
+**Package:** `@nestjs/jwt` 11 (public npm; already in the stack, §6). No other new package.
+
+**Tokens and guards**
+- Only HS256 is accepted when a token is checked. The guard makes no database query (§17.1), so a token stays valid until it expires, even if its user changes.
+- `JwtAuthGuard` and `RolesGuard` are global. Without `@Public()`, an endpoint needs a token. Public: register, login, eval hook, `/health/*`, and `/metrics` (which keeps its own guard). `/docs` is not affected by guards.
+- Order of checks: 401 (token) → 403 (role) → 400 (input) → 404 (not yours or missing).
+- The request log line gets `user_id` and `role` (left over from Section 1).
+
+**Passwords**
+- argon2id with 19 MiB memory, 2 passes, 1 thread (OWASP minimum). The library's default of 64 MiB per login could fill the small Railway container when many users log in at once.
+- 8–128 characters. A login with an unknown email, or for an eval user without a password, also does one hash check, so that response time does not reveal which emails exist.
+- Login and register have no rate limit until Section 11 (§17.4).
+
+**First admin**
+- `migrate.js` creates the admin after the migrations. Both variables or neither must be set. An existing admin is left unchanged, so changing the variable does not change the password.
+- If the email belongs to a user who is not an admin, the command fails with a clear message. It never promotes an existing account.
+- On Railway the variables are set only on `api`. `worker` skips this step.
+
+**Shapes the plan leaves open**
+- `user`: `{ id, email, name, role, restaurant_id, created_at }`. `restaurant_id` is `null` for other roles.
+- Restaurant list: `{ data: [{ id, name, lat, lng, is_open, avg_prep_minutes, distance_km }], next_cursor }`, nearest first, `limit` 20 by default and at most 100. Without `near`, it returns all restaurants in id order and `distance_km` is `null`.
+- Menu: `{ restaurant_id, items: [{ id, name, price, is_available }] }`. New item: `{ name, price, is_available? }`, price in rupees with at most 2 decimals, stored in paise.
+- `POST /api/admin/users`: `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2).
+
+**Eval hook**
+- A missing count is 0. `near` is required. `rider_capacity` is 1–5, default 2. Exact response keys from the brief, nothing added.
+- `near.lat` must be within ±85, because Redis GEO stores no positions closer to the poles.
+- All rows are created in one transaction with multi-row inserts. Rider positions go to Redis after the commit. If Redis fails, the caller gets an error and the created users stay unused.
+- The `location` module starts here with one method that puts riders online (`geo:riders`, `riders:last_seen`, `rider:{id}:loc`). Section 6 adds pings and the offline sweeper. Until then riders never go offline.
+- Emails are `eval-<uuid>@eval.invalid`, a domain that can never exist.
+
+**Left to later sections**
+
+| Item | Section |
+|---|---|
+| `GET /api/restaurants/:id/orders`; ownership of orders | 4 |
+| Location pings, offline sweeper | 6 |
+| Other admin endpoints (§11.13) | 10 |
+| Rate limits | 11 |
+| Demo data script | 12 |
+
+## Tasks
+
+| ID | Task | Plan § | Files | Test | Risk |
+|---|---|---|---|---|---|
+| 3.1 | Token service, `JwtAuthGuard`, `RolesGuard`, `@Public()`, `@Roles()`, `@CurrentUser()`; user id and role in logs; existing endpoints marked public | 4.1–4.3, 17.1 | `src/modules/auth/*`, `src/api.module.ts`, `src/health/*`, `src/common/{logger,metrics}/*` | `auth-guards.spec.ts`: missing, malformed, expired, wrongly signed and `alg: none` tokens → 401; wrong role → 403; public routes work; no token in the logs | medium |
+| 3.2 | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`; password hashing; migration for lowercase emails; `EMAIL_TAKEN` | 11.1, 17.1–17.2 | `src/modules/auth/*`, `src/common/errors/error-codes.ts`, `src/database/{schema,migrations}/*` | `auth.int-spec.ts`: full flow; email in other case logs in; duplicate and 10 parallel registrations → one 201, rest 409; same 401 for wrong password and unknown email; a `role` in the body is ignored; no password hash in any response | medium |
+| 3.3 | Restaurant list by distance, menu, new menu item; shared helpers for id parameters, pagination and rupees ↔ paise | 11.2, 10.1, 10.6, 17.2 | `src/modules/restaurants/*`, `src/common/*` | `restaurants.int-spec.ts`: order and radius, every restaurant once across pages, bad `near`, malformed id → 400, foreign restaurant → 404, customer adds item → 403, admin allowed; `money.spec.ts` | low |
+| 3.4 | `POST /api/admin/users` in one transaction, through the services of `auth`, `restaurants` and `riders` | 11.1, 5.5 | `src/modules/{admin,riders,restaurants,auth}/*` | `admin-users.int-spec.ts`: each role can log in afterwards with the right claims; missing `restaurant` → 400; failure leaves no half-created user; only admin | low |
+| 3.5 | First admin in the migration command; two new variables | 24, 25.3 | `src/migrate.ts`, `src/common/config/app-config.ts`, `.env.example` | `migrate.int-spec.ts`: created once, second run and two parallel runs change nothing; not set → skipped; only one set → exit 1; email of a customer → exit 1; password never printed | medium |
+| 3.6 | `POST /api/eval/actors`; `location` module with "put riders online" | 11.11, 8.3 | `src/modules/{eval,location}/*` | `eval-actors.int-spec.ts`: exact key sets from the brief; every token works for its role and id; distances within 2 and 3 km; riders in Redis; 5 menu items at ₹99–₹349; 500 of each works, 501 → 400; flag off → 404 `EVAL_DISABLED` | medium |
+| 3.7 | Every `/api` route needs a token except the public list; smoke check for the eval hook; Railway variables; README, `docs/deployment.md` | 17.1, 25.3 | `test/integration/*`, `scripts/smoke.mjs`, `docs/deployment.md`, `README.md` | Test reads all routes from `/docs-json`; live checks below | low |
+
+Paths starting with `src/` and `test/` are in `apps/api/`.
+
+## Batches
+
+- [ ] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
+- [ ] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
+- [ ] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
+- [ ] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
+
+Before B4, a push to `main` already deploys B1–B3. This is safe: without the admin variables, the migration command skips that step.
+
+## Live checks (B4)
+
+The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in chat or in the repository.
+
+- `npm run smoke` passes. It now also creates one actor of each type and calls `GET /api/auth/me` with each token. Each run leaves three eval users in the live database.
+- The admin can log in on the live URL.
+- 100 riders, 20 restaurants and 100 customers in one call succeed; the response time is noted.
+- The log of `api` contains no token and no password.
+
+## Definition of done
+
+- [ ] All batch tests green, full suite green
+- [ ] Code review report saved in `docs/reviews/section-03/` and resolved for every batch
+- [ ] Deployed; live check passed
+- [ ] Drift check run and resolved
+- [ ] PROGRESS.md updated
+- [ ] Owner given explanation + judge questions
+
+## Notes and review findings
+
+(One line per completed task and per review finding accepted / rejected, with date.)

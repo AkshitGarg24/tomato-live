@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook ⬜ not started (Track A). Next: `/clear`, then prompt P1 for Section 3. Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
+- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). Next: `/clear`, then prompt P6 for batch B1 (tasks 3.1–3.2). Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24 and 2026-12-25 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-25
@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ✅ |
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ✅ |
-| 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ⬜ |
+| 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | 🟨 |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
 | 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
@@ -44,10 +44,18 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). Decided on 2026-12-25: D37 (first admin from environment variables), D38 (lowercase emails). All other decisions: as in master plan §26.
 
 ## Change log
 
+- **2026-12-25 — Section 3 plan written** (`docs/sections/03-auth-eval.md`: 7 tasks, 4 batches). Master plan changes approved by the owner:
+  - §11.1, §24, §25.3, §25.4, §26: the migration command creates the first admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD` (D37).
+  - §8.2, §11.1, §26: emails are lowercase (D38).
+  - §10.3, §10.4: new code `EMAIL_TAKEN` (409); a failed login is `UNAUTHENTICATED`.
+  - §11.2: response shapes. **Moved to Section 4:** `GET /api/restaurants/:id/orders`.
+  - §11.11: success is 201, a count above 500 is 400, a missing count is 0, `near.lat` within ±85.
+  - §19.6: **moved to Section 12:** the demo data script.
+  - §5.5: `admin` may create users; `auth` reads `restaurants`; `eval` is always loaded and guarded.
 - **2026-12-25 — Master plan matched to Section 2** after the drift check (`docs/reviews/section-02/drift.md`): §5.5 (owner of `support_interactions`), §6 (CI step), §7 (files), §8.1 (complete diagram), §8.2 (columns that start empty), §15.3 (time conversion), §15.4 (payment for an unknown order, as in §11.10), §19.5 (when ADRs are written), §25.3 (what the smoke check does). `CLAUDE.md`: offers use `clock_timestamp()`. No design decision changed.
 - **2026-12-25 — Foreign keys in §8.2**, decided while planning batch B2: `order_items.menu_item_id`, `idempotency_keys.order_id`, `support_interactions.user_id` and `order_id`. Defaults and empty columns are listed in the section file. After the B2 review: order amounts cannot be negative, and a fallback reason exists exactly when `mode` is `fallback`.
 - **2026-12-24 — Section 2 plan written** (`docs/sections/02-database-schema.md`: 8 tasks, 3 batches). Master plan changes approved by the owner:
@@ -122,6 +130,10 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: Section 3 plan written and approved by the owner; no code yet.
+  - **Next:** commit the plan, `/clear`, then P6 for B1 (tasks 3.1–3.2: tokens, guards, register, login).
+  - **Remember later:** Section 4: order list of a restaurant. Section 12: demo data script.
+  - **Open questions:** none.
 - 2026-12-25: **Section 2 closed.** Batch B3 done (tasks 2.7–2.8: migration checks in CI and in the image, pre-deploy command on Railway). Code review: four minor findings, all fixed (`docs/reviews/section-02/B3-code-review.md`). Drift check: no mismatch with the brief, all items fixed.
   - **Stopped at:** commit `34aa1ea` is live with green CI. The pre-deploy logs show that the migrations were applied, and the smoke check passes 5 of 5. 97 API unit tests, 98 integration tests, 18 script tests and 8 image checks pass.
   - **Skipped by the owner:** listing the live tables with `psql`, a redeploy without new migrations, and the test of a failing pre-deploy command. It is unknown whether the old version keeps running after such a failure.
