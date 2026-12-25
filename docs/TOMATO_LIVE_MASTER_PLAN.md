@@ -366,13 +366,13 @@ This trades a rare 10-second delay after a crash for a much simpler design than 
 
 ### 5.5 Module boundaries (inside NestJS)
 
-Each module owns its tables. **Other modules change those tables only by calling the owning module's service**, passing the current transaction handle when the change must be in the same transaction (for example, accepting an offer updates `offers`, `orders` and `riders` in one transaction through the services of `dispatch`, `orders` and `riders`).
+Each module owns its tables. **Other modules change those tables only by calling the owning module's service**, passing the current transaction handle when the change must be in the same transaction (for example, accepting an offer updates `offers`, `orders` and `riders` in one transaction through the services of `dispatch`, `orders` and `riders`). Reading is freer: a module may join tables of other modules in its own queries, but never change them.
 
 | Module | Owns | Calls |
 |---|---|---|
 | `auth` | users, JWT, guards | — (reads `restaurants` to put `restaurant_id` in the token) |
 | `restaurants` | restaurants, menu_items | auth |
-| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants |
+| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`) |
 | `payments` | payments, webhook_events, signature check | orders |
 | `location` | Redis GEO, last-seen | — |
 | `riders` | riders (capacity, load) | location |
@@ -582,7 +582,7 @@ Index: `(restaurant_id)`.
 
 **`CHECK`:** an order that is `PICKED_UP` or `DELIVERED` has a `rider_id`.
 
-Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`, `(rider_id) WHERE status IN ('READY','PICKED_UP')`, `(ready_at) WHERE status = 'READY' AND rider_id IS NULL` (waiting orders, used by matcher and sweeper), `(id) WHERE payment_status = 'REFUND_PENDING'` (refund sweeper).
+Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, created_at desc)`, `(rider_id, created_at desc)`, `(created_at desc)` (the last three for the order lists, added in Section 4), `(restaurant_id, status)`, `(rider_id) WHERE status IN ('READY','PICKED_UP')`, `(ready_at) WHERE status = 'READY' AND rider_id IS NULL` (waiting orders, used by matcher and sweeper), `(id) WHERE payment_status = 'REFUND_PENDING'` (refund sweeper).
 
 **`order_items`**
 
@@ -594,6 +594,7 @@ Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, status)`
 | name | text | |
 | unit_price_paise | int, CHECK > 0 | |
 | quantity | int, CHECK > 0 | |
+| position | int | line number within the order, so that the lines keep their order |
 
 Index: `(order_id)`.
 
@@ -732,20 +733,23 @@ This satisfies "only accept the order after payment succeeds" whether the harnes
 | PICKED_UP | DELIVERED | assigned rider, admin | — | `delivered_at`, rider `active_orders − 1`, event; after commit: trigger the rider-available matcher |
 | PLACED | CANCELLED | customer (own), restaurant (own), admin, system | reason (default given) | if paid → `REFUND_PENDING` |
 | ACCEPTED | CANCELLED | customer (own), restaurant (own), admin | reason | refund if paid |
-| READY | CANCELLED | admin | reason | pending offer → CANCELLED; if assigned, rider `active_orders − 1`; refund |
+| READY | CANCELLED | admin | reason | pending offer → CANCELLED; if assigned, rider `active_orders − 1`; refund; `dispatch_status = NOT_STARTED` if no rider was assigned |
 | PICKED_UP | CANCELLED | admin | reason | rider `active_orders − 1`; refund |
 | DELIVERED, CANCELLED | any | nobody | terminal | `409 INVALID_TRANSITION` |
 
 **Rules for every transition request:**
 
 1. **Same state:** if the order's current status already equals the requested status and the caller is allowed that transition, return `200` with the unchanged order and no side effects. 🟡 D11
-2. **Otherwise** run one guarded update:
+2. **Otherwise**, with the order row locked first (§12.4), check the transition and run one guarded update:
    ```sql
-   UPDATE orders SET status = 'READY', ready_at = now(), updated_at = now()
+   -- $2 is clock_timestamp(), read once after the order is locked: now() is the start of the
+   -- transaction, and could be earlier than the change this request waited for
+   UPDATE orders SET status = 'READY', ready_at = $2, updated_at = $2
    WHERE id = $1 AND status = 'ACCEPTED'
    RETURNING *;
    ```
-   Zero rows changed → re-read the order: if it now equals the target (a concurrent identical request won), apply rule 1; otherwise `409 INVALID_TRANSITION` with `details: { from, to, allowed }`.
+   An illegal transition gets `409 INVALID_TRANSITION` with `details: { from, to, allowed }`. The lock comes before rule 1 too, so a concurrent identical request sees the new status and gets the `200` of rule 1. The `WHERE status = …` is a second protection.
+   Requesting `PLACED` is always `409 INVALID_TRANSITION`, also for a PLACED order, because no transition leads to it.
 3. The status change, its `order_events` row and its side effects (rider load, offer cancellation) are in **one transaction**, taking row locks in the global order (§12.4).
 4. **Unpaid timeout:** a sweeper cancels orders still `PLACED` and unpaid after **15 minutes** (`reason: PAYMENT_TIMEOUT`). 🟡 D12
 
@@ -760,16 +764,17 @@ This satisfies "only accept the order after payment succeeds" whether the harnes
 
 ### 9.5 Idempotent order creation (M2) 🟡 D13
 
-The `Idempotency-Key` header is **optional**. With a key, retries are de-duplicated. Without a key, the order is created normally.
+The `Idempotency-Key` header is **optional**. With a key, retries are de-duplicated. Without a key, the order is created normally. A key has 1–255 characters; an empty or longer one gets `400`, because ignoring it would allow duplicates.
 
 With a key, inside one transaction:
 
 1. Compute `request_hash = sha256(canonical JSON body)`.
-2. `INSERT INTO idempotency_keys (user_id, key, request_hash) ON CONFLICT DO NOTHING RETURNING key`.
+2. `INSERT INTO idempotency_keys (user_id, key, request_hash) ON CONFLICT DO NOTHING RETURNING key`. If a parallel request with the same key is still creating the order, this `INSERT` waits until that transaction ends, at most 5 s (lock timeout; then `503`).
    - **Row returned** → first request: create the order, store the response in the same row, commit, return `201`.
-   - **No row returned** → the key exists. `SELECT … FOR UPDATE` it (this waits, up to a 5 s lock timeout, if a parallel request is still creating the order), then:
+   - **No row returned** → the key exists and its request is finished. `SELECT` it, then:
      - same hash → return the stored response (`201`, same body) with header `Idempotent-Replayed: true`;
-     - different hash → `422 IDEMPOTENCY_KEY_REUSED`.
+     - different hash → `422 IDEMPOTENCY_KEY_REUSED`;
+     - no row, because the cleanup of step 4 has just deleted it → repeat the `INSERT` once.
 3. If order creation fails (validation, unknown restaurant), the transaction rolls back and the key is **not** kept, so the client can fix the request and retry with the same key.
 4. Keys are per user and are deleted after 24 hours.
 
@@ -827,7 +832,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
-| 500 / 503 | Server error / dependency down (readiness check) |
+| 500 / 503 | Server error / dependency down (readiness check), or no database connection or lock free within 5 s (safe to try again) |
 
 ### 10.4 Error codes
 
@@ -854,11 +859,11 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the size limit |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | Request body in an unsupported charset or compression |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Same key, different body |
-| `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu |
+| `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu, or not available now. `details.items` lists each one with the reason `NOT_ON_MENU` or `UNAVAILABLE` |
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
-| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check) |
+| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again |
 
 ### 10.5 Order JSON
 
@@ -876,19 +881,22 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
   "items": [ { "menu_item_id": "…", "name": "Paneer Tikka", "quantity": 2, "unit_price": 199.00 } ],
   "pricing": { "subtotal": 398.00, "delivery_fee": 40.00, "total": 438.00 },
   "pickup":  { "lat": 28.6139, "lng": 77.2090 },
-  "dropoff": { "lat": 28.6200, "lng": 77.2150 },
+  "dropoff": { "lat": 28.6200, "lng": 77.2150, "address": null },
+  "notes": null,
   "eta": { "eta_at": "2026-12-21T08:58:00Z", "eta_seconds": 1140, "stage": "BEFORE_ASSIGNMENT" },
   "promised_delivery_at": "2026-12-21T09:00:00Z",
   "is_late": false,
   "delay_reason": null,
   "rider": null,
-  "timeline": [ { "type": "ORDER_PLACED", "at": "…" }, { "type": "PAYMENT_SUCCEEDED", "at": "…" } ],
+  "cancel_reason": null,
+  "cancelled_by": null,
+  "timeline": [ { "type": "ORDER_PLACED", "at": "…" }, { "type": "PAYMENT_SUCCEEDED", "at": "…" }, { "type": "STATUS_CHANGED", "status": "ACCEPTED", "at": "…" } ],
   "created_at": "…",
   "updated_at": "…"
 }
 ```
 
-`id`, `status` and `total` are always present at the top level.
+`id`, `status` and `total` are always present at the top level. `cancelled_by` is `customer`, `restaurant`, `admin` or `system`. Timeline entries of the type `STATUS_CHANGED` also have the new `status`.
 
 ### 10.6 Money 🟡 D15
 
@@ -950,11 +958,14 @@ The brief does not define the body, so a canonical shape is defined and common v
 | `items[].name` + `items[].price` instead of `menu_item_id` | Ad-hoc item at that price (price > 0) |
 | `items[].qty` instead of `quantity`; no quantity | Same as `quantity`; default 1 |
 | No `items`, but a top-level `total` (or `amount`) | One line item "Order total" at that amount; delivery fee 0, so `total` equals what was sent 🟡 D17 |
+| `items` without any `menu_item_id`, at least one of them without a price, and a top-level `total` (or `amount`) | Same as no `items`: one line "Order total" (D17) |
 | `dropoff`, `delivery_location`, `delivery_lat`+`delivery_lng`, or `lat`+`lng` | Mapped to the delivery location |
-| No delivery location | Customer's `default_lat/lng` (eval customers always have one); otherwise `400` |
+| No delivery location, or only an address | Customer's `default_lat/lng` (eval customers always have one); otherwise `400`. The address is kept |
 | No `restaurant_id` | `400` |
 
 **Pricing:** `subtotal = Σ unit_price × quantity`. `delivery_fee = ₹20 + ₹8 × ceil(straight-line km from restaurant to drop-off)`. `total = subtotal + delivery_fee`. Prices for menu items always come from the database, never from the client.
+
+**Limits** (outside → `400`): 1–50 lines, quantity 1–100, price or client `total` ₹0.01–₹100,000 with at most 2 decimals, subtotal at most ₹10,00,000, item name 100, `address` 300 and `notes` 500 characters.
 
 **Responses:** `201` Order JSON (`status: PLACED`, `payment_status: PENDING`). Errors: `400`, `401`, `403`, `404` (restaurant), `422`.
 
@@ -962,7 +973,7 @@ Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (a
 
 ### 11.4 `POST /api/orders/:id/status` [fixed]
 
-**Body:** `{ "status": "READY", "reason": "optional, for CANCELLED" }`. Also accepted: `{ "to": "READY" }` and lowercase values.
+**Body:** `{ "status": "READY", "reason": "optional, for CANCELLED" }`. Also accepted: `{ "to": "READY" }` and lowercase values. `reason` has at most 200 characters.
 
 **Responses:** `200` Order JSON. Errors: `400` (unknown status value), `403`, `404`, `409 INVALID_TRANSITION / PAYMENT_REQUIRED / RIDER_NOT_ASSIGNED / CANCELLATION_NOT_ALLOWED`.
 
@@ -1161,7 +1172,7 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
 
 This is the answer to "how is double assignment prevented?".
 
-**Global lock order** used by every transaction that touches these rows (accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them go through one repository helper that takes the locks in this order. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks cannot form between these paths. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
+**Global lock order** used by every transaction that touches these rows (accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them run in one transaction helper, which repeats after a deadlock, and lock the order row first through one method of `orders`; offers and then riders are locked by their own `UPDATE`. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks cannot form between these paths. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
 
 ```sql
 -- outside the transaction: find the order for this offer (or 404 if the offer is not this rider's)
@@ -1372,10 +1383,10 @@ Three stages:
 | `TO_CUSTOMER` | PICKED_UP | rider → customer + drop-off handover |
 
 - Each leg = straight-line distance × a road factor ÷ speed. Speed comes from the rider's recent pings when available, otherwise a city default, within fixed bounds.
-- Remaining prep time = restaurant's `avg_prep_minutes` minus time since ACCEPTED, never below zero.
+- Remaining prep time = restaurant's `avg_prep_minutes` minus time since ACCEPTED, never below zero, and zero once the order is READY.
 - The constants (road factor, default speed, bounds, allowances, handover times, smoothing) live in code with comments, not in this plan.
 - The shown ETA never goes below 1 minute before delivery, and changes between updates are smoothed so it does not jump back and forth.
-- `promised_delivery_at` = ETA at order creation + 5 minutes. The order is late when the current ETA (or the delivery time) is after it. 🟡 D24
+- `promised_delivery_at` = ETA at order creation + 5 minutes. The order is late when the current ETA (or the delivery time) is after it. This includes unpaid orders: their ETA moves with the clock, so they become late after about 5 minutes, and the delay reason is `PAYMENT_PENDING` (§16.4). 🟡 D24
 
 **"Sensible" is measured:** the simulator records each order's predicted delivery time at assignment and the actual delivery time, and the load-test report shows the median and p90 error.
 
@@ -1627,7 +1638,7 @@ Simulator flag `--chaos`: some riders ignore offers (timeout path), some accept 
 
 ### 19.5 Architecture Decision Records
 
-`docs/adr/` gets one short record per major decision: context, decision, alternatives rejected, consequences. Planned: DB constraints for dispatch safety (vs locks), Redis GEO (vs PostGIS), SSE (vs WebSocket), BullMQ (vs a Postgres queue), events after commit with sweeper recovery (vs an outbox relay), rule-based delay classification, webhook duplicate handling. The records for Sections 4, 5 and 7 are written when those sections are closed, all others in Section 13.
+`docs/adr/` gets one short record per major decision: context, decision, alternatives rejected, consequences. Planned: DB constraints for dispatch safety (vs locks), Redis GEO (vs PostGIS), SSE (vs WebSocket), BullMQ (vs a Postgres queue), events after commit with sweeper recovery (vs an outbox relay), order status and idempotency enforced by Postgres (vs checks in the app or Redis locks), rule-based delay classification, webhook duplicate handling. The records for Sections 4, 5 and 7 are written when those sections are closed, all others in Section 13.
 
 ### 19.6 Engineering basics
 
@@ -1674,7 +1685,7 @@ Screens 3 and 4 are built only once screens 1–2 work on the live deployment; u
 5. 100 orders READY at once with 10 riders → no rider ever has two pending offers; after accepts, nobody over capacity.
 6. Same Idempotency-Key, 20 identical requests at once → one order, 20 identical responses.
 7. Same webhook event 20 times at once → processed once; the rest `409`.
-8. READY (restaurant) vs CANCELLED (admin) at once → exactly one wins; state consistent.
+8. READY (restaurant) vs CANCELLED at once → by the customer: exactly one wins; by an admin: the order always ends as CANCELLED, and READY may succeed first (§9.3). State consistent.
 9. Cancel vs accept at once → either cancelled (accept gets `409`) or assigned then cancelled with capacity released; no leaked capacity, no deadlock error reaching the client.
 10. More riders with pending offers near a restaurant than one `GEOSEARCH` page → a free rider further away is still found.
 
@@ -1804,7 +1815,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D14 | Unknown body fields stripped, not rejected | Accepted |
 | D15 | Money in paise internally, rupees in JSON | Accepted |
 | D16 | Tolerant order and status bodies | Accepted |
-| D17 | Client `total` with no items is used as the total | Accepted |
+| D17 | Client `total` is used as the total when there are no items, or only items without menu ids of which at least one has no price | Accepted, extended 2026-12-26 (Section 4 design review) |
 | D18 | Extra helpful fields in the offers response | Accepted |
 | D19 | Only location pings decide online state for new offers; an accept is allowed even when offline | Decided 2026-12-21 |
 | D20 | Eval actors: riders / restaurants within 2 km, customers within 3 km, riders online at creation, ≤ 500 per type per call | Accepted |
@@ -1844,7 +1855,6 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | Security | The webhook secret is published in the brief, so anyone can sign webhooks for the judged deployment | **Accepted risk**: required by the brief. A real deployment would use a private secret per environment. |
 | Security | `POST /api/eval/actors` is unauthenticated on the judged deployment | **Accepted risk**: required by the brief. Counts capped per call; only creates eval users; no reset or delete endpoint exists |
 | Contract | The harness never pings eval riders, so after 60 s they receive no new offers | Required by M3 (silent riders go offline); eval riders are online at creation, and accepts are always allowed (D19). Contract test covers dispatch to a pinging eval rider |
-| Security | Token in the SSE query string | Redacted in logs; 24 h expiry |
 | Scale | Hot row contention on `riders.active_orders` | One row per rider; contention only among accepts for the same rider, which the one-pending-offer rule keeps rare |
 | Scale | Single Redis / Postgres instances | Fine for the competition and today's estimated load (§13.3); per-city sharding is the next step |
 | Cost | Usage-based hosting and OpenAI spend | Spending alert; support endpoint limited to 10 / min per user; `max_tokens` cap |

@@ -4,10 +4,10 @@
 
 ## Current status
 
-- **Current section:** 4 — Orders & state machine ⬜ not started (Track B, high risk). Next: `/clear`, then prompt P2 for Section 4. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
-- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24 and 2026-12-25 in the change log
+- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. Next: `/clear`, then prompt P6 for batch B1. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
+- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
-- **Last updated:** 2026-12-25
+- **Last updated:** 2026-12-26
 
 ## Roadmap
 
@@ -16,7 +16,7 @@
 | 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ✅ |
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ✅ |
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ✅ |
-| 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ⬜ |
+| 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | 🟨 |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
 | 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
@@ -44,10 +44,12 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). Decided on 2026-12-25: D37 (first admin from environment variables), D38 (lowercase emails). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). Decided on 2026-12-25: D37 (first admin from environment variables), D38 (lowercase emails). Extended on 2026-12-26: D17 (when a client `total` is used). All other decisions: as in master plan §26.
 
 ## Change log
 
+- **2026-12-25 — Module rule and ADR list**, approved while designing part 1 of Section 4: §5.5 (`orders` also calls `riders` and the offers service of `dispatch`, because a status change updates them in the same transaction), §19.5 (ADR: order status and idempotency enforced by Postgres). Part 2: §8.2 (three indexes for the order lists). Part 3: §8.2 (`order_items.position`), §9.3 (time read after the lock, `dispatch_status` after a cancellation, requesting PLACED), §10.4 (unavailable menu item), §10.5 (address, notes, cancel reason, `cancelled_by`, status in the timeline). Part 4: §9.5 (length of the key), §10.3, §10.4 (503 when a lock is not free), §11.3, §11.4 (limits). Comparison with the plan (M1–M7): §5.5 (ETA function), §9.3 (lock first, then check), §9.5 (the `INSERT` waits, not the `SELECT`), §12.4 (two parts of the lock helper), §14.3 (no preparation time once READY), §21 (race test 8), §27 (outdated risk removed). No decision of §26 changed.
+- **2026-12-26 — Design review of Section 4** (`docs/reviews/section-04/`), findings resolved with the owner: **D17 extended** (§11.3, §26: a client `total` is also used when items have neither menu ids nor all prices), §5.5 (reading tables of other modules is allowed), §9.5 (key deleted by the cleanup), §10.3, §10.4 (503 also without a free database connection), §11.3 (address without coordinates), §14.3 (unpaid orders can be late).
 - **2026-12-25 — Master plan matched to Section 3** after the drift check (`docs/reviews/section-03/drift.md`): §7 (folders in `common/`), §10.1 (public endpoints), §10.3 (login returns 200), §11.1, §11.2 (limits of names, prices, radius and cursor; order of the menu), §11.1, §11.11, §17.1 (24 h is the default lifetime of a token). No design decision changed.
 - **2026-12-25 — Smoke check (§25.3)**, approved while planning batch B4 of Section 3: `npm run smoke` also calls the eval hook and checks the tokens. No design decision changed.
 - **2026-12-25 — Rider keys in Redis (§8.3)**, approved while planning batch B3 of Section 3: the eval hook also writes `geo:riders`, `riders:last_seen` and `rider:{id}:loc`; `ts` is in epoch milliseconds; `speed` and `heading` are missing while unknown. No design decision changed.
@@ -133,6 +135,10 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 4 plan written, reviewed twice by `design-reviewer` (20 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-04/`.
+  - **Next:** `/clear`, then P6 for B1 (tasks 4.1–4.3: migration and transaction helper, prices and ETA, request body).
+  - **Remember later:** do not push B2 before B3 is finished, because the live server would ignore the `Idempotency-Key`. Section 5: the webhook does its work after its own commit. Section 7: schedule `cancelUnpaid`, add the after-commit method, load `OrdersModule` in the worker.
+  - **Open questions:** none.
 - 2026-12-25: **Section 3 closed.** Drift check: no mismatch with the brief, all 10 items fixed (`docs/reviews/section-03/drift.md`). The owner checked the first admin, the admin login and the log on Railway.
   - **Stopped at:** commit `7aa6c53` is live with green CI, and the smoke check passes 6 of 6. 177 API unit tests, 239 integration tests and 24 script tests pass.
   - **Next:** `/clear` and P2 for Section 4 (Orders & state machine, Track B, high risk).
