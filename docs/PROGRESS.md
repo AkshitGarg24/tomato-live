@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). Batches B1, B2 and B3 are done. Next: `/clear`, then prompt P6 for batch B4 (task 3.7). Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
+- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). All batches (B1–B4) are done. Next: the owner's admin checks on Railway, then prompt P10 to close the section. Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24 and 2026-12-25 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-25
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-25 — Smoke check (§25.3)**, approved while planning batch B4 of Section 3: `npm run smoke` also calls the eval hook and checks the tokens. No design decision changed.
 - **2026-12-25 — Rider keys in Redis (§8.3)**, approved while planning batch B3 of Section 3: the eval hook also writes `geo:riders`, `riders:last_seen` and `rider:{id}:loc`; `ts` is in epoch milliseconds; `speed` and `heading` are missing while unknown. No design decision changed.
 - **2026-12-25 — Section 3 plan written** (`docs/sections/03-auth-eval.md`: 7 tasks, 4 batches). Master plan changes approved by the owner:
   - §11.1, §24, §25.3, §25.4, §26: the migration command creates the first admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD` (D37).
@@ -131,6 +132,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: Section 3 batch B4 done (task 3.7: token check of all routes, smoke check for the eval hook, deployment guide, README). Review: two minor findings, one fixed with a test, one accepted as a limitation. Report: `docs/reviews/section-03/B4-code-review.md`.
+  - **Stopped at:** B4 closed and committed, not pushed. B1–B3 are live (`5c9d7b9`, green CI). The live smoke check passes 6 of 6, and 220 actors in one call took 0.60 s. 174 API unit tests, 239 integration tests and 24 script tests pass.
+  - **Next:** the owner sets the admin variables on `api` and checks the login and the log (`docs/deployment.md`, steps 6b and 8). Push B4. Then P10 to close Section 3 (drift check).
+  - **Remember later:** see the B4 notes in the section file.
+  - **Open questions:** none.
 - 2026-12-25: Section 3 batch B3 done (task 3.6: `POST /api/eval/actors` and the `location` module). Review: one minor finding, risk accepted and comment corrected. Report: `docs/reviews/section-03/B3-code-review.md`.
   - **Stopped at:** B3 closed and committed, not pushed. 172 API unit tests, 239 integration tests and 18 script tests pass. The built app was also tried by hand on a temporary database.
   - **Next:** `/clear` and P6 for B4 (task 3.7: token check of all routes, smoke check, Railway variables, README). B4 needs the owner's Railway account. A push to `main` deploys B1–B3; the eval hook is then open on the live URL if `EVAL_HOOKS_ENABLED` is `true` there.

@@ -35,7 +35,7 @@ The order of the steps matters: the pre-deploy command, `api` and `worker` all f
 | Project settings | The **Settings** button at the **top right of the canvas**. Not the same as the Settings tab of a service |
 | Shared variable | A value stored once in the project settings and used by several services |
 | Volume | A disk that keeps its files when a service restarts |
-| Pre-deploy command | A command that Railway runs in a separate container after the build and before the new version starts. Ours creates or updates the tables |
+| Pre-deploy command | A command that Railway runs in a separate container after the build and before the new version starts. Ours creates or updates the tables, and creates the first admin |
 | Staged changes | Railway collects your changes and shows their number in a banner on the canvas. They take effect only after you click **Deploy** in the banner. **Details** shows them |
 | `${{Name.VARIABLE}}` | "Use the value of `VARIABLE` from the service `Name`". Type it exactly like this; Railway fills in the value |
 
@@ -55,8 +55,9 @@ Some field names below are marked with *: Railway's documentation does not give 
 | `EVAL_HOOKS_ENABLED` | `true` | **Project settings** → **Shared Variables** | 5 |
 | `PROCESS_ROLE` | `api` or `worker` | `api` and `worker` services → **Variables** | 6, 7 |
 | `PORT` | `3000` | `api` service → **Variables** | 6 |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | your choice | `api` service → **Variables**, not `worker` | 6 |
 
-You enter each secret **once**. `api` and `worker` receive the passwords through references such as `${{Postgres.DATABASE_URL}}`, so you never type a password into them.
+You enter each secret **once**. `api` and `worker` receive the passwords through references such as `${{Postgres.DATABASE_URL}}`, so you never type a database password into them.
 
 ---
 
@@ -210,7 +211,7 @@ Do not add quotes or spaces. You do not need the **Share** button here, because 
 
 **6b. Add the variables**
 1. **Variables** tab → **RAW Editor**.
-2. Paste this **unchanged**. There is nothing to replace, and no secret to type:
+2. Paste this **unchanged**. There is nothing to replace:
 
 ```text
 PROCESS_ROLE=api
@@ -222,6 +223,15 @@ JWT_SECRET=${{shared.JWT_SECRET}}
 DATABASE_URL=${{Postgres.DATABASE_URL}}
 REDIS_URL=${{Redis.REDIS_URL}}
 ```
+
+3. Add two more variables for the first admin. The pre-deploy command creates this account if it does not exist yet (D37):
+
+| Name | Value |
+|---|---|
+| `ADMIN_EMAIL` | Your email address. It must not belong to a user who is already registered in the app |
+| `ADMIN_PASSWORD` | A new password of 8 to 128 characters, from your password manager. Use only letters and digits, so that Railway changes nothing in it |
+
+Set both or neither, and only on `api`. Never put them in the repository or in a chat. To add them to a service that already runs: add them in the same place, then click **Deploy** in the banner.
 
 **6c. Change the settings**
 
@@ -252,7 +262,7 @@ All of these are in the **Settings** tab of `api`. Scroll through the whole page
 2. If it asks for a port, enter `3000`. To check it later, click the edit icon next to the domain.
 3. Copy the address, such as `https://something.up.railway.app`. This is the live URL.
 
-**Result:** the log of the pre-deploy command contains `Migrations applied`, the deploy log contains `Connected to Postgres`, `Connected to Redis` and `Process started`, and `<live URL>/health/ready` shows `"status":"ok"` in the browser.
+**Result:** the log of the pre-deploy command contains `Migrations applied` and `First admin created`, the deploy log contains `Connected to Postgres`, `Connected to Redis` and `Process started`, and `<live URL>/health/ready` shows `"status":"ok"` in the browser.
 
 ## Step 7: `worker`
 
@@ -284,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print five lines that start with `ok`. Then check by hand:
+It must print six lines that start with `ok`. Each run leaves a rider, a restaurant and a customer in the live database, at latitude 0 and longitude 0. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -295,7 +305,16 @@ It must print five lines that start with `ok`. Then check by hand:
 | [ ] The 12 tables exist | [Look at the live database](#look-at-the-live-database) |
 | [ ] `worker` is still running after 5 minutes | Canvas |
 | [ ] `/docs` opens | Chrome: `<live URL>/docs` |
+| [ ] The admin can log in: `POST /api/auth/login` returns 200. Then click **Authorize**, paste the `token` from the response, and `GET /api/auth/me` shows the role `admin` | Chrome: `<live URL>/docs` |
+| [ ] The eval hook creates 220 actors at once: status 201 | The command below |
+| [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
+
+The command for the 220 actors. It prints the status and the time in seconds, but not the response, because that contains tokens:
+
+```bash
+curl -s -o /dev/null -w '%{http_code} %{time_total}\n' -X POST https://api-production-30caa016.up.railway.app/api/eval/actors -H 'Content-Type: application/json' -d '{"riders": 100, "restaurants": 20, "customers": 100, "near": {"lat": 0, "lng": 0}}'
+```
 
 Write down the day the trial ends: ____
 
@@ -312,6 +331,8 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | What you see | Cause and solution |
 |---|---|
 | `Invalid configuration:` and a list | The listed variables are missing or wrong in this service's **Variables** tab. If a shared one is listed, check its name in step 5 |
+| `ADMIN_EMAIL belongs to a user who is not an admin` | Someone registered with this email. Set another `ADMIN_EMAIL`: an existing account is never promoted |
+| The admin password was changed in Railway, but only the old one works | An existing admin is left unchanged. If the old password is lost, set another `ADMIN_EMAIL` together with a new password: this creates a second admin |
 | `Cannot connect to Postgres (DATABASE_URL)` | `Postgres` is not running, or its name is not exactly `Postgres` |
 | `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
 | Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
@@ -336,7 +357,7 @@ After a push to `main`, nothing needs to be done in Railway:
 
 1. GitHub Actions runs `ci.yml`. Railway waits, and skips the deploy if it fails.
 2. Railway builds `api` and `worker` from the same commit.
-3. The pre-deploy command of each service applies the missing migrations. If it fails, the new version does not start. Railway does not document whether the old version keeps running then, and we have not tested it. After such a failure, run the smoke check at once.
+3. The pre-deploy command of each service applies the missing migrations; on `api`, it also creates the first admin if it is missing. If it fails, the new version does not start. Railway does not document whether the old version keeps running then, and we have not tested it. After such a failure, run the smoke check at once.
 4. Railway starts the new versions. The app exits if Postgres or Redis is not reachable.
 5. `api` receives traffic only after `/health/live` returns 200.
 6. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.

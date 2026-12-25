@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment) and the database schema are done. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, and the test hook that creates actors are done. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -32,6 +32,21 @@ npm run dev
 
 `docker compose down` stops Postgres and Redis. The Postgres data is kept.
 
+## Try the API
+
+Almost every endpoint needs an access token. The quickest way to get some is the test hook, which works while `EVAL_HOOKS_ENABLED` is `true`, as in `.env.example`:
+
+```bash
+curl -X POST http://localhost:3000/api/eval/actors \
+  -H 'Content-Type: application/json' \
+  -d '{"riders": 1, "restaurants": 1, "customers": 1, "near": {"lat": 12.97, "lng": 77.59}}'
+```
+
+It creates a rider, a restaurant with a menu, and a customer, each with an `id` and a `token`. Send a token as `Authorization: Bearer <token>`. In `/docs`, click **Authorize** and paste the token without `Bearer`; `GET /api/auth/me` then shows whose token it is.
+
+- **Own account:** `POST /api/auth/register` creates a customer and returns a token.
+- **Admin:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, stop `npm run dev` and run `npm run db:migrate`. Then log in with `POST /api/auth/login`. An admin creates users of any role with `POST /api/admin/users`.
+
 ## Commands
 
 | Command                                               | Does                                                                                                                   |
@@ -44,7 +59,7 @@ npm run dev
 | `npm run db:generate -- --name <name>`                | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                 |
 | `npm run check:migrations`                            | Checks that no migration is missing                                                                                    |
 | `npm run image:build`, then `npm run check:image`     | Builds the Docker image and checks it                                                                                  |
-| `npm run smoke -- <URL>`                              | Checks a running deployment                                                                                            |
+| `npm run smoke -- <URL>`                              | Checks a running deployment. Each run leaves three test users in its database                                          |
 
 ## Setup by system
 

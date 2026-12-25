@@ -83,7 +83,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`.
 - [x] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
 - [x] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
 - [x] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
-- [ ] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
+- [x] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
 Before B4, a push to `main` already deploys B1–B3. This is safe: without the admin variables, the migration command skips that step.
 
@@ -143,3 +143,13 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 - Not checked: the endpoint in `/docs` in a browser.
 - For Section 6: `speed` and `heading` can be missing. Until the offline sweeper exists, eval riders stay in Redis.
 - For Section 7: riders put online by the eval hook must also trigger the rider-available matcher. All integration test files share one Redis, so tests that read all riders need a database number of their own.
+
+**B4 (2026-12-25)**
+- ✅ 3.7 Every documented route needs a token except the public list; smoke check for the eval hook; admin variables and live checks in `docs/deployment.md`; "Try the API" in the README. Tests: `public-routes.spec.ts`, `smoke.test.mjs`.
+- Decisions (owner, 2026-12-25): test actors of the live checks are placed at latitude 0 and longitude 0, so that riders left online never get a real order; the route test is a unit test, because the token check answers before a store is used; the README gets a short usage part.
+- Addition: the route test also covers `/health/*` and `/metrics`, and checks that `/docs` shows a padlock exactly on the routes that need a token. The smoke check hides tokens in its error messages.
+- Review finding 1 (the smoke check passed if both ids were missing): accepted and fixed. Test added.
+- Review finding 2 (a route hidden from the documentation is not tested): limitation accepted, comment added.
+- Live checks passed on the version with B1–B3 (`5c9d7b9`): smoke check 6 of 6; 220 actors in one call: 201 in 0.60 s.
+- **Open, by the owner on Railway:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api`, admin login and "Authorize" in `/docs`, no token and no password in the log of `api`. Needed before Section 3 is closed.
+- For later: a new public route must be added to the list in `public-routes.spec.ts` (Section 5: the payment webhook).

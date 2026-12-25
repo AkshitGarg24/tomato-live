@@ -10,8 +10,15 @@ const REQUEST_ID = 'test-request-id';
 let server;
 let url;
 let responses;
+let users;
 
 beforeEach(async () => {
+  // Each token with the user that it belongs to.
+  users = {
+    'eyJ.rider': { id: 'rider-id', role: 'rider', restaurant_id: null },
+    'eyJ.owner': { id: 'owner-id', role: 'restaurant', restaurant_id: 'restaurant-id' },
+    'eyJ.customer': { id: 'customer-id', role: 'customer', restaurant_id: null },
+  };
   responses = {
     '/health/live': { status: 200, body: { status: 'ok' } },
     '/health/ready': {
@@ -20,10 +27,19 @@ beforeEach(async () => {
     },
     '/docs': { status: 200, body: '<div id="swagger-ui"></div>' },
     '/docs-json': { status: 200, body: { openapi: '3.0.0', paths: { '/health/live': {} } } },
+    '/api/eval/actors': {
+      status: 201,
+      body: {
+        riders: [{ id: 'rider-id', token: 'eyJ.rider', capacity: 2 }],
+        restaurants: [{ id: 'restaurant-id', token: 'eyJ.owner' }],
+        customers: [{ id: 'customer-id', token: 'eyJ.customer' }],
+      },
+    },
     unknown: { status: 404, body: { error: notFoundError() } },
   };
   server = createServer((req, res) => {
-    const { status, body } = responses[req.url] ?? responses.unknown;
+    const { status, body } =
+      req.url === '/api/auth/me' ? me(req) : (responses[req.url] ?? responses.unknown);
     res.writeHead(status, { 'X-Request-Id': REQUEST_ID });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
@@ -35,6 +51,13 @@ afterEach(() => stopServer());
 function stopServer() {
   server.closeAllConnections();
   return new Promise((resolve) => server.close(resolve));
+}
+
+function me(req) {
+  const user = users[req.headers.authorization?.replace('Bearer ', '')];
+  return user
+    ? { status: 200, body: { user } }
+    : { status: 401, body: { error: { code: 'UNAUTHENTICATED' } } };
 }
 
 function notFoundError() {
@@ -66,7 +89,7 @@ test('passes for a healthy deployment, also with a final slash in the URL', asyn
   for (const argument of [url, `${url}/`]) {
     const result = await smoke(argument);
     assert.equal(result.status, 0, result.output);
-    assert.equal(result.ok, 5);
+    assert.equal(result.ok, 6);
   }
 });
 
@@ -76,7 +99,7 @@ test('fails when a store is down, and still runs the other checks', async () => 
   assert.equal(result.status, 1);
   assert.match(result.output, /FAILED {2}\/health\/ready/);
   assert.match(result.output, /got 503: .*SERVICE_UNAVAILABLE/);
-  assert.equal(result.ok, 4);
+  assert.equal(result.ok, 5);
 });
 
 test('fails when an unknown route does not return JSON', async () => {
@@ -100,11 +123,64 @@ test('fails when request_id differs from the header', async () => {
   assert.match(result.output, /request_id differs/);
 });
 
+test('fails when the eval hook is off, and still runs the other checks', async () => {
+  responses['/api/eval/actors'] = { status: 404, body: { error: { code: 'EVAL_DISABLED' } } };
+  const result = await smoke(url);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /got 404: .*EVAL_DISABLED/);
+  assert.equal(result.ok, 5);
+});
+
+test('fails when a type of actor is missing', async () => {
+  responses['/api/eval/actors'].body.customers = [];
+  const result = await smoke(url);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /does not contain one of "customers"/);
+});
+
+test('fails when an actor has no id, even if its user has none either', async () => {
+  delete responses['/api/eval/actors'].body.riders[0].id;
+  delete users['eyJ.rider'].id;
+  const result = await smoke(url);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /Token of the rider: the actor has no id/);
+});
+
+test('fails when a token is refused', async () => {
+  delete users['eyJ.owner'];
+  const result = await smoke(url);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /Token of the restaurant: .*got 401: .*UNAUTHENTICATED/);
+});
+
+test('fails when a token belongs to another user or role', async () => {
+  for (const [token, change, problem] of [
+    ['eyJ.rider', { role: 'customer' }, /Token of the rider: wrong role/],
+    ['eyJ.customer', { id: 'another-id' }, /Token of the customer: wrong id/],
+    ['eyJ.owner', { restaurant_id: 'another-id' }, /Token of the restaurant: wrong id/],
+  ]) {
+    const original = users[token];
+    users[token] = { ...original, ...change };
+    const result = await smoke(url);
+    users[token] = original;
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+  }
+});
+
+test('never prints a token', async () => {
+  responses['/api/eval/actors'].status = 200;
+  const result = await smoke(url);
+  assert.equal(result.status, 1);
+  assert.match(result.output, /got 200: .*\[token\]/);
+  assert.doesNotMatch(result.output, /eyJ/);
+});
+
 test('fails with the reason when nothing answers', async () => {
   await stopServer();
   const result = await smoke(url);
   assert.equal(result.status, 1);
-  assert.equal(result.failed, 5);
+  assert.equal(result.failed, 6);
   assert.match(result.output, /No answer: ECONNREFUSED/);
 });
 
