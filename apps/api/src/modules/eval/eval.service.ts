@@ -35,7 +35,8 @@ export class EvalService {
 
   /**
    * Creates all actors or none. Only a Redis failure leaves users behind. Nobody has their tokens,
-   * but some riders can look online until they have been silent for 60 seconds.
+   * but some riders can look online: until they have been silent for 60 seconds once the offline
+   * sweeper exists (Section 6), and forever before that.
    */
   async createActors(body: NewActorsDto): Promise<ActorsResponse> {
     const { near, rider_capacity: capacity } = body;

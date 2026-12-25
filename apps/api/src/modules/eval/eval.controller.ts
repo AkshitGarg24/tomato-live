@@ -1,7 +1,10 @@
 import { Body, Controller, Post, UseGuards } from '@nestjs/common';
 import { ApiCreatedResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/auth/public.decorator';
-import { ApiErrorResponse } from '../../common/errors/api-error-response.decorator';
+import {
+  ApiErrorResponse,
+  ApiInvalidInput,
+} from '../../common/errors/api-error-response.decorator';
 import { ActorsResponse, NewActorsDto } from './eval.dto';
 import { EvalEnabledGuard } from './eval-enabled.guard';
 import { EvalService } from './eval.service';
@@ -17,6 +20,7 @@ export class EvalController {
   @Post('actors')
   @ApiOperation({ summary: 'Create riders (online), restaurants (with a menu) and customers' })
   @ApiCreatedResponse({ type: ActorsResponse })
+  @ApiInvalidInput('riders', 'must not be greater than 500')
   @ApiErrorResponse('EVAL_DISABLED', 'EVAL_HOOKS_ENABLED is not true on this server.', {
     message: 'Eval hooks are turned off on this server.',
   })

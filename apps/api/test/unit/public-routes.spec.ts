@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
+import { userRole } from '../../src/database/schema/actors';
+import { TokenService } from '../../src/modules/auth/token.service';
 import { createTestApp, TestApp } from '../support/test-app';
 
 // Every endpoint that answers without a token. A new entry is a decision, not a fix for this test.
@@ -15,11 +17,21 @@ const PUBLIC_ROUTES = [
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
+interface Operation {
+  security?: object[];
+  parameters?: object[];
+  requestBody?: object;
+  responses: Record<string, unknown>;
+}
+
 interface Route {
   method: Method;
   path: string;
   /** Whether the documentation shows that the route needs a token. */
   hasPadlock: boolean;
+  hasInput: boolean;
+  /** The status codes in the documentation. */
+  statuses: string[];
 }
 
 // A route that is hidden from the documentation would not be tested here, so none may be hidden.
@@ -31,19 +43,29 @@ describe('routes in the API documentation', () => {
     testApp = await createTestApp();
     const response = await http().get('/docs-json').expect(200);
     const { paths } = response.body as {
-      paths: Record<string, Record<Method, { security?: object[] }>>;
+      paths: Record<string, Record<Method, Operation>>;
     };
     routes = Object.entries(paths).flatMap(([path, operations]) =>
-      Object.entries(operations).map(([method, { security }]) => ({
+      Object.entries(operations).map(([method, operation]) => ({
         method: method as Method,
         path,
-        hasPadlock: Boolean(security?.length),
+        hasPadlock: Boolean(operation.security?.length),
+        hasInput: Boolean(operation.parameters?.length || operation.requestBody),
+        statuses: Object.keys(operation.responses),
       })),
     );
   });
   afterAll(() => testApp.app.close());
 
   const http = () => request(testApp.app.getHttpServer());
+  async function statusOf({ method, path }: Route, token?: string): Promise<number> {
+    const response = await http()
+      [method](path.replace(/{\w+}/g, randomUUID()))
+      .set(token ? { Authorization: `Bearer ${token}` } : {});
+    return response.status;
+  }
+  const documenting = (status: string) =>
+    namesOf(routes.filter(({ statuses }) => statuses.includes(status)));
   const namesOf = (list: Route[]) =>
     list.map(({ method, path }) => `${method.toUpperCase()} ${path}`).sort();
 
@@ -52,8 +74,7 @@ describe('routes in the API documentation', () => {
   it('need a token, except the public ones', async () => {
     const open: Route[] = [];
     for (const route of routes) {
-      const { status } = await http()[route.method](route.path.replace(/{\w+}/g, randomUUID()));
-      if (status !== 401) open.push(route);
+      if ((await statusOf(route)) !== 401) open.push(route);
     }
 
     expect(routes.length).toBeGreaterThan(PUBLIC_ROUTES.length);
@@ -62,5 +83,31 @@ describe('routes in the API documentation', () => {
 
   it('show a padlock exactly when they need a token', () => {
     expect(namesOf(routes.filter(({ hasPadlock }) => !hasPadlock))).toEqual(PUBLIC_ROUTES);
+  });
+
+  it('document the 401 of a missing token', () => {
+    const closed = namesOf(routes.filter(({ hasPadlock }) => hasPadlock));
+
+    expect(documenting('401')).toEqual(expect.arrayContaining(closed));
+  });
+
+  it('document the 400 exactly when they have input', () => {
+    expect(documenting('400')).toEqual(namesOf(routes.filter(({ hasInput }) => hasInput)));
+  });
+
+  // The role is checked before the input and before any store is used. An allowed role gets another
+  // error here, because the stores are fake.
+  it('document the 403 exactly when they refuse a role', async () => {
+    const tokens = userRole.enumValues.map(
+      (role) => testApp.app.get(TokenService).issue({ id: 'x', role, restaurantId: null }).token,
+    );
+    const refusing: Route[] = [];
+    for (const route of routes.filter(({ hasPadlock }) => hasPadlock)) {
+      const statuses = await Promise.all(tokens.map((token) => statusOf(route, token)));
+      if (statuses.includes(403)) refusing.push(route);
+    }
+
+    expect(refusing).not.toEqual([]);
+    expect(documenting('403')).toEqual(namesOf(refusing));
   });
 });

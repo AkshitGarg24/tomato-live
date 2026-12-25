@@ -437,7 +437,7 @@ tomato-live/
 │   │   │   ├── worker.module.ts
 │   │   │   ├── bootstrap.ts         # everything that applies to all HTTP requests
 │   │   │   ├── swagger.ts           # /docs and /docs-json
-│   │   │   ├── common/              # errors, filters, pipes, guards, logger, request id, config
+│   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
 │   │   │   ├── redis/               # redis clients (commands, subscriber)
 │   │   │   ├── modules/
@@ -786,7 +786,7 @@ The key and the order are created in the same transaction, so one can never exis
 | Base path | `/api` |
 | Format | JSON, UTF-8 |
 | Field naming | `snake_case` (matches the brief's `offer_id`, `rider_capacity`) |
-| Auth | `Authorization: Bearer <JWT>` on every endpoint, including SSE. Tokens are never accepted in the URL, because URLs are stored in browser history and platform logs. The frontend reads the stream with `fetch`, which can set headers (`EventSource` cannot). D34 |
+| Auth | `Authorization: Bearer <JWT>` on every endpoint, including SSE. Public, without a user token: register, login, `/api/eval/*`, `/health/*`, `/metrics` (own optional token), `/docs`, and from Section 5 the payment webhook (signature instead). Tokens are never accepted in the URL, because URLs are stored in browser history and platform logs. The frontend reads the stream with `fetch`, which can set headers (`EventSource` cannot). D34 |
 | Request id | Every response has `X-Request-Id` (echoed from the request if it is 1–128 letters, digits, `.`, `_` or `-`; otherwise a new UUID). It appears in logs and errors. |
 | Time | ISO-8601 UTC, e.g. `2026-12-21T08:30:00.000Z` |
 | Coordinates | `lat` ∈ [−90, 90], `lng` ∈ [−180, 180] |
@@ -815,7 +815,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 
 | Code | When |
 |---|---|
-| 200 | Reads, status changes, accepts, webhook processed |
+| 200 | Reads, login, status changes, accepts, webhook processed |
 | 201 | Order created (also on idempotent replay); user, menu item or eval actors created |
 | 202 | Location ping accepted |
 | 400 | Invalid request, validation failed, bad or expired webhook signature |
@@ -910,9 +910,9 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `GET /api/auth/me` | any | — | `200 { user }` |
 | `POST /api/admin/users` | admin | `{ email, password, name, role, restaurant?: { name, lat, lng }, rider?: { capacity } }` | `201 { user }` |
 
-JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry.
+JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry by default (`JWT_EXPIRES_IN`).
 
-`user` is `{ id, email, name, role, restaurant_id, created_at }`; `restaurant_id` is `null` for other roles. Emails are trimmed and lowercased (D38). A duplicate email gets `409 EMAIL_TAKEN`. In `POST /api/admin/users`, `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2). The first admin is created by the migration command (D37).
+`user` is `{ id, email, name, role, restaurant_id, created_at }`; a name has 1–100 characters, as everywhere; `restaurant_id` is `null` for other roles. Emails are trimmed and lowercased (D38). A duplicate email gets `409 EMAIL_TAKEN`. In `POST /api/admin/users`, `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2). The first admin is created by the migration command (D37).
 
 ### 11.2 Restaurants and menu [ours]
 
@@ -923,9 +923,9 @@ JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry.
 | `POST /api/restaurants/:id/menu-items` | restaurant (own), admin |
 | `GET /api/restaurants/:id/orders?status=` (built in Section 4, in the `orders` module) | restaurant (own), admin |
 
-- **List:** `{ data: [{ id, name, lat, lng, is_open, avg_prep_minutes, distance_km }], next_cursor }`, nearest first, `limit` 20 by default (max 100). Without `near`: all restaurants in id order, and `distance_km` is `null`.
-- **Menu:** `{ restaurant_id, items: [{ id, name, price, is_available }] }`.
-- **New menu item:** `{ name, price, is_available? }` → `201`; `price` in rupees with at most 2 decimals.
+- **List:** `{ data: [{ id, name, lat, lng, is_open, avg_prep_minutes, distance_km }], next_cursor }`, nearest first, `limit` 20 by default (max 100). `radius_km` is above 0 and at most 50, 5 by default; without `near` it is checked but not used. An unknown `cursor` gives an empty page. Without `near`: all restaurants in id order, and `distance_km` is `null`.
+- **Menu:** `{ restaurant_id, items: [{ id, name, price, is_available }] }`, sorted by name.
+- **New menu item:** `{ name, price, is_available? }` → `201`; `price` in rupees from 0.01 to 100,000 with at most 2 decimals.
 
 ### 11.3 `POST /api/orders` [fixed]
 
@@ -1053,7 +1053,7 @@ Enabled only when `EVAL_HOOKS_ENABLED=true`; otherwise `404 EVAL_DISABLED`. No a
 | Restaurant | owner user + restaurant within **2 km** of `near`, open, with a 5-item menu (₹99–₹349) |
 | Customer | user with `default_lat/lng` within **3 km** of `near` |
 
-All created users have `is_eval = true`. Tokens are 24 h JWTs.
+All created users have `is_eval = true`. Tokens are JWTs with the normal lifetime (24 h by default).
 
 **Response `201` (exact shape):**
 ```json
@@ -1508,7 +1508,7 @@ About 30 scenarios (each status, late and on time, no rider, rider offline) in `
 
 ### 17.1 Authentication and authorisation (M1)
 
-- **JWT** (HS256, `JWT_SECRET` of at least 32 characters, checked at startup; 32 random bytes written as 64 hex characters recommended), 24 h expiry. Passwords hashed with **argon2id**.
+- **JWT** (HS256, `JWT_SECRET` of at least 32 characters, checked at startup; 32 random bytes written as 64 hex characters recommended), 24 h expiry by default (`JWT_EXPIRES_IN`). Passwords hashed with **argon2id**.
 - A global `JwtAuthGuard` (opt out with `@Public()`), a `RolesGuard` with `@Roles(...)`, and **ownership checks inside services** (for example "is this the order's restaurant?"). Roles alone are not enough.
 - Token checks need no database query, which keeps the location endpoint fast.
 

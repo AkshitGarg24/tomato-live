@@ -55,7 +55,7 @@ export class ActorDto {
   @ApiProperty({ format: 'uuid' })
   id!: string;
 
-  @ApiProperty({ description: 'Access token, valid for 24 hours.' })
+  @ApiProperty({ description: 'Access token, valid for 24 hours by default (JWT_EXPIRES_IN).' })
   token!: string;
 }
 

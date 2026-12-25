@@ -1,14 +1,12 @@
 import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
-import {
-  ApiBearerAuth,
-  ApiCreatedResponse,
-  ApiOkResponse,
-  ApiOperation,
-  ApiTags,
-} from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiNeedsToken } from '../../common/auth/api-needs-token.decorator';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { Public } from '../../common/auth/public.decorator';
-import { ApiErrorResponse } from '../../common/errors/api-error-response.decorator';
+import {
+  ApiErrorResponse,
+  ApiInvalidInput,
+} from '../../common/errors/api-error-response.decorator';
 import { LoginDto, LoginResponse, RegisterDto, RegisterResponse, UserResponse } from './auth.dto';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './current-user.decorator';
@@ -22,6 +20,7 @@ export class AuthController {
   @Public()
   @ApiOperation({ summary: 'Create a customer account' })
   @ApiCreatedResponse({ type: RegisterResponse })
+  @ApiInvalidInput('email', 'must be an email')
   @ApiErrorResponse('EMAIL_TAKEN', 'The email is already registered.', {
     message: 'A user with this email already exists.',
   })
@@ -34,6 +33,7 @@ export class AuthController {
   @Public()
   @ApiOperation({ summary: 'Get a token for an existing account of any role' })
   @ApiOkResponse({ type: LoginResponse })
+  @ApiInvalidInput('email', 'must be an email')
   @ApiErrorResponse('UNAUTHENTICATED', 'Wrong password or unknown email, with the same answer.', {
     message: 'Wrong email or password.',
   })
@@ -42,12 +42,9 @@ export class AuthController {
   }
 
   @Get('me')
-  @ApiBearerAuth()
+  @ApiNeedsToken('The token is missing, invalid or expired, or its user no longer exists.')
   @ApiOperation({ summary: 'The logged-in user' })
   @ApiOkResponse({ type: UserResponse })
-  @ApiErrorResponse('UNAUTHENTICATED', 'The token is missing, invalid or expired.', {
-    message: 'A valid access token is required.',
-  })
   async me(@CurrentUser() { id }: AuthUser): Promise<UserResponse> {
     return { user: await this.auth.getUser(id) };
   }

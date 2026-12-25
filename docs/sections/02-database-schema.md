@@ -74,7 +74,8 @@ All tables of master plan §8.2 exist, locally and on Railway, created by commit
 
 | Item | Section |
 |---|---|
-| First admin account; demo data script (§19.6); upper or lower case in emails | 3 |
+| First admin account; upper or lower case in emails | 3 |
+| Demo data script (§19.6) | 12 |
 | Transaction helper with lock order and retry (§12.4, D32) | 4, first use |
 | `batch_id`, `is_batch`, `surge_fee_paise` | 11 |
 

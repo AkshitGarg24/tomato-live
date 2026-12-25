@@ -32,3 +32,11 @@ export function ApiErrorResponse(
     }),
   );
 }
+
+/** Documents the 400 of an endpoint that checks its input, with one problem as the example. */
+export function ApiInvalidInput(field: string, issue: string): MethodDecorator & ClassDecorator {
+  return ApiErrorResponse('VALIDATION_FAILED', '"details.fields" lists the problems.', {
+    message: 'Request validation failed.',
+    details: { fields: [{ field, issue }] },
+  });
+}

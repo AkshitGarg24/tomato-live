@@ -43,9 +43,11 @@ export class RestaurantsQuery extends PageQuery {
   near?: Point;
 
   @ApiPropertyOptional({
+    minimum: 0,
+    exclusiveMinimum: true,
     maximum: MAX_RADIUS_KM,
     default: 5,
-    description: 'Only used together with "near".',
+    description: 'Only used together with "near", but always checked.',
   })
   @Transform(toNumber)
   @IsNumber()

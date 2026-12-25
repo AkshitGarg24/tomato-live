@@ -14,7 +14,10 @@ export class PageQuery {
   @Max(MAX_LIMIT)
   limit: number = 20;
 
-  @ApiPropertyOptional({ description: 'The "next_cursor" of the previous page.' })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'The "next_cursor" of the previous page.',
+  })
   @IsOptional()
   @IsUUID()
   cursor?: string;
