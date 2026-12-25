@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Request } from 'express';
+import { bearerToken } from '../auth/bearer-token';
 import { AppConfig } from '../config/app-config';
 import { AppException } from '../errors/app.exception';
 
@@ -13,8 +14,7 @@ export class MetricsTokenGuard implements CanActivate {
     const expected = this.config.METRICS_TOKEN;
     if (!expected) return true;
 
-    const header = context.switchToHttp().getRequest<Request>().get('Authorization') ?? '';
-    const received = /^Bearer (.+)$/i.exec(header)?.[1];
+    const received = bearerToken(context.switchToHttp().getRequest<Request>());
     if (!received || !timingSafeEqual(sha256(received), sha256(expected))) {
       throw new AppException('UNAUTHENTICATED', 'A valid metrics token is required.');
     }

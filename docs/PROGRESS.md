@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). Next: `/clear`, then prompt P6 for batch B1 (tasks 3.1–3.2). Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
+- **Current section:** 3 — Auth & roles, restaurants & menu, eval hook 🟨 in progress (Track A, `docs/sections/03-auth-eval.md`, plan approved 2026-12-25). Batch B1 is done. Next: `/clear`, then prompt P6 for batch B2 (tasks 3.3–3.5). Sections 1 and 2 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24 and 2026-12-25 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-25
@@ -130,6 +130,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-25: Section 3 batch B1 done (tasks 3.1–3.2: tokens, role checks, register, login, me). Review: two minor findings, both fixed. Report: `docs/reviews/section-03/B1-code-review.md`.
+  - **Stopped at:** B1 closed and committed, not pushed. 138 API unit tests, 128 integration tests and 18 script tests pass. The built app was also tried by hand against the local database.
+  - **Next:** `/clear` and P6 for B2 (tasks 3.3–3.5: restaurants and menu, admin creates users, first admin). A push to `main` deploys B1 and applies the migration `0004_lowercase_emails`.
+  - **To check by hand:** in `/docs`, register, log in, use "Authorize" with the token, call `me`.
+  - **Remember later:** see the B1 notes in the section file.
+  - **Open questions:** none.
 - 2026-12-25: Section 3 plan written and approved by the owner; no code yet.
   - **Next:** commit the plan, `/clear`, then P6 for B1 (tasks 3.1–3.2: tokens, guards, register, login).
   - **Remember later:** Section 4: order list of a restaurant. Section 12: demo data script.

@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { IsArray, IsPositive, IsString, ValidateNested } from 'class-validator';
 import type { Response } from 'express';
 import request from 'supertest';
+import { Public } from '../../src/common/auth/public.decorator';
 import { AppException } from '../../src/common/errors/app.exception';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { createTestApp, TestApp } from '../support/test-app';
@@ -23,6 +24,7 @@ class OrderDto {
 }
 
 @Controller('test')
+@Public()
 class TestController {
   @Post('orders')
   create(@Body() body: OrderDto): OrderDto {

@@ -17,19 +17,26 @@ import {
 export const userRole = pgEnum('user_role', ['customer', 'restaurant', 'rider', 'admin']);
 
 /** Every login. Riders and restaurants have a second row in their own table. */
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  email: text('email').notNull().unique(),
-  // Null for users created by the eval hook: they only get a token.
-  passwordHash: text('password_hash'),
-  name: text('name').notNull(),
-  role: userRole('role').notNull(),
-  // A customer's default delivery address.
-  defaultLat: doublePrecision('default_lat'),
-  defaultLng: doublePrecision('default_lng'),
-  isEval: boolean('is_eval').notNull().default(false),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull().unique(),
+    // Null for users created by the eval hook: they only get a token.
+    passwordHash: text('password_hash'),
+    name: text('name').notNull(),
+    role: userRole('role').notNull(),
+    // A customer's default delivery address.
+    defaultLat: doublePrecision('default_lat'),
+    defaultLng: doublePrecision('default_lng'),
+    isEval: boolean('is_eval').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    // Otherwise one person could register twice, as A@x.com and a@x.com (D38).
+    check('users_email_lowercase', sql`${table.email} = lower(${table.email})`),
+  ],
+);
 
 export const restaurants = pgTable('restaurants', {
   id: uuid('id').primaryKey().defaultRandom(),

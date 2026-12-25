@@ -80,7 +80,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`.
 
 ## Batches
 
-- [ ] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
+- [x] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
 - [ ] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
 - [ ] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
 - [ ] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
@@ -108,3 +108,16 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 ## Notes and review findings
 
 (One line per completed task and per review finding accepted / rejected, with date.)
+
+**B1 (2026-12-25)**
+- ✅ 3.1 `TokenService`, global `JwtAuthGuard` and `RolesGuard`, `@Public()`, `@Roles()`, `@CurrentUser()`; `user_id` and `role` in the request log line; `/health/*` and `/metrics` marked public. Tests: `auth-guards.spec.ts`, `logger.spec.ts`.
+- ✅ 3.2 `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`; argon2id passwords; `EMAIL_TAKEN`; migration `0004_lowercase_emails`. Tests: `auth.int-spec.ts`, `password.spec.ts`, `schema-actors.int-spec.ts`.
+- Decisions (owner, 2026-12-25): a password of the wrong length at login gets 401, like any wrong password; `name` is trimmed, has 1–100 characters and no zero character; `me` returns 401 if the user no longer exists; `expires_in` is in seconds; passwords are not trimmed.
+- Deviation: the parts that `common` and `health` also need are in `src/common/auth/`, because `common` must not import from `modules` (§5.5). `src/common/validation/` starts here instead of in B2.
+- Addition: the values of a failed query, such as a password hash, are removed from the log, and more field names are masked. An error must be logged directly or as `err`.
+- Exception to "401 → 403 → 400": a body that is not valid JSON or is too large gets 400 or 413 before the token check, because it is read before the guards run.
+- Review finding 1 (an email with broken Unicode caused a 500): accepted, reproduced and fixed. Tests added for register and login.
+- Review finding 2 (a failed query inside another error still put its values into the log): accepted, reproduced and fixed. Test added.
+- Not checked: the "Authorize" button in `/docs` in a browser.
+- For B2: use `@IsName()` for the names of restaurants and menu items. Create users with `PasswordService` and `ON CONFLICT DO NOTHING`, as in `AuthService.register`, so that the transaction of 3.4 is not aborted.
+- For later: a new endpoint needs a token by default. Test controllers without a token need `@Public()`.

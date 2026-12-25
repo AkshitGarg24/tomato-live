@@ -38,6 +38,12 @@ describe('users', () => {
     await expectRejected(copy, 'users_email_unique');
   });
 
+  it('rejects an email with capital letters', async () => {
+    const user = { email: 'Asha@example.com', name: 'Asha', role: 'customer' } as const;
+
+    await expectRejected(database.insert(users).values(user), 'users_email_lowercase');
+  });
+
   it('rejects an unknown role', async () => {
     await expect(createUser(database, 'chef' as Role)).rejects.toMatchObject({
       cause: { message: 'invalid input value for enum user_role: "chef"' },

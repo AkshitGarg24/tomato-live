@@ -4,11 +4,13 @@ import { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Controller, Get } from '@nestjs/common';
 import request from 'supertest';
+import { Public } from '../../src/common/auth/public.decorator';
 import { createTestApp, TestApp } from '../support/test-app';
 
 let slowRequestArrived: () => void;
 
 @Controller('test')
+@Public()
 class TestController {
   @Get('slow/:id')
   neverAnswers(): Promise<never> {

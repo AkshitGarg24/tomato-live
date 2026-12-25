@@ -1,8 +1,10 @@
 import { Controller, Get } from '@nestjs/common';
 import request from 'supertest';
+import { Public } from '../../src/common/auth/public.decorator';
 import { createTestApp, TestApp } from '../support/test-app';
 
 @Controller('test')
+@Public()
 class TestController {
   @Get()
   get(): string {

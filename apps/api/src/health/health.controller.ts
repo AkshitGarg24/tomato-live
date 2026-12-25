@@ -1,5 +1,6 @@
 import { Controller, Get } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Public } from '../common/auth/public.decorator';
 import { ApiErrorResponse } from '../common/errors/api-error-response.decorator';
 import { AppException } from '../common/errors/app.exception';
 import { LiveResponse, ReadyResponse } from './health-response.dto';
@@ -7,6 +8,7 @@ import { HealthService } from './health.service';
 
 @ApiTags('Platform')
 @Controller('health')
+@Public()
 export class HealthController {
   constructor(private readonly health: HealthService) {}
 
