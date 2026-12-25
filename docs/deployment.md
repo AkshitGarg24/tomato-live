@@ -10,7 +10,7 @@ How to deploy Tomato Live on Railway step by step, and how to check it. Decision
 - [Where every value goes](#where-every-value-goes)
 - First deploy: [Step 1 Account](#step-1-account-and-project) · [2 Secrets](#step-2-generate-the-three-secrets) · [3 Postgres](#step-3-postgres) · [4 Redis](#step-4-redis) · [5 Shared variables](#step-5-shared-variables) · [6 `api`](#step-6-api) · [7 `worker`](#step-7-worker) · [8 Live checks](#step-8-live-checks)
 - [Problems](#problems)
-- [Later: new versions, plan upgrade, uptime monitor](#later)
+- [Later: new versions, live database, plan upgrade, uptime monitor](#later)
 
 ## How it fits together
 
@@ -35,6 +35,7 @@ The order of the steps matters: `api` and `worker` stop at startup if the databa
 | Project settings | The **Settings** button at the **top right of the canvas**. Not the same as the Settings tab of a service |
 | Shared variable | A value stored once in the project settings and used by several services |
 | Volume | A disk that keeps its files when a service restarts |
+| Pre-deploy command | A command that Railway runs in a separate container after the build and before the new version starts. Ours creates or updates the tables |
 | Staged changes | Railway collects your changes and shows their number in a banner on the canvas. They take effect only after you click **Deploy** in the banner. **Details** shows them |
 | `${{Name.VARIABLE}}` | "Use the value of `VARIABLE` from the service `Name`". Type it exactly like this; Railway fills in the value |
 
@@ -232,6 +233,8 @@ All of these are in the **Settings** tab of `api`. Scroll through the whole page
 | **Wait for CI** | on | Railway deploys only after the tests on GitHub have passed |
 | Region* | Singapore | Same place as the databases |
 | Custom Start Command | leave empty | The `Dockerfile` contains it |
+| Pre-deploy command* | `node apps/api/dist/migrate.js` | Creates or updates the tables before the new version starts (D36) |
+| **Pre-Deploy Timeout** | `300` seconds | A stuck migration fails the deploy instead of blocking it. The field appears only after the command is entered |
 | Healthcheck path* | `/health/live` | The new version gets traffic only after this returns 200 |
 | **Serverless** (under Deploy) | off | The app must never sleep |
 | Restart policy* | On Failure, 10 | "Always" needs a paid plan |
@@ -249,7 +252,7 @@ All of these are in the **Settings** tab of `api`. Scroll through the whole page
 2. If it asks for a port, enter `3000`. To check it later, click the edit icon next to the domain.
 3. Copy the address, such as `https://something.up.railway.app`. This is the live URL.
 
-**Result:** the deploy log contains `Connected to Postgres`, `Connected to Redis` and `Process started`, and `<live URL>/health/ready` shows `"status":"ok"` in the browser.
+**Result:** the log of the pre-deploy command contains `Migrations applied`, the deploy log contains `Connected to Postgres`, `Connected to Redis` and `Process started`, and `<live URL>/health/ready` shows `"status":"ok"` in the browser.
 
 ## Step 7: `worker`
 
@@ -267,7 +270,7 @@ DATABASE_URL=${{Postgres.DATABASE_URL}}
 REDIS_URL=${{Redis.REDIS_URL}}
 ```
 
-4. **Settings** tab: the same values as in step 6c, with one difference: leave the **healthcheck path empty**. The worker has no web server, so a health check would always fail.
+4. **Settings** tab: the same values as in step 6c, with one difference: leave the **healthcheck path empty**. The worker has no web server, so a health check would always fail. The pre-deploy command is the same: whichever service comes first migrates, and the other one waits and finds nothing to do.
 5. Do **not** generate a domain.
 6. Click **Deploy** in the banner.
 
@@ -288,6 +291,8 @@ It must print five lines that start with `ok`. Then check by hand:
 | [ ] `EVAL_HOOKS_ENABLED` is `true` and `WEBHOOK_SECRET` is `whsec_aiopen_r2_test` | `api` → **Variables**, and `worker` → **Variables** |
 | [ ] The `Process started` line has the right `role`, `eval_hooks_enabled: true` and `webhook_secret_sha256: 3842e289` | Deploy log of `api`, and of `worker` |
 | [ ] Postgres is version 16. Redis is version 7 with `maxmemory_policy: noeviction` | Deploy log of `api`, lines `Connected to ...` |
+| [ ] The migration ended with `Migrations applied` or `Database is up to date` | Log of the pre-deploy command of `api`, and of `worker` |
+| [ ] The 12 tables exist | [Look at the live database](#look-at-the-live-database) |
 | [ ] `worker` is still running after 5 minutes | Canvas |
 | [ ] `/docs` opens | Chrome: `<live URL>/docs` |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
@@ -310,6 +315,10 @@ Look at the deploy log of the failing service first.
 | `Cannot connect to Postgres (DATABASE_URL)` | `Postgres` is not running, or its name is not exactly `Postgres` |
 | `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
 | Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
+| `Migration failed: waited longer than 60000 ms for a lock` | Another migration or a long transaction is still running. Wait until it has ended, then redeploy |
+| `Migration failed:` and another reason | The SQL does not fit the live data. Nothing was changed, because all migrations run in one transaction. Correct the migration in a new commit |
+| `Migrations older than the newest applied one would be skipped` | Two branches each added a migration, and the newer one was applied first. In `apps/api/src/database/migrations`, delete the named migration: its `.sql` file, its snapshot in `meta/` and its entry in `meta/_journal.json`. Then run `npm run db:generate -- --name <name>`. This is allowed only because the named migration was never applied to the live database |
+| `Pre-deploy command timed out` | A migration took longer than 300 s. Find out why before you raise the limit |
 | Postgres: `directory ... exists but is not empty` | `PGDATA` is missing (step 3d) |
 | Postgres: `password authentication failed` | `POSTGRES_PASSWORD` was changed after the first start. Postgres reads it only when it creates the database. **While there is no important data:** open the volume's settings → **Wipe Volume** (deletes everything in it), and Postgres starts again with the new password |
 | Redis: `Can't handle RDB format version` | The disk contains data from Redis 8. While there is no important data, use **Wipe Volume** |
@@ -326,9 +335,24 @@ Look at the deploy log of the failing service first.
 After a push to `main`, nothing needs to be done in Railway:
 
 1. GitHub Actions runs `ci.yml`. Railway waits, and skips the deploy if it fails.
-2. Railway builds `api` and `worker` from the same commit and starts the new versions. The app exits if Postgres or Redis is not reachable.
-3. `api` receives traffic only after `/health/live` returns 200.
-4. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
+2. Railway builds `api` and `worker` from the same commit.
+3. The pre-deploy command of each service applies the missing migrations. If it fails, the new version does not start.
+4. Railway starts the new versions. The app exits if Postgres or Redis is not reachable.
+5. `api` receives traffic only after `/health/live` returns 200.
+6. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
+
+Between steps 3 and 6 the old version runs on the new tables. Migrations therefore only add things; removing or renaming takes two deploys. Deploying an older version again is possible, but it does not undo migrations.
+
+### Look at the live database
+
+Postgres is not reachable from the internet. `railway ssh` opens a shell inside its container.
+
+1. Install Railway's command line tool from the public npm registry: `npm install -g @railway/cli --allow-scripts=@railway/cli --registry=https://registry.npmjs.org/`. The package downloads the program in an install script, which npm blocks without `--allow-scripts`.
+2. `railway login`, with the **personal** account.
+3. On the canvas, right-click `Postgres` → **Copy SSH Command**, and run it in a terminal. The first time, it asks to register an SSH key.
+4. In the container: `psql -U tomato -d tomato -c '\dt'` lists the tables.
+
+Only read data this way. Tables are changed by migrations.
 
 ### Upgrade to Hobby
 

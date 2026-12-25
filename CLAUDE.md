@@ -109,12 +109,15 @@ Setup details: `README.md`. Deployment: `docs/deployment.md`.
 ```
 npm install
 docker compose up -d --wait # postgres + redis
+npm run db:migrate          # creates or updates the tables; not while npm run dev is running
 npm run dev                 # api + worker (PROCESS_ROLE=all)
 npm run lint
 npm run format:check        # npm run format fixes it
 npm run typecheck
 npm test                    # unit + script tests
 npm run test:integration    # needs Docker; not while npm run dev is running
+npm run db:generate -- --name <name>  # writes a migration after a schema change
+npm run check:migrations    # no migration is missing
 npm run check:registry      # all packages are public
 npm run image:build         # then: npm run check:image
 npm run smoke -- <url>      # checks a running deployment

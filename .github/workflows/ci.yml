@@ -38,6 +38,8 @@ jobs:
         run: npm run format:check
       - name: Typecheck
         run: npm run typecheck
+      - name: Check that the migrations match the schema
+        run: npm run check:migrations
       - name: Unit tests
         run: npm test
       - name: Integration tests

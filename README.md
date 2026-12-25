@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations are done: configuration, logging, error format, health checks, metrics, Docker image, CI and the first deploy. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment) and the database schema are done. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -18,10 +18,11 @@ cd tomato-live
 npm install
 cp .env.example .env
 docker compose up -d --wait
+npm run db:migrate
 npm run dev
 ```
 
-`docker compose` starts Postgres and Redis and waits until both are ready. `npm run dev` starts the API and the worker in one process and restarts them when the code changes.
+`docker compose` starts Postgres and Redis and waits until both are ready. `npm run db:migrate` creates or updates the tables; repeat it after pulling new migrations. `npm run dev` starts the API and the worker in one process and restarts them when the code changes.
 
 | URL                                  | Shows                                                                            |
 | ------------------------------------ | -------------------------------------------------------------------------------- |
@@ -39,6 +40,9 @@ npm run dev
 | `npm run lint`, `npm run format`, `npm run typecheck` | Checks or formats the code                                                                                             |
 | `npm test`                                            | Unit tests, without Docker                                                                                             |
 | `npm run test:integration`                            | Tests with real Postgres and Redis containers. Not while `npm run dev` is running: both write to the same build folder |
+| `npm run db:migrate`                                  | Creates or updates the tables of the local database. Not while `npm run dev` is running                                |
+| `npm run db:generate -- --name <name>`                | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                 |
+| `npm run check:migrations`                            | Checks that no migration is missing                                                                                    |
 | `npm run image:build`, then `npm run check:image`     | Builds the Docker image and checks it                                                                                  |
 | `npm run smoke -- <URL>`                              | Checks a running deployment                                                                                            |
 

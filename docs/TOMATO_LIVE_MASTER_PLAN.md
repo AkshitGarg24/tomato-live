@@ -409,7 +409,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Frontend | React + Vite + TypeScript + Tailwind + MapLibre (OpenStreetMap tiles) | §20 |
 | Monorepo | **npm workspaces** (`apps/api`, `apps/web`) | No extra tooling |
 | Container | Multi-stage Dockerfile; `docker-compose.yml` for local | One-command setup |
-| CI | GitHub Actions: registry check → lint → format check → typecheck → unit → integration → build image → check image | |
+| CI | GitHub Actions: registry check → lint → format check → typecheck → migration check → unit → integration → build image → check image | |
 
 **Alternatives** for each major choice are recorded in ADRs as each section is built (§19.5). The ones most likely to come up in the walkthrough:
 
@@ -451,6 +451,7 @@ tomato-live/
 │   └── web/                         # React frontend
 ├── scripts/
 │   ├── check-registry.mjs           # every package comes from the public npm registry
+│   ├── check-migrations.mjs         # the TypeScript schema and the migrations match
 │   ├── check-image.mjs              # checks the built Docker image
 │   ├── smoke.mjs                    # checks a running deployment
 │   ├── simulate.ts                  # G2: 200 orders, 100 moving riders
