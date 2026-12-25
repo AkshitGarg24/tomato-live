@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, SQL } from 'drizzle-orm';
 import { AppException } from '../../common/errors/app.exception';
@@ -13,6 +14,12 @@ import { TokenService } from './token.service';
 
 type User = typeof users.$inferSelect & { restaurantId: string | null };
 type NewUser = Pick<typeof users.$inferInsert, 'email' | 'passwordHash' | 'name' | 'role'>;
+type NewEvalUser = Pick<
+  typeof users.$inferInsert,
+  'name' | 'role' | 'defaultLat' | 'defaultLng'
+> & {
+  id: string;
+};
 
 @Injectable()
 export class AuthService {
@@ -43,6 +50,19 @@ export class AuthService {
       .returning();
     if (!created) throw new AppException('EMAIL_TAKEN', 'A user with this email already exists.');
     return { ...created, restaurantId: null };
+  }
+
+  /** Users for the judges' tests. They have no password, so only their token gives access. */
+  async createEvalUsers(database: DatabaseOrTransaction, newUsers: NewEvalUser[]): Promise<void> {
+    if (newUsers.length === 0) return;
+    await database.insert(users).values(
+      newUsers.map((user) => ({
+        ...user,
+        // The domain "invalid" can never exist, so no real person has this address.
+        email: `eval-${randomUUID()}@eval.invalid`,
+        isEval: true,
+      })),
+    );
   }
 
   async login({ email, password }: LoginDto): Promise<LoginResponse> {

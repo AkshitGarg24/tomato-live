@@ -1,0 +1,26 @@
+import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Public } from '../../common/auth/public.decorator';
+import { ApiErrorResponse } from '../../common/errors/api-error-response.decorator';
+import { ActorsResponse, NewActorsDto } from './eval.dto';
+import { EvalEnabledGuard } from './eval-enabled.guard';
+import { EvalService } from './eval.service';
+
+/** For the judges' tests. Public, because the tests have no token before the first call. */
+@ApiTags('Eval')
+@Controller('api/eval')
+@Public()
+@UseGuards(EvalEnabledGuard)
+export class EvalController {
+  constructor(private readonly evalService: EvalService) {}
+
+  @Post('actors')
+  @ApiOperation({ summary: 'Create riders (online), restaurants (with a menu) and customers' })
+  @ApiCreatedResponse({ type: ActorsResponse })
+  @ApiErrorResponse('EVAL_DISABLED', 'EVAL_HOOKS_ENABLED is not true on this server.', {
+    message: 'Eval hooks are turned off on this server.',
+  })
+  createActors(@Body() body: NewActorsDto): Promise<ActorsResponse> {
+    return this.evalService.createActors(body);
+  }
+}

@@ -82,7 +82,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`.
 
 - [x] **B1** — 3.1, 3.2: tokens and the endpoints that issue them. Neither can be tried without the other.
 - [x] **B2** — 3.3, 3.4, 3.5: restaurants, and the two ways to create non-customer users. Admin user creation needs the restaurant service.
-- [ ] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
+- [x] **B3** — 3.6: the judges' contract. Separate because every automated test starts with it.
 - [ ] **B4** — 3.7: delivery. Separate because it can fail for reasons outside the code, and it needs the owner's Railway account.
 
 Before B4, a push to `main` already deploys B1–B3. This is safe: without the admin variables, the migration command skips that step.
@@ -132,3 +132,14 @@ The owner sets `ADMIN_EMAIL` and `ADMIN_PASSWORD` on `api` in Railway, never in 
 - For B3: `RestaurantsService.create` and `RidersService.create` insert one row each; the eval hook needs multi-row inserts. `near.lat` needs its own limit of ±85, because `@IsLat()` allows ±90.
 - For B4: `migrate.js` prints extra log lines when the admin variables are set. Without them it prints one line, which `check-image.mjs` reads as JSON.
 - For later: `@IsOptional()` also accepts `null`; use a default value instead where Postgres does not allow `null`. Section 4: `PageQuery` expects a sort order that ends with the id. Section 7: a restaurant may have a latitude up to ±90, but Redis GEO searches only up to about ±85.
+
+**B3 (2026-12-25)**
+- ✅ 3.6 `POST /api/eval/actors`; new modules `eval` and `location` (`putOnline()`). Tests: `eval-actors.int-spec.ts`, `random-point.spec.ts`.
+- Decisions (owner, 2026-12-25): every eval restaurant has the same menu of 5 items (₹99, ₹179, ₹229, ₹299, ₹349); names are numbered in each call ("Eval Rider 1"); a new eval rider has no `speed` and `heading` in `rider:{id}:loc`; a Redis failure gives `500 INTERNAL_ERROR`; `ts` is in epoch milliseconds.
+- Deviation: `auth`, `restaurants` and `riders` got methods that insert many rows, because each module writes its own tables (§5.5). `EARTH_RADIUS_KM` moved to `src/common/earth.ts`, and `@IsLat()` accepts another limit.
+- Master plan §8.3 now names the eval hook as a writer of the rider keys, and the format of `ts`.
+- Review finding 1 (after a partial Redis failure, riders without a usable token can look online): risk accepted by the owner, comment corrected. Dispatch could offer them an order for at most about 60 seconds.
+- Measured on the Mac: 100 riders, 20 restaurants and 100 customers in 0.04 s; 500 of each in 0.17 s.
+- Not checked: the endpoint in `/docs` in a browser.
+- For Section 6: `speed` and `heading` can be missing. Until the offline sweeper exists, eval riders stay in Redis.
+- For Section 7: riders put online by the eval hook must also trigger the rider-available matcher. All integration test files share one Redis, so tests that read all riders need a database number of their own.

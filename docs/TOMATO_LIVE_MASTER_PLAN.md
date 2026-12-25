@@ -680,9 +680,9 @@ Bonus features add their own columns by migration when they are built (§18).
 
 | Key | Type | Content | Written by |
 |---|---|---|---|
-| `geo:riders` | GEO set | position of every rider that has pinged | location ping; removed by offline sweeper |
-| `riders:last_seen` | sorted set (score = epoch ms) | last ping time per rider | location ping |
-| `rider:{id}:loc` | hash | `lat, lng, speed, heading, ts` | location ping |
+| `geo:riders` | GEO set | position of every online rider | location ping, eval hook; removed by offline sweeper |
+| `riders:last_seen` | sorted set (score = epoch ms) | last ping time per rider (eval riders: first the time of creation) | location ping, eval hook; removed by offline sweeper |
+| `rider:{id}:loc` | hash | `lat, lng, speed, heading, ts` (`ts` in epoch ms; `speed` and `heading` are missing while unknown) | location ping, eval hook |
 | `rider:{id}:orders` | set | ids of orders the rider currently carries — used **only** to route pings to tracking channels | accept (add), DELIVERED/CANCELLED (remove); rebuilt from Postgres by the stuck-state sweeper |
 | `chan:order:{id}` | pub/sub channel | tracking events | any process that changes the order |
 | `chan:ops` | pub/sub channel | events for the ops dashboard | same |

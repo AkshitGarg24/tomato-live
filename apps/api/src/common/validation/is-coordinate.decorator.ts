@@ -2,8 +2,8 @@ import { ValidateBy } from 'class-validator';
 
 // Not @IsLatitude() and @IsLongitude(): they also accept text, which would reach the calculations.
 
-export function IsLat(): PropertyDecorator {
-  return isWithin('isLat', 90);
+export function IsLat(limit = 90): PropertyDecorator {
+  return isWithin('isLat', limit);
 }
 
 export function IsLng(): PropertyDecorator {

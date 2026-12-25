@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, lte, SQL, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../common/auth/auth-user';
+import { EARTH_RADIUS_KM } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
 import { toPaise, toRupees } from '../../common/money';
 import { toPage } from '../../common/pagination/page';
@@ -21,9 +22,7 @@ import {
 } from './restaurants.dto';
 
 type Restaurant = typeof restaurants.$inferSelect;
-
-// The same value as in Redis, which finds the riders near a restaurant.
-const EARTH_RADIUS_KM = 6372.797560856;
+type NewRestaurant = Pick<Restaurant, 'id' | 'ownerUserId' | 'name' | 'lat' | 'lng'>;
 
 @Injectable()
 export class RestaurantsService {
@@ -108,6 +107,35 @@ export class RestaurantsService {
       .values({ ownerUserId, name, lat, lng, isOpen: true })
       .returning();
     return created!;
+  }
+
+  /** Open restaurants that all have the same menu. */
+  async createWithMenu(
+    database: DatabaseOrTransaction,
+    newRestaurants: NewRestaurant[],
+    menu: Pick<MenuItemDto, 'name' | 'price'>[],
+  ): Promise<void> {
+    if (newRestaurants.length === 0) return;
+    await database.insert(restaurants).values(
+      newRestaurants.map(({ id, ownerUserId, name, lat, lng }) => ({
+        id,
+        ownerUserId,
+        name,
+        lat,
+        lng,
+        isOpen: true,
+      })),
+    );
+    await database.insert(menuItems).values(
+      newRestaurants.flatMap(({ id }) =>
+        menu.map(({ name, price }) => ({
+          restaurantId: id,
+          name,
+          pricePaise: toPaise(price),
+          isAvailable: true,
+        })),
+      ),
+    );
   }
 
   private async find(id: string): Promise<Restaurant> {
