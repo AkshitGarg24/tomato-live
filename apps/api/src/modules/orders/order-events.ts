@@ -15,6 +15,15 @@ export async function addOrderEvent(
   tx: DatabaseOrTransaction,
   event: NewOrderEvent,
 ): Promise<number> {
-  const [row] = await tx.insert(orderEvents).values(event).returning({ id: orderEvents.id });
-  return row!.id;
+  const [id] = await addOrderEvents(tx, [event]);
+  return id!;
+}
+
+/** The same for several events, at least one. */
+export async function addOrderEvents(
+  tx: DatabaseOrTransaction,
+  events: NewOrderEvent[],
+): Promise<number[]> {
+  const rows = await tx.insert(orderEvents).values(events).returning({ id: orderEvents.id });
+  return rows.map(({ id }) => id);
 }

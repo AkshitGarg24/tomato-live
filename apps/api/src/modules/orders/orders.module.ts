@@ -22,6 +22,6 @@ import { RestaurantOrdersController } from './restaurant-orders.controller';
     OrdersService,
     OrderStatusService,
   ],
-  exports: [OrderDispatchService, OrdersService, OrderStatusService],
+  exports: [CreateOrderService, OrderDispatchService, OrdersService, OrderStatusService],
 })
 export class OrdersModule {}

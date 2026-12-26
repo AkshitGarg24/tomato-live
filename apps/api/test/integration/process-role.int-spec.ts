@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { freePort, redisUrl, startRedis } from './setup/containers';
+import { createTestDatabase } from './setup/test-database';
+import { testRedisUrl } from './setup/test-redis';
 
 // npm run test:integration builds this file first.
 const MAIN = join(__dirname, '../../dist/main.js');
@@ -25,6 +27,12 @@ interface RunningApp {
 
 const running: ChildProcess[] = [];
 
+// With tables, because the sweepers of the worker start at once.
+let databaseUrl: string;
+beforeAll(async () => {
+  databaseUrl = await createTestDatabase();
+});
+
 /** Starts the built app and waits for its startup line. */
 async function startApp(role: Role, env: NodeJS.ProcessEnv = {}): Promise<RunningApp> {
   const port = await freePort();
@@ -35,8 +43,8 @@ async function startApp(role: Role, env: NodeJS.ProcessEnv = {}): Promise<Runnin
       NODE_ENV: 'test',
       PROCESS_ROLE: role,
       PORT: String(port),
-      DATABASE_URL: process.env.TEST_DATABASE_URL,
-      REDIS_URL: process.env.TEST_REDIS_URL,
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: testRedisUrl(15),
       JWT_SECRET: 'j'.repeat(32),
       WEBHOOK_SECRET,
       EVAL_HOOKS_ENABLED: 'true',

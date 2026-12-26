@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, lt, lte, sql } from 'drizzle-orm';
 import { AppConfig } from '../../common/config/app-config';
 import {
   DATABASE,
@@ -17,6 +17,9 @@ type OfferToCreate = Pick<
   typeof offers.$inferInsert,
   'orderId' | 'riderId' | 'attemptNo' | 'distanceM'
 >;
+
+// The job that ends an offer comes 0.2 s after its time. Later than this, it was missed.
+const OVERDUE_SECONDS = 1;
 
 /** Must not call another module, because the orders module uses it. */
 @Injectable()
@@ -96,6 +99,23 @@ export class OffersService {
       .where(and(eq(offers.id, id), eq(offers.status, 'PENDING'), isInTime))
       .returning({ id: offers.id });
     return ended.length > 0;
+  }
+
+  /** The ids of open offers whose expiry was missed, oldest first. */
+  async findOverdue(limit: number): Promise<string[]> {
+    const rows = await this.database
+      .select({ id: offers.id })
+      .from(offers)
+      .where(
+        and(
+          eq(offers.status, 'PENDING'),
+          // Not clock_timestamp(), with which Postgres cannot use the index.
+          lt(offers.expiresAt, sql`now() - ${OVERDUE_SECONDS} * interval '1 second'`),
+        ),
+      )
+      .orderBy(asc(offers.expiresAt))
+      .limit(limit);
+    return rows.map(({ id }) => id);
   }
 
   /** The offers that the rider can still accept. At most one, because of a unique index (D5). */

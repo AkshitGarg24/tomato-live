@@ -348,7 +348,7 @@ All steps start at the same time and share **one limit of 1 s**: jobs, `rider:{i
 | `expired-offers` | 10 s | PENDING offers that ended more than 1 s ago, at most 500: the expiry above, one by one |
 | `stuck-orders` | 10 s | Dispatch job for every fresh waiting order (`age: fresh`), at most 500. Then `rider:{id}:orders` is written again for all online riders and all riders with an order, with `replaceCarried()` |
 | `order-timeouts` | 60 s | `cancelUnpaid()` and `cancelUnassigned()` for the orders that are old enough, one by one. Then a dispatch job for every other old waiting order (`age: old`), at most 500 |
-| `housekeeping` | 1 h | Deletes idempotency keys older than 24 h. Then `refundPending(500)` until nothing is left |
+| `housekeeping` | 1 h | `refundPending(500)` until nothing is left. Then deletes idempotency keys older than 24 h |
 
 If one order or offer fails, it is logged, and the run continues with the next. Refunds are one transaction per group, so there a failure ends the run.
 
@@ -661,7 +661,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 - [x] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
 - [x] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
 - [x] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
-- [ ] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
+- [x] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
 - [ ] **B7** — 7.11, 7.12: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed. Nothing starts dispatch on the live server before B5, so no offer exists there before accept, decline and expiry work. After B5 and before B6, a missed job is not repaired, and a READY order from before B5 stays waiting unless a rider near it becomes free.
@@ -767,6 +767,24 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - D5 ran 50 rounds in five extra runs without a failure.
 - Tried by hand with the built app: one rider, three orders. The next offer came about 30 ms after an accept and after a delivery, and `rider:{id}:orders` was empty at the end.
 - For B6: until then, a missed job is not repaired, a lone rider who declines does not get the order again, and READY orders are not cancelled after 30 minutes. Redis database numbers 14 and 15 are the last free ones for tests.
+
+**B6 (2026-12-27)** — report: `docs/reviews/section-07/B6-code-review.md`
+
+- 7.9 done: `OrderStatusService.cancelUnassigned()` cancels and refunds an order that is READY for 30 minutes without a rider, also while an offer is open. Tests: `transitions.spec.ts`, `order-status.int-spec.ts`, `dispatch-sweepers.int-spec.ts`, race D13.
+- 7.10 done: the four sweepers in `dispatch/sweepers/`, `refundPending()`, and the rebuild of `rider:{id}:orders`. Tests: `dispatch-sweepers.int-spec.ts` (Redis database number 14), `process-role.int-spec.ts` (number 15).
+- Review: no findings.
+- Answers of the owner with the batch plan (2026-12-27): three new log lines (§23); housekeeping refunds first and then deletes the keys, so that a problem with the keys never delays a refund.
+- Differences from this file, approved by the owner with the batch plan:
+  - More methods: `findUnpaid()`, `findUnassigned()`, `findOverdue()`, `findCarried()`, `addOrderEvents()`, `CreateOrderService.deleteOldKeys()`, and `RepeatingJob.forEach()`, which logs a failure and goes on.
+  - Refunds skip orders that are locked. The next run finds them.
+  - Tests with a worker run without these sweepers unless they ask for them (`sweeps: true`), because a sweeper would hide a missing job.
+  - `process-role.int-spec.ts` uses a database with tables, because the sweepers start at once.
+- Changed while building:
+  - `isWaitingForPayment()` now requires PLACED. Before, it asked the transition table, and the new transition would have let `cancelUnpaid()` cancel a READY order.
+  - `findCarried()` was `carriedOrders()` in the batch plan. One test covers both the shared sweepers of two workers and the loss of the data of Redis.
+- Proof that the tests find mistakes, then undone: without the lock and the check of the rider, D13 fails; with the old `isWaitingForPayment()`, with a `forEach()` that stops at a failure, and with a `stuck-orders` that ignores the age, the matching tests fail.
+- Tried by hand with the built app: a READY order without a job had an offer after 5 s, and an order of 31 minutes was cancelled 44 s after it was added.
+- For B7: the test Redis has no free database number left, so start it with more (`--databases`) for the contract test with a worker. After the first deploy with B6, the worker cancels and refunds old waiting orders on the live database.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

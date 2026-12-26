@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, isNull, lte, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, not, notExists, sql } from 'drizzle-orm';
 import { AppConfig } from '../../common/config/app-config';
 import type { Position } from '../../common/earth';
 import {
@@ -42,7 +42,9 @@ export interface DispatchEvent {
 
 interface WaitingOrdersQuery {
   /** Only orders whose restaurant is within the largest search radius of this place. */
-  near: Position;
+  near?: Position;
+  /** Only orders that are READY for less than 2 minutes, or only the others. */
+  age?: 'fresh' | 'old';
   limit: number;
 }
 
@@ -64,15 +66,15 @@ export class OrderDispatchService {
    * The ids of READY orders without a rider and without an open offer. First those that are READY for
    * less than 2 minutes, then the others, each group oldest first.
    */
-  async findWaiting({ near, limit }: WaitingOrdersQuery): Promise<string[]> {
+  async findWaiting({ near, age, limit }: WaitingOrdersQuery): Promise<string[]> {
     const openOffer = this.database
       .select({ id: offers.id })
       .from(offers)
       // Also when its time is over: until it is EXPIRED, Postgres refuses another one.
       .where(and(eq(offers.orderId, orders.id), eq(offers.status, 'PENDING')));
-    const distance = distanceKm(near, { lat: orders.pickupLat, lng: orders.pickupLng });
     // now() is the same for all rows, and here no transaction started earlier.
     const isOld = sql`${orders.readyAt} <= now() - ${FRESH_SECONDS} * interval '1 second'`;
+    const pickup = { lat: orders.pickupLat, lng: orders.pickupLng };
     const rows = await this.database
       .select({ id: orders.id })
       .from(orders)
@@ -81,12 +83,26 @@ export class OrderDispatchService {
           eq(orders.status, 'READY'),
           isNull(orders.riderId),
           notExists(openOffer),
-          lte(distance, this.config.DISPATCH_RADII_KM.at(-1)!),
+          near && lte(distanceKm(near, pickup), this.config.DISPATCH_RADII_KM.at(-1)!),
+          age && (age === 'old' ? isOld : not(isOld)),
         ),
       )
       .orderBy(asc(isOld), asc(orders.readyAt), asc(orders.id))
       .limit(limit);
     return rows.map(({ id }) => id);
+  }
+
+  /** The ids of the orders that each rider carries. Riders without an order are missing. */
+  async findCarried(): Promise<Map<string, string[]>> {
+    const rows = await this.database
+      .select({
+        riderId: sql<string>`${orders.riderId}`,
+        orderIds: sql<string[]>`array_agg(${orders.id}::text)`,
+      })
+      .from(orders)
+      .where(and(isNotNull(orders.riderId), inArray(orders.status, ['READY', 'PICKED_UP'])))
+      .groupBy(orders.riderId);
+    return new Map(rows.map(({ riderId, orderIds }) => [riderId, orderIds]));
   }
 
   async offered(

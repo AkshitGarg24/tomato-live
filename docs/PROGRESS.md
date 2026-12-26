@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 to B5 of 7 batches done. Next: `/clear`, then prompt P6 for batch B6 (tasks 7.9–7.10). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 to B6 of 7 batches done. Next: `/clear`, then prompt P6 for batch B7 (tasks 7.11–7.12). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 7, batch B6**, approved by the owner: §12.7 (housekeeping refunds first, then deletes old keys), §23 (log lines `order.timed_out`, `housekeeping.done`, `sweeper.item_failed`). No decision of §26 changed.
 - **2026-12-27 — Section 7, batch B5**, approved by the owner: §23 (`location.carried_failed` also when an order could not be removed). No decision of §26 changed.
 - **2026-12-26 — Section 7, batch B3**, approved by the owner: §23 (log line `location.carried_failed`). No decision of §26 changed.
 - **2026-12-26 — Section 7, batch B2**, approved by the owner: §12.3 (4 searches in total when all candidates are taken). No decision of §26 changed.

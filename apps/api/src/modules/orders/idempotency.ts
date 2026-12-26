@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import { AppException } from '../../common/errors/app.exception';
 import type { DatabaseOrTransaction } from '../../database/connect-database';
 import { idempotencyKeys } from '../../database/schema/orders';
@@ -10,6 +10,8 @@ import { OrderDto } from './orders.dto';
 
 /** Tells the client that the response is the stored one of an earlier request. */
 export const REPLAYED_HEADER = 'Idempotent-Replayed';
+
+const KEPT_HOURS = 24;
 
 /** One request that has an Idempotency-Key. Keys of different users are independent. */
 export interface KeyedRequest {
@@ -74,6 +76,14 @@ export async function saveResponse(
     .update(idempotencyKeys)
     .set({ responseStatus: 201, responseBody: order, orderId: order.id })
     .where(isKeyOf(request));
+}
+
+/** Returns how many keys were too old. A request can use such a key again for a new order. */
+export async function deleteOldKeys(database: DatabaseOrTransaction): Promise<number> {
+  const { rowCount } = await database
+    .delete(idempotencyKeys)
+    .where(lt(idempotencyKeys.createdAt, sql`now() - ${KEPT_HOURS} * interval '1 hour'`));
+  return rowCount ?? 0;
 }
 
 function isKeyOf({ userId, key }: KeyedRequest) {

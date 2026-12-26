@@ -6,6 +6,7 @@ import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import type { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import type { Database } from '../../src/database/connect-database';
+import { databaseTime } from '../../src/database/database-time';
 import { riders, users } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
@@ -13,6 +14,7 @@ import { TokenService } from '../../src/modules/auth/token.service';
 import { DispatchService } from '../../src/modules/dispatch/dispatch.service';
 import { MatcherService } from '../../src/modules/dispatch/matcher.service';
 import { OfferResponseService } from '../../src/modules/dispatch/offer-response.service';
+import { OrderStatusService } from '../../src/modules/orders/order-status.service';
 import { LocationService } from '../../src/modules/location/location.service';
 import { connectTestRedis, testRedisUrl } from '../integration/setup/test-redis';
 import {
@@ -417,6 +419,55 @@ it('D9: a cancellation by an admin against an accept always wins and leaves no l
       result === 200 ? ['RIDER_ASSIGNED', 'STATUS_CHANGED'] : ['STATUS_CHANGED'],
     );
     expect((await loadsOf([riderId])).get(riderId)).toBe(1);
+  }
+  balance.expectBothWon();
+});
+
+it('D13: an accept against the limit of 30 minutes assigns or cancels the order', async () => {
+  const orderStatus = testApp.app.get(OrderStatusService, { strict: false });
+  const balance = new Balance();
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id: riderId } = await createRider(database);
+    const { id } = await createOrder(database, {
+      status: 'READY',
+      paymentStatus: 'SUCCEEDED',
+      dispatchStatus: 'OFFERED',
+      readyAt: new Date((await databaseTime(database)).getTime() - 31 * 60_000),
+    });
+    const offer = await offerTo(riderId, id);
+    const [accepted, cancelled] = await balance.start(
+      () => accept(offer),
+      () => orderStatus.cancelUnassigned(id),
+    );
+
+    const result = resultOf(accepted);
+    const hasAcceptWon = result === 200;
+    balance.add(hasAcceptWon);
+    const { order, types } = await stateOf(id);
+    const { status } = await offerOfId(offer.offerId);
+    const load = (await loadsOf([riderId])).get(riderId);
+    if (hasAcceptWon) {
+      expect(cancelled).toBeUndefined();
+      expect(order).toMatchObject({ status: 'READY', riderId, paymentStatus: 'SUCCEEDED' });
+      expect({ status, types, load }).toEqual({
+        status: 'ACCEPTED',
+        types: ['RIDER_ASSIGNED'],
+        load: 1,
+      });
+    } else {
+      expect(result).toBe('OFFER_NOT_PENDING');
+      expect(order).toMatchObject({
+        status: 'CANCELLED',
+        riderId: null,
+        paymentStatus: 'REFUND_PENDING',
+        cancelReason: 'NO_RIDER_AVAILABLE',
+      });
+      expect({ status, types, load }).toEqual({
+        status: 'CANCELLED',
+        types: ['STATUS_CHANGED'],
+        load: 0,
+      });
+    }
   }
   balance.expectBothWon();
 });

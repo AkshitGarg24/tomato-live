@@ -1,7 +1,7 @@
 import type { Role } from '../../common/auth/auth-user';
 import type { OrderStatus } from './orders.dto';
 
-/** Who changes an order. The system does it after a payment, or when nobody pays. */
+/** Who changes an order. The system does it after a payment, or when nobody pays or no rider is found. */
 export type Actor = Role | 'system';
 
 /** Every legal change and who may do it (§9.3). The only description of the state machine. */
@@ -16,7 +16,7 @@ const TRANSITIONS: Record<OrderStatus, Partial<Record<OrderStatus, Actor[]>>> = 
   },
   READY: {
     PICKED_UP: ['rider', 'admin'],
-    CANCELLED: ['admin'],
+    CANCELLED: ['admin', 'system'],
   },
   PICKED_UP: {
     DELIVERED: ['rider', 'admin'],

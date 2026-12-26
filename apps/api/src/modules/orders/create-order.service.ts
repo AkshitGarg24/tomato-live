@@ -14,7 +14,7 @@ import { orderItems, orders } from '../../database/schema/orders';
 import { inTransaction } from '../../database/transaction';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { firstStageEta } from '../tracking/eta';
-import { claimKey, requestHash, saveResponse } from './idempotency';
+import { claimKey, deleteOldKeys, requestHash, saveResponse } from './idempotency';
 import { NewOrderDto, NewOrderItemDto } from './new-order.dto';
 import { addOrderEvent } from './order-events';
 import { OrderDto } from './orders.dto';
@@ -64,6 +64,11 @@ export class CreateOrderService {
       await saveResponse(tx, request, order);
       return { order, isReplay: false };
     });
+  }
+
+  /** Deletes the keys of old requests (§9.5). Returns their number. */
+  deleteOldKeys(): Promise<number> {
+    return deleteOldKeys(this.database);
   }
 
   private async insert(

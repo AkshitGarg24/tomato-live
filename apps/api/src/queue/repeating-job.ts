@@ -45,6 +45,25 @@ export abstract class RepeatingJob extends QueueProcessor {
     await this.queue.getBackend().close(true);
   }
 
+  /**
+   * Does the work for one id after the other. A failure is logged and does not stop the others: the next
+   * run tries it again. A shutdown ends the run before the next id.
+   */
+  protected async forEach(
+    field: 'order_id' | 'offer_id',
+    ids: string[],
+    work: (id: string) => Promise<void>,
+  ): Promise<void> {
+    for (const id of ids) {
+      if (this.isClosing) return;
+      try {
+        await work(id);
+      } catch (error) {
+        this.logger.warn({ err: error, queue: this.queueName, [field]: id }, 'sweeper.item_failed');
+      }
+    }
+  }
+
   /** Tries until it works. Registering a job that exists changes nothing. */
   private async register(): Promise<void> {
     if (this.isRegistering) return;

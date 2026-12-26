@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { Module, Type } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { Test, TestingModule } from '@nestjs/testing';
+import { Test, TestingModule, TestingModuleBuilder } from '@nestjs/testing';
 import { Logger as NestLogger } from 'nestjs-pino';
 import { AppModule, Stores } from '../../src/app.module';
 import { configureApp } from '../../src/bootstrap';
@@ -11,6 +11,10 @@ import { createLogger } from '../../src/common/logger/logger';
 import { DatabaseModule } from '../../src/database/database.module';
 import { DispatchWorkerModule } from '../../src/modules/dispatch/dispatch-worker.module';
 import { RedisModule } from '../../src/redis/redis.module';
+import { ExpiredOffersSweeper } from '../../src/modules/dispatch/sweepers/expired-offers.sweeper';
+import { HousekeepingSweeper } from '../../src/modules/dispatch/sweepers/housekeeping.sweeper';
+import { OrderTimeoutsSweeper } from '../../src/modules/dispatch/sweepers/order-timeouts.sweeper';
+import { StuckOrdersSweeper } from '../../src/modules/dispatch/sweepers/stuck-orders.sweeper';
 import { fakeStores } from './fake-stores';
 
 export interface TestApp {
@@ -31,9 +35,22 @@ const testConfig = (env: NodeJS.ProcessEnv) =>
     ...env,
   });
 
+/** They would repair a missing job, and hide the mistake from a test that looks for it. */
+function withoutSweepers(builder: TestingModuleBuilder): TestingModuleBuilder {
+  const sweepers = [
+    ExpiredOffersSweeper,
+    HousekeepingSweeper,
+    OrderTimeoutsSweeper,
+    StuckOrdersSweeper,
+  ];
+  for (const sweeper of sweepers) builder.overrideProvider(sweeper).useValue({});
+  return builder;
+}
+
 /**
  * Starts the real application setup, plus test-only controllers, with the logs kept in memory.
- * Unit tests use fake stores, so they need no Docker.
+ * Unit tests use fake stores, so they need no Docker. The role "all" runs without the sweepers of
+ * dispatch.
  */
 export async function createTestApp(
   controllers: Type[] = [],
@@ -43,10 +60,11 @@ export async function createTestApp(
   const logLines: string[] = [];
   const logger = createLogger({ write: (line) => void logLines.push(line) });
 
-  const testingModule = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [AppModule.forRoot(testConfig(env), logger, stores)],
     controllers,
-  }).compile();
+  });
+  const testingModule = await withoutSweepers(builder).compile();
   const app = testingModule.createNestApplication<NestExpressApplication>();
   configureApp(app, logger);
   await app.init();
@@ -68,19 +86,22 @@ interface WorkerOptions {
   modules?: Type[];
   /** Whether the worker takes the jobs of dispatch. */
   dispatches?: boolean;
+  /** Whether it also runs the sweepers of dispatch. */
+  sweeps?: boolean;
 }
 
 /** The role "worker", which has no HTTP server. The caller starts it with init(). */
 export async function createTestWorker(
   env: NodeJS.ProcessEnv,
   stores: Stores,
-  { modules = [], dispatches = false }: WorkerOptions = {},
+  { modules = [], dispatches = false, sweeps = false }: WorkerOptions = {},
 ): Promise<TestingModule> {
   const config = testConfig({ PROCESS_ROLE: 'worker', ...env });
   const root = AppModule.forRoot(config, workerLogger, stores);
   const builder = Test.createTestingModule({ imports: [root, ...modules] });
   // It would take the jobs of tests that have a processor of their own.
   if (!dispatches) builder.overrideModule(DispatchWorkerModule).useModule(EmptyModule);
+  else if (!sweeps) withoutSweepers(builder);
   const worker = await builder.compile();
   worker.useLogger(worker.get(NestLogger));
   return worker;

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 import type { AuthUser, Role } from '../../common/auth/auth-user';
 import { AppConfig } from '../../common/config/app-config';
 import { AppException } from '../../common/errors/app.exception';
@@ -8,12 +8,13 @@ import {
   type Database,
   type DatabaseOrTransaction,
 } from '../../database/connect-database';
+import { databaseTime } from '../../database/database-time';
 import { orders } from '../../database/schema/orders';
 import { inTransaction } from '../../database/transaction';
 import { OffersService } from '../dispatch/offers.service';
 import { RidersService } from '../riders/riders.service';
 import { AfterStatusChange, type StatusChange } from './after-status-change';
-import { addOrderEvent } from './order-events';
+import { addOrderEvent, addOrderEvents } from './order-events';
 import { OrderDto, OrderStatus, StatusChangeDto } from './orders.dto';
 import { LockedOrder, OrdersService } from './orders.service';
 import { Actor, allowedFrom, checkTransition, mayRequest } from './transitions';
@@ -29,6 +30,9 @@ interface RequestedChange {
 }
 
 const SYSTEM = { id: null, role: 'system' } as const;
+
+// How long an order can be READY without a rider (§9.3).
+const NO_RIDER_LIMIT_MINUTES = 30;
 
 /** Every change of the status of an order (§9.3). */
 @Injectable()
@@ -66,7 +70,7 @@ export class OrderStatusService {
    * locks the order and handles all orders that are not waiting for a payment itself.
    */
   async acceptPaid(tx: DatabaseOrTransaction, locked: LockedOrder): Promise<StatusChange> {
-    if (!isWaitingForPayment(locked.order, 'ACCEPTED')) {
+    if (!isWaitingForPayment(locked.order)) {
       throw new Error(`Order ${locked.order.id} is not waiting for a payment`);
     }
     const paymentEventId = await addPaymentEvent(tx, locked);
@@ -100,15 +104,109 @@ export class OrderStatusService {
     const change = await inTransaction(this.database, async (tx) => {
       // Checked after the lock: while this waits, the order can be paid.
       const locked = await this.orders.lock(tx, id);
-      if (!locked || !isWaitingForPayment(locked.order, 'CANCELLED')) return undefined;
+      if (!locked || !isWaitingForPayment(locked.order)) return undefined;
 
-      const age = locked.now.getTime() - locked.order.createdAt.getTime();
-      if (age < this.config.UNPAID_ORDER_TIMEOUT_MINUTES * 60_000) return undefined;
+      const limit = this.config.UNPAID_ORDER_TIMEOUT_MINUTES;
+      if (minutesBetween(locked.order.createdAt, locked.now) < limit) return undefined;
       return this.apply(tx, locked, { to: 'CANCELLED', actor: SYSTEM, reason: 'PAYMENT_TIMEOUT' });
     });
 
     if (change) await this.afterStatusChange.run(change);
     return change;
+  }
+
+  /**
+   * Cancels and refunds the order if it has been READY for too long without a rider, also while an offer
+   * is open. Otherwise returns nothing.
+   */
+  async cancelUnassigned(id: string): Promise<StatusChange | undefined> {
+    const change = await inTransaction(this.database, async (tx) => {
+      // Checked after the lock: while this waits, a rider can accept.
+      const locked = await this.orders.lock(tx, id);
+      if (!locked || locked.order.status !== 'READY' || locked.order.riderId) return undefined;
+
+      const { readyAt } = locked.order;
+      if (!readyAt || minutesBetween(readyAt, locked.now) < NO_RIDER_LIMIT_MINUTES) {
+        return undefined;
+      }
+      const reason = 'NO_RIDER_AVAILABLE';
+      return this.apply(tx, locked, { to: 'CANCELLED', actor: SYSTEM, reason });
+    });
+
+    if (change) await this.afterStatusChange.run(change);
+    return change;
+  }
+
+  /** The ids of the orders for cancelUnpaid(), oldest first. */
+  async findUnpaid(limit: number): Promise<string[]> {
+    const minutes = this.config.UNPAID_ORDER_TIMEOUT_MINUTES;
+    const rows = await this.database
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.status, 'PLACED'),
+          eq(orders.paymentStatus, 'PENDING'),
+          lte(orders.createdAt, minutesAgo(minutes)),
+        ),
+      )
+      .orderBy(asc(orders.createdAt))
+      .limit(limit);
+    return rows.map(({ id }) => id);
+  }
+
+  /** The ids of the orders for cancelUnassigned(), oldest first. */
+  async findUnassigned(limit: number): Promise<string[]> {
+    const rows = await this.database
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.status, 'READY'),
+          isNull(orders.riderId),
+          lte(orders.readyAt, minutesAgo(NO_RIDER_LIMIT_MINUTES)),
+        ),
+      )
+      .orderBy(asc(orders.readyAt))
+      .limit(limit);
+    return rows.map(({ id }) => id);
+  }
+
+  /**
+   * Marks up to this many orders as refunded (refunds are mocked, §9.4), all of them or none. Returns
+   * their number.
+   */
+  refundPending(limit: number): Promise<number> {
+    return inTransaction(this.database, async (tx) => {
+      const rows = await tx
+        .select({ id: orders.id })
+        .from(orders)
+        .where(eq(orders.paymentStatus, 'REFUND_PENDING'))
+        .orderBy(asc(orders.id))
+        .limit(limit)
+        // An order that somebody else changes right now is left for the next run. This transaction locks
+        // many orders, so waiting for one could block others.
+        .for('update', { skipLocked: true });
+      if (rows.length === 0) return 0;
+
+      const ids = rows.map(({ id }) => id);
+      const now = await databaseTime(tx);
+      await tx
+        .update(orders)
+        .set({ paymentStatus: 'REFUNDED', updatedAt: now })
+        .where(inArray(orders.id, ids));
+      await addOrderEvents(
+        tx,
+        ids.map((orderId) => ({
+          orderId,
+          type: 'PAYMENT_REFUNDED',
+          actorType: SYSTEM.role,
+          actorId: SYSTEM.id,
+          createdAt: now,
+        })),
+      );
+      return ids.length;
+    });
   }
 
   /** Saves a checked change with its side effects and its event, all with the time of the lock. */
@@ -154,10 +252,14 @@ function addPaymentEvent(tx: DatabaseOrTransaction, { order, now }: LockedOrder)
   });
 }
 
-/** Whether the order is unpaid, and the system may still give it this status. */
-function isWaitingForPayment({ status, paymentStatus }: Order, to: OrderStatus): boolean {
-  return paymentStatus === 'PENDING' && allowedFrom(status, SYSTEM.role).includes(to);
+function isWaitingForPayment({ status, paymentStatus }: Order): boolean {
+  return status === 'PLACED' && paymentStatus === 'PENDING';
 }
+
+const minutesBetween = (from: Date, to: Date) => (to.getTime() - from.getTime()) / 60_000;
+
+/** Only for a single query: in a transaction, now() is the time of its start. */
+const minutesAgo = (minutes: number) => sql`now() - ${minutes} * interval '1 minute'`;
 
 /** False if the order already has this status. Throws if the change is not allowed. */
 function needsChange({ status: from, riderId }: Order, to: OrderStatus, role: Role): boolean {

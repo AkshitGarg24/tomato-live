@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { Database } from '../../src/database/connect-database';
+import { databaseTime } from '../../src/database/database-time';
 import { riders } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
@@ -65,6 +66,18 @@ function pay(id: string, after = () => Promise.resolve()) {
 }
 
 const cancelUnpaid = (id: string) => testApp.app.get(OrderStatusService).cancelUnpaid(id);
+const cancelUnassigned = (id: string) => testApp.app.get(OrderStatusService).cancelUnassigned(id);
+
+/** A paid order that is READY for this many minutes, by the clock of Postgres. */
+async function waitingFor(minutes: number, changes: Parameters<typeof createOrder>[1] = {}) {
+  const readyAt = new Date((await databaseTime(database)).getTime() - minutes * 60_000);
+  return createOrder(database, {
+    status: 'READY',
+    paymentStatus: 'SUCCEEDED',
+    readyAt,
+    ...changes,
+  });
+}
 
 /** Everything that a status change can write. */
 async function readRows(id: string) {
@@ -631,6 +644,35 @@ describe('cancelUnpaid', () => {
     }
     expect(await cancelUnpaid(randomUUID())).toBeUndefined();
   });
+
+  it('does nothing for an order that is READY, although the system may cancel it', async () => {
+    const now = await databaseTime(database);
+    const { id } = await createOrder(database, {
+      status: 'READY',
+      createdAt: new Date(now.getTime() - 60 * 60_000),
+    });
+
+    expect(await cancelUnpaid(id)).toBeUndefined();
+    expect((await readRows(id)).order.status).toBe('READY');
+  });
+});
+
+describe('cancelUnassigned', () => {
+  it('does nothing for a missing, an assigned, a cancelled and a younger order', async () => {
+    const riderId = (await createRider(database, { activeOrders: 1 })).id;
+    const others = [
+      await waitingFor(31, { riderId }),
+      await waitingFor(31, { status: 'CANCELLED' }),
+      await waitingFor(29),
+    ];
+
+    for (const { id } of others) {
+      const before = await readRows(id);
+      expect(await cancelUnassigned(id)).toBeUndefined();
+      expect(await readRows(id)).toEqual(before);
+    }
+    expect(await cancelUnassigned(randomUUID())).toBeUndefined();
+  });
 });
 
 describe('a change that waits for another change of the order', () => {
@@ -662,6 +704,17 @@ describe('a change that waits for another change of the order', () => {
 
     expect(result).toBeUndefined();
     expect((await readRows(id)).order.status).toBe('ACCEPTED');
+  });
+
+  it('does not cancel an order that gets a rider in the meantime', async () => {
+    const { id } = await waitingFor(31);
+    const { id: riderId } = await createRider(database);
+    const result = await runDuring(id, () => cancelUnassigned(id), [
+      `UPDATE orders SET rider_id = '${riderId}', dispatch_status = 'ASSIGNED' WHERE id = $1`,
+    ]);
+
+    expect(result).toBeUndefined();
+    expect((await readRows(id)).order).toMatchObject({ status: 'READY', riderId });
   });
 
   it('saves a later time than that change', async () => {

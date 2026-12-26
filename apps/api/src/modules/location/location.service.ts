@@ -162,6 +162,20 @@ export class LocationService {
     return this.changeCarried('srem', riderId, orderId);
   }
 
+  /**
+   * Writes the complete lists of these riders again. An empty list removes the key. One transaction, so
+   * that no ping sees a list that is only half written. Throws when Redis fails.
+   */
+  async replaceCarried(lists: Map<string, string[]>): Promise<void> {
+    if (lists.size === 0) return;
+    const transaction = this.redis.multi();
+    for (const [riderId, orderIds] of lists) {
+      transaction.del(carriedOrders(riderId));
+      if (orderIds.length > 0) transaction.sadd(carriedOrders(riderId), ...orderIds);
+    }
+    await runCommands(transaction);
+  }
+
   private async changeCarried(
     command: 'sadd' | 'srem',
     riderId: string,
@@ -256,6 +270,10 @@ export class LocationService {
       ids.push(...riders.map(({ id }) => id));
       if (riders.length < MAX_REMOVED_AT_ONCE) return ids;
     }
+  }
+
+  onlineIds(): Promise<string[]> {
+    return this.redis.zrangebyscore(LAST_SEEN, `(${this.offlineLimit(Date.now())}`, '+inf');
   }
 
   /** The number of riders whose last ping is recent enough, whether the sweeper runs or not. */

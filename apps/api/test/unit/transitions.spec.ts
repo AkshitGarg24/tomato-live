@@ -98,7 +98,7 @@ describe('allowedFrom', () => {
         [],
       ],
     ],
-    ['system', [['ACCEPTED', 'CANCELLED'], [], [], [], [], []]],
+    ['system', [['ACCEPTED', 'CANCELLED'], [], ['CANCELLED'], [], [], []]],
   ])('lists what the %s can do in each status', (actor, expected) => {
     expect(STATUSES.map((from) => allowedFrom(from, actor))).toEqual(expected);
   });
