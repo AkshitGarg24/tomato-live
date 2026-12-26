@@ -84,7 +84,7 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 ## Core design rules (do not violate)
 
 - **Postgres is the source of truth.** Correctness (no double assignment, no over-capacity, legal transitions, idempotency) is enforced by **DB constraints + conditional `UPDATE ... WHERE` in transactions**, not by app-level checks alone. Redis locks are optimisations only.
-- **All expiry/time comparisons use the DB clock**, never `Date.now()` across processes. Offers use `clock_timestamp()`, because `now()` is the start of the transaction.
+- **All expiry/time comparisons use the DB clock**, never `Date.now()` across processes. Offers use `clock_timestamp()`, because `now()` is the start of the transaction. One exception (master plan §8): the time window of the webhook signature uses the server clock, so that a forged request is rejected without a query.
 - **No dispatch or slow work inside HTTP requests** — use the queue/worker.
 - **Location pings never write to Postgres** (one Redis pipeline). Every valid ping is applied; no speed/timestamp filtering.
 - **State changes write an `order_events` row in the same transaction** (timeline). Publishing to Redis and enqueueing jobs happen **after commit**; sweepers recover anything missed (no outbox relay).

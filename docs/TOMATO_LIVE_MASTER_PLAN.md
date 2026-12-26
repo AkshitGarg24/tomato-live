@@ -334,7 +334,8 @@ sequenceDiagram
     API->>PG: tx: order PLACED + idempotency row + ORDER_PLACED event
     API-->>Cu: 201 {id, status: PLACED, total}
     PP->>API: POST /api/payments/webhook (signed)
-    API->>PG: tx: verify, record event id, mark paid, PLACED→ACCEPTED, events
+    API->>API: verify signature and timestamp
+    API->>PG: tx: record event id, mark paid, PLACED→ACCEPTED, events
     API->>Q: publish status change
     Note over API: Restaurant prepares food
     API->>PG: tx: ACCEPTED→READY + event
@@ -373,7 +374,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | `auth` | users, JWT, guards | — (reads `restaurants` to put `restaurant_id` in the token) |
 | `restaurants` | restaurants, menu_items | auth |
 | `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`) |
-| `payments` | payments, webhook_events, signature check | orders |
+| `payments` | payments, webhook_events, signature check, mock provider | orders (and the guard of `eval` that checks eval mode) |
 | `location` | Redis GEO, last-seen | — |
 | `riders` | riders (capacity, load) | location |
 | `dispatch` | offers, dispatch logic, queue processors, sweepers | orders, riders, location |
@@ -459,7 +460,8 @@ tomato-live/
 │   ├── smoke.mjs                    # checks a running deployment
 │   ├── simulate.ts                  # G2: 200 orders, 100 moving riders
 │   ├── eval-scenario.ts             # judges' scenario + audit + report
-│   └── sign-webhook.ts              # send a correctly signed (or forged/replayed) webhook
+│   ├── sign-webhook.ts              # send a correctly signed (or forged/replayed) webhook
+│   └── tsconfig.json                # type check of the TypeScript scripts
 ├── docs/
 │   ├── BRIEF.md                     # original brief (never edited)
 │   ├── TOMATO_LIVE_MASTER_PLAN.md   # this document
@@ -1053,8 +1055,12 @@ Details in §15.
 | Event `id` already processed (valid signature, fresh timestamp) | `409 DUPLICATE_EVENT` — no side effects 🟡 D9 |
 | Missing / malformed header, wrong signature, tampered body | `400 INVALID_SIGNATURE` |
 | Timestamp outside ±300 s (old replay) | `400 SIGNATURE_EXPIRED` |
-| Valid, unknown `type` | `200 { "result": "ignored" }` |
-| Valid, unknown `order_id` | `200 { "result": "ignored", "reason": "ORDER_NOT_FOUND" }` |
+| Valid, unknown `type` | `200 { "received": true, "result": "ignored" }` |
+| Valid, unknown `order_id`, also a text that is not a UUID | `200 { "received": true, "result": "ignored", "reason": "ORDER_NOT_FOUND" }` |
+| Valid signature, but the body is not valid JSON or has missing or invalid fields | `400 VALIDATION_FAILED`, nothing stored |
+| Body over 1 MB | `413 PAYLOAD_TOO_LARGE` |
+| Compressed body | `415 UNSUPPORTED_MEDIA_TYPE` |
+| Database busy or not reachable | `503 SERVICE_UNAVAILABLE`, nothing stored; the same event can be sent again |
 
 ### 11.11 `POST /api/eval/actors` [fixed]
 
@@ -1116,7 +1122,7 @@ Details in §16. **Body:** `{ "question": "where is my order?", "order_id": "opt
 | `GET /health/ready` | Postgres and Redis reachable |
 | `GET /metrics` | Prometheus metrics (optional `METRICS_TOKEN`) |
 | `GET /docs`, `GET /docs-json` | Swagger UI, OpenAPI JSON |
-| `POST /api/mock-provider/pay` | **Eval mode only.** Customer (own order): builds a payment event, signs it with the webhook secret and calls our own webhook, so the demo uses the real verification path |
+| `POST /api/mock-provider/pay` | **Eval mode only.** Customer (own order): builds a payment event, signs it with the webhook secret and calls our own webhook, so the demo uses the real verification path. Returns the status and body of the webhook unchanged |
 
 ---
 
@@ -1176,7 +1182,7 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
 
 This is the answer to "how is double assignment prevented?".
 
-**Global lock order** used by every transaction that touches these rows (accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them run in one transaction helper, which repeats after a deadlock, and lock the order row first through one method of `orders`; offers and then riders are locked by their own `UPDATE`. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks cannot form between these paths. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
+**Global lock order** used by every transaction that touches these rows (accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them run in one transaction helper, which repeats after a deadlock, and lock the order row first through one method of `orders`; offers and then riders are locked by their own `UPDATE`. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks cannot form between these paths. The payment webhook inserts its event before it locks the order (§15.3); this is safe, because only webhooks touch events. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
 
 ```sql
 -- outside the transaction: find the order for this offer (or 404 if the offer is not this rider's)
@@ -1415,7 +1421,7 @@ expected: hex(HMAC_SHA256(key, message))
 
 Order of checks:
 
-1. Read the **raw body** before JSON parsing (`NestFactory.create(…, { rawBody: true })`). Re-serialising parsed JSON changes bytes and breaks valid signatures.
+1. Read the **raw body** with a raw body parser that applies only to this path (limit 1 MB, any content type), so that nothing parses the JSON before step 5. Re-serialising parsed JSON changes bytes and breaks valid signatures.
 2. Parse `t` and one or more `v1` values. Missing or malformed → `400 INVALID_SIGNATURE`.
 3. `|server time − t| ≤ 300 s`, else `400 SIGNATURE_EXPIRED`. This rejects old replays. 🟡 D25
 4. Compare `expected` with each `v1` using `crypto.timingSafeEqual` (constant time). No match → `400 INVALID_SIGNATURE`.
@@ -1433,7 +1439,7 @@ RETURNING id;
 ```
 
 - **No row returned** → this event id was already processed → `409 DUPLICATE_EVENT`, nothing else changes. 🟡 D9
-- **Row returned** → record the payment, set `payment_status = SUCCEEDED`, move PLACED → ACCEPTED, write events, set `processed_at`, commit, `200`.
+- **Row returned** → lock the order (§12.4), then decide by its state as in §15.4. Normal case: record the payment, set `payment_status = SUCCEEDED`, move PLACED → ACCEPTED, write events, set `processed_at`, commit, `200`.
 
 The event record and its effects commit together, so a crash cannot leave one without the other.
 
@@ -1445,14 +1451,15 @@ The event record and its effects commit together, so a crash cannot leave one wi
 |---|---|
 | `payment.succeeded` for a PLACED, unpaid order | Paid → ACCEPTED |
 | `round(amount × 100)` differs from `total_paise` | Recorded with `amount_mismatch = true`; order still paid; shown to ops |
-| New event id for an already-paid order | Recorded as `DUPLICATE_PAYMENT` for refund; no state change; `200` |
-| Payment for a CANCELLED order | Recorded; `REFUND_PENDING`; `200` |
+| `round(amount × 100)` below 1 or above 2,147,483,647 (the limit of the column) | `400 VALIDATION_FAILED`, nothing stored: this is an invalid value, not a mismatch (D26) |
+| New event id for an already-paid order, also if its refund is pending or done | Recorded as `DUPLICATE_PAYMENT` for refund; no state change; `200` |
+| Payment for a CANCELLED, unpaid order | Recorded; `REFUND_PENDING`, with a `PAYMENT_SUCCEEDED` event in the timeline; `200` |
 | Payment for an unknown order | Event stored as `ignored`, no payment row; `200 ignored`, `ORDER_NOT_FOUND` (§11.10) |
 | Unknown `type` | `200 ignored` |
 
 ### 15.5 Mock provider and signing script
 
-- `POST /api/mock-provider/pay { order_id }` (eval mode only, customer's own order) builds the event, signs it exactly as above and calls our webhook, so the frontend demo goes through the real verification code.
+- `POST /api/mock-provider/pay { order_id }` (eval mode only, customer's own order) builds the event, signs it exactly as above and calls our webhook, so the frontend demo goes through the real verification code. The event id is always `evt_mock_<order id>`, so paying the same order twice gets `409 DUPLICATE_EVENT`.
 - `scripts/sign-webhook.ts` does the same from the command line, with `--forge` (wrong signature), `--stale` (old timestamp) and `--replay` (same event twice) to demonstrate each rejection.
 
 ---
@@ -1725,7 +1732,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order |
 | Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, pings, SSE connections, webhooks by result, queue depth |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |
@@ -1782,7 +1789,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), cancel it. Later sections add the rest of the business flow: webhook → dispatch → accept → audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. Later sections add the rest of the business flow: dispatch → accept → audit.
 
 ### 25.4 Local
 

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 5 — Payments ⬜ not started (Track B, high risk). Next: push, run the smoke check, `/clear`, then prompt P2 for Section 5. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
+- **Current section:** 5 — Payments 🟨 in progress (Track B, high risk), plan approved: `docs/sections/05-payments.md` (8 tasks, 4 batches). Next: `/clear`, then prompt P6 for B1. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -17,7 +17,7 @@
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ✅ |
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ✅ |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ✅ |
-| 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
+| 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | 🟨 |
 | 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 5 design**, approved by the owner part by part. Part 2: §15.2 step 1 (a raw body parser only for the webhook path, instead of Nest's `rawBody` option, which parses the JSON before the signature is checked). Part 3: §15.4 (a payment after the cancellation is in the timeline), §15.5 (fixed event id of the mock provider). Part 4: §11.10 (invalid body, `order_id` that is not a UUID), §15.4 (limits of `amount`; the owner confirmed that D26 covers different amounts, not invalid ones). Comparison with the plan (M1–M10): §5.4 (signature checked before the transaction), §5.5 (row of `payments`), §7 (`scripts/tsconfig.json`), §11.10 (`received` in every 200; 413, 415, 503), §11.14 (answer of the mock provider), §12.4 (event before order), §15.3 (order lock), §15.4 (already refunded orders), §25.3 (payment in the smoke check); `CLAUDE.md`: the webhook time window uses the server clock, as §8 says. Design review (`docs/reviews/section-05/`, 20 findings, all resolved with the owner): §15.4 (limits of `amount` apply to the rounded paise), §23 (log line `webhook.ignored`). No decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 4** after the drift check (`docs/reviews/section-04/drift.md`): §7 (`eta.ts`), §10.5 (delivery fee, total and ETA of the sample order), §11.3 (location as text, 503), §11.4 (401, 503). No design decision changed.
 - **2026-12-26 — Section 4, batch B6**, approved by the owner: §25.3 (the smoke check also creates, repeats, reads and cancels an order). No decision of §26 changed.
 - **2026-12-26 — Paths in review reports**, requested by the owner: absolute paths of the laptop, which contained its username, are now paths inside the repository. Nothing else in the reports changed. `docs/WORKFLOW.md` §5 has the exception to "verbatim".
@@ -142,6 +143,10 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 5 plan written, reviewed twice by `design-reviewer` (20 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-05/`.
+  - **Next:** commit the plan, `/clear`, then P6 for B1 (tasks 5.1–5.2: signature check, reading the event).
+  - **Remember later:** Section 7: the job that marks `REFUND_PENDING` as `REFUNDED`, and the contract test continues with offers. Section 8: publish the live event after the commit of the webhook. Section 10: show ops the payments with another amount and the second payments.
+  - **Open questions:** none.
 - 2026-12-26: **Section 4 closed.** Batch B6 done (task 4.10: smoke check for orders, README, deployment guide, ADR 0001, walkthrough notes). Code review: two minor findings, both fixed (`docs/reviews/section-04/B6-code-review.md`). Drift check: no mismatch with the brief, all 9 items fixed (`docs/reviews/section-04/drift.md`).
   - **Stopped at:** B6 and the drift fixes are not committed; the owner commits them. B1 to B5 are live, and the smoke check passes 7 of 7. 534 API unit tests, 363 integration and race tests and 25 script tests pass. No change in Railway is needed.
   - **Next:** commit and push, wait for the deploy, run the smoke check again. Then `/clear` and P2 for Section 5 (Payments, Track B, high risk).
