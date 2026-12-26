@@ -1738,7 +1738,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping could not be published |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `job.failed` when a background job failed, `job.register_failed` when a repeating job could not be registered (it is tried again) |
 | Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |

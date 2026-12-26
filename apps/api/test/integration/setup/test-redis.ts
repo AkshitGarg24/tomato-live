@@ -5,7 +5,7 @@ import { connectRedis } from '../../../src/redis/connect-redis';
 /**
  * All test files share one Redis and run in parallel. A file that breaks keys, makes riders old or
  * reads all riders uses a database number of its own: 1 eval-actors, 2 location, 3 location races,
- * 4 nearby riders. Pub/sub channels and MONITOR are shared by all numbers.
+ * 4 nearby riders, 5 offline sweeper. Pub/sub channels and MONITOR are shared by all numbers.
  */
 export function testRedisUrl(databaseNumber = 0): string {
   return `${process.env.TEST_REDIS_URL}/${databaseNumber}`;

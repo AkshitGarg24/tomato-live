@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 6 — Rider locations 🟨 in progress (Track B, `docs/sections/06-locations.md`). B1 and B2 are done. Next: `/clear`, then prompt P6 for batch B3 (tasks 6.4–6.5). Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
+- **Current section:** 6 — Rider locations 🟨 in progress (Track B, `docs/sections/06-locations.md`). B1 to B3 are done. Next: `/clear`, then prompt P6 for batch B4 (task 6.6). Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 6, batch B3**, approved by the owner: §23 (log lines `job.failed` and `job.register_failed`). No decision of §26 changed.
 - **2026-12-26 — Section 6 design**, approved by the owner part by part. Part 2: §5.5, §7 (the offline sweeper belongs to `location`, not to `dispatch`; folder `queue/`). Part 3: §11.7 (latitude within ±85, unknown `heading` and `speed`), §13.1 (`type` and `speed` in the published message). Part 4: §10.3, §11.7 (503 for a ping while Redis is down). Comparison with the plan (M1–M13): §5.4 (a ping publishes no ETA), §8.3 (writers of the channels), §10.1 (exceptions for the latitude), §10.4 (503 for a ping), §12.7, §27 (sweepers are registered again after a reconnect), §13.1 (one Redis transaction, 60 s or more), §13.2 (one script), §23, §25.3 (log lines, smoke check), roadmap row 6; `CLAUDE.md`: last-seen times use the server clock, as §8 says. Left to later sections: how Section 7 asks for more than 50 riders (§12.3), and the data for `RIDER_STATIONARY` in Section 9 (§16.4). Design review (`docs/reviews/section-06/`, 22 findings, all resolved with the owner): §23 (metric for overdue riders). No decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 5** after the drift check (`docs/reviews/section-05/drift.md`), approved by the owner: §4.3 (row for the mock provider), §7 (shared helpers in `common/`), §15.5 (event id and access of the script). No design decision changed.
 - **2026-12-26 — Section 5, batch B3**, approved by the owner: §23 (log line `mock_provider.failed`). No decision of §26 changed.
@@ -147,6 +148,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 6 batch B3 done (tasks 6.4–6.5: BullMQ setup, offline sweeper). Review: two minor findings, one fixed, one accepted as a limit. Report: `docs/reviews/section-06/B3-code-review.md`.
+  - **Stopped at:** B3 closed, not committed; the owner commits it. 725 API unit tests, 493 integration, race and contract tests, 35 script tests and 8 image checks pass. The built app was also tried by hand on the local stores.
+  - **Next:** commit B3 (it can be pushed; the worker on Railway then takes silent riders offline, also those of earlier smoke checks). Then `/clear` and P6 for B4 (task 6.6: smoke check, README, live checks, walkthrough answer).
+  - **Remember later:** see the B3 notes and "For later sections" in the section file (Section 7).
+  - **Not checked:** `npm audit` reports 23 moderate vulnerabilities for all packages together.
+  - **Open questions:** none.
 - 2026-12-26: Section 6 batch B2 done (task 6.3: search for the nearest online riders). Review: no findings. Report: `docs/reviews/section-06/B2-code-review.md`.
   - **Stopped at:** B2 closed, not committed; the owner commits it. 725 API unit tests, 479 integration, race and contract tests and 35 script tests pass.
   - **Next:** commit B2 (it can be pushed; nothing changes for clients, because nothing calls the search before Section 7). Then `/clear` and P6 for B3 (tasks 6.4–6.5: BullMQ setup, offline sweeper).

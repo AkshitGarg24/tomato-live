@@ -5,7 +5,7 @@ import { connect } from 'node:net';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { freePort } from './setup/containers';
+import { freePort, redisUrl, startRedis } from './setup/containers';
 
 // npm run test:integration builds this file first.
 const MAIN = join(__dirname, '../../dist/main.js');
@@ -26,7 +26,7 @@ interface RunningApp {
 const running: ChildProcess[] = [];
 
 /** Starts the built app and waits for its startup line. */
-async function startApp(role: Role): Promise<RunningApp> {
+async function startApp(role: Role, env: NodeJS.ProcessEnv = {}): Promise<RunningApp> {
   const port = await freePort();
   const child = spawn(process.execPath, [MAIN], {
     env: {
@@ -40,6 +40,7 @@ async function startApp(role: Role): Promise<RunningApp> {
       JWT_SECRET: 'j'.repeat(32),
       WEBHOOK_SECRET,
       EVAL_HOOKS_ENABLED: 'true',
+      ...env,
     },
   });
   running.push(child);
@@ -149,6 +150,18 @@ describe('shutdown', () => {
     app.child.kill('SIGINT');
 
     expect(await app.exitCode).toBe(0);
+  });
+
+  it('exits with code 0 while Redis is down', async () => {
+    const redis = await startRedis();
+    const app = await startApp('worker', { REDIS_URL: redisUrl(redis) });
+    await redis.stop();
+    await waitUntil(() => app.output().includes('Redis connection lost'));
+    const startedAt = performance.now();
+    app.child.kill('SIGTERM');
+
+    expect(await app.exitCode).toBe(0);
+    expect(performance.now() - startedAt).toBeLessThan(10_000);
   });
 
   it('finishes an open request before it closes the stores', async () => {

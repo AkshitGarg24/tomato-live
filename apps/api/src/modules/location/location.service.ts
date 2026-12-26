@@ -3,7 +3,7 @@ import { type ChainableCommander, type Redis, ReplyError } from 'ioredis';
 import { AppConfig } from '../../common/config/app-config';
 import { Position } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
-import { orderChannel } from '../../redis/channels';
+import { OPS_CHANNEL, orderChannel } from '../../redis/channels';
 import { REDIS } from '../../redis/connect-redis';
 
 export interface RiderPosition extends Position {
@@ -30,6 +30,8 @@ export interface NearbyRiders {
   isComplete: boolean;
 }
 
+type Message = [channel: string, content: object];
+
 // Redis answers with an error when a search starts further north or south (85.0511).
 const MAX_SEARCH_LAT = 85.05;
 
@@ -41,6 +43,18 @@ const carriedOrders = (riderId: string) => `rider:${riderId}:orders`;
 
 // The sweeper runs every 5 seconds, so a rider who is still there after this time was missed.
 const OVERDUE_MS = 15_000;
+
+const MAX_REMOVED_AT_ONCE = 1_000;
+
+// One script, because Redis runs nothing in between. With separate commands, a rider whose ping comes
+// after the reading would be removed although they are active.
+const REMOVE_SILENT = `
+local silent = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'WITHSCORES', 'LIMIT', 0, ARGV[2])
+for i = 1, #silent, 2 do
+  redis.call('ZREM', KEYS[1], silent[i])
+  redis.call('ZREM', KEYS[2], silent[i])
+end
+return silent`;
 
 /** The time of the last ping that is too old. Whoever sent a later one is online. */
 export const offlineLimit = (now: number, offlineSeconds: number) => now - offlineSeconds * 1000;
@@ -110,7 +124,18 @@ export class LocationService {
     const orderIds = results.at(-1) as string[];
 
     const at = new Date(now);
-    await this.publish(riderId, orderIds, ping, at);
+    const position = {
+      type: 'location',
+      lat,
+      lng,
+      heading: heading ?? null,
+      speed: speed ?? null,
+      at,
+    };
+    await this.publish(
+      orderIds.map((orderId): Message => [orderChannel(orderId), position]),
+      { rider_id: riderId },
+    );
     return { at, wasOffline: !isOnline(lastSeen, this.offlineLimit(now)) };
   }
 
@@ -148,6 +173,40 @@ export class LocationService {
     };
   }
 
+  /**
+   * Takes all silent riders offline and tells ops about it. Returns their ids. Their latest position
+   * stays, so that tracking can still show it.
+   */
+  async removeSilent(): Promise<string[]> {
+    const now = Date.now();
+    const at = new Date(now);
+    const ids: string[] = [];
+
+    for (;;) {
+      // Ids and last-seen times in turn.
+      const removed = (await this.redis.eval(
+        REMOVE_SILENT,
+        2,
+        LAST_SEEN,
+        POSITIONS,
+        this.offlineLimit(now),
+        MAX_REMOVED_AT_ONCE,
+      )) as string[];
+      const riders = Array.from({ length: removed.length / 2 }, (_, index) => ({
+        id: removed[index * 2]!,
+        lastSeenAt: new Date(Number(removed[index * 2 + 1])),
+      }));
+
+      const messages = riders.map(({ id, lastSeenAt }): Message => [
+        OPS_CHANNEL,
+        { type: 'RIDER_OFFLINE', rider_id: id, last_seen_at: lastSeenAt, at },
+      ]);
+      await this.publish(messages, { count: riders.length });
+      ids.push(...riders.map(({ id }) => id));
+      if (riders.length < MAX_REMOVED_AT_ONCE) return ids;
+    }
+  }
+
   /** The number of riders whose last ping is recent enough, whether the sweeper runs or not. */
   countOnline(): Promise<number> {
     return this.redis.zcount(LAST_SEEN, `(${this.offlineLimit(Date.now())}`, '+inf');
@@ -162,17 +221,15 @@ export class LocationService {
     return offlineLimit(now, this.config.RIDER_OFFLINE_SECONDS);
   }
 
-  /** Never throws: the ping is already stored, and the next one follows in a few seconds. */
-  private async publish(riderId: string, orderIds: string[], ping: Ping, at: Date): Promise<void> {
-    if (orderIds.length === 0) return;
-    const { lat, lng, heading = null, speed = null } = ping;
-    const message = JSON.stringify({ type: 'location', lat, lng, heading, speed, at });
+  /** Never throws: what the messages tell is already stored. */
+  private async publish(messages: Message[], logFields: object): Promise<void> {
+    if (messages.length === 0) return;
     try {
       const pipeline = this.redis.pipeline();
-      for (const orderId of orderIds) pipeline.publish(orderChannel(orderId), message);
+      for (const [channel, content] of messages) pipeline.publish(channel, JSON.stringify(content));
       await run(pipeline);
     } catch (error) {
-      this.logger.warn({ err: error, rider_id: riderId }, 'location.publish_failed');
+      this.logger.warn({ err: error, ...logFields }, 'location.publish_failed');
     }
   }
 }

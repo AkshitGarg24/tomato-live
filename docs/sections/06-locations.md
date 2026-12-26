@@ -233,9 +233,10 @@ Each run:
 
 - **Why a script:** with separate commands, a rider could send a ping between the reading and the removal, and would be taken offline although they are active.
 - `rider:{id}:loc` stays, as §13.2 says, so tracking can still show the last position.
-- **Registering:** `queue.upsertJobScheduler()` with the fixed id `offline-riders`. The id makes the job exist once, no matter how many workers register it and how often. One function does this. It catches every error, logs it, and tries again every 5 s until it works or the app closes. It never runs twice at the same time.
+- **Registering:** `queue.upsertJobScheduler()` with the fixed id `offline-riders`. The id makes the job exist once, no matter how many workers register it and how often. One function does this. It catches every error, logs it as `job.register_failed` (level `warn`), and tries again every 5 s until it works or the app closes. It never runs twice at the same time.
 - **At the start of the worker,** the first registration gets 10 s. If it fails, the app does not start and names the reason, like for the other stores.
-- **Connection of BullMQ:** the same `REDIS_URL` with `family: 0`. The worker of the queue waits for Redis without a limit (`maxRetriesPerRequest: null`, which BullMQ requires). The queue itself refuses commands while it is disconnected (`enableOfflineQueue: false`), so that a registration fails and is tried again instead of waiting forever. Tested on 2026-12-26 with BullMQ 6: while Redis is down, a registration fails after 1 ms and the forced close works at once; after the reconnect, registering brings the job back.
+- **Connection of BullMQ:** the same `REDIS_URL` with `family: 0`, and the same settings for the queue and its worker, because `@nestjs/bullmq` gives a worker the settings of its queue. Both wait for Redis without a limit (`maxRetriesPerRequest: null`, which BullMQ requires). A registration that is sent during an outage runs after the reconnect; one that gets an error is tried again. (Changed with the batch plan of B3, approved by the owner on 2026-12-26. Before, the queue refused commands while disconnected.)
+- **Errors of these connections** are logged with level `warn`, but not while the shared connection is down, because that is already in the log.
 - A failed run is not repeated: the next one comes 5 s later and does the same work. Finished jobs are deleted; the last 100 failed ones are kept.
 - One run at a time in each worker.
 - **Shutdown:** the sweeper ends its current run in `onModuleDestroy`. By default, `@nestjs/bullmq` does this in the same step in which our `RedisModule` closes the shared connection, and a running sweep could lose it. Closing gets 5 s, then the BullMQ connections are cut. Without this limit, closing hangs while Redis is down (tested on 2026-12-26), and the process would end after 15 s with exit code 1.
@@ -329,7 +330,7 @@ A rejected ping changes nothing. The rider does not count as active because of i
 | **Redis restarts and loses its data** | Riders return with their next ping, within 5 s. **The repeating job is lost too**, see below |
 | The job cannot be registered | Logged, and tried again every 5 s |
 | The worker stops while Redis is down | Its connections are cut after 5 s; exit code 0 |
-| Error inside a run | Logged with level `error`, and the next run follows after 5 s. Errors of the BullMQ connection get a listener, so that they never end the process |
+| Error inside a run | Logged as `job.failed`, level `error`, and the next run follows after 5 s. Errors of the BullMQ connection get a listener, so that they never end the process |
 
 **The lost job.** Repeating jobs live in Redis. A test with BullMQ 6 and an emptied Redis (2026-12-26) showed: the worker reconnects by itself, but the job never runs again until somebody registers it. The master plan expects the sweepers to repair everything after a Redis restart (§27), so the sweepers themselves must come back. The worker therefore registers its job at the start **and each time the shared Redis connection is back**. Registering twice changes nothing. Section 7 needs the same for its sweepers. On Railway, Redis keeps its data on disk (§25.1), so this is rare there; the local Redis can lose it.
 
@@ -388,9 +389,9 @@ Integration, race and contract tests use a real Redis 7 (Testcontainers). Tests 
 - Publishing fails (forced) with 1,500 silent riders → all are removed, both log lines are there.
 - A run that fails (forced) is logged, and the next run works.
 - The app closes during a run (held open in the test) → the run ends completely before the connection closes.
-- Redis is stopped, then the worker gets SIGTERM → exit code 0 in less than 10 s.
+- BullMQ cannot connect at the start → the app does not start, and the message has no password.
 
-**`process-role.int-spec.ts`** (no change): the built app still exits with code 0 on SIGTERM in all three roles, and logs no warning. This now includes BullMQ.
+**`process-role.int-spec.ts`**: Redis is stopped, then the worker gets SIGTERM → exit code 0 in less than 10 s. Without a change, the built app still exits with code 0 on SIGTERM in all three roles, and logs no warning. This now includes BullMQ.
 
 ### Race tests (`test/races/location.race-spec.ts`)
 
@@ -458,7 +459,7 @@ There are no open questions in part 5.
 
 - [x] **B1** — 6.1, 6.2: the complete ping. The metrics count what the ping stores.
 - [x] **B2** — 6.3: the search. Separate because it can fail independently, and before B3 because race L1 uses it.
-- [ ] **B3** — 6.4, 6.5: BullMQ and its first job. Without a job, the setup could not be tested.
+- [x] **B3** — 6.4, 6.5: BullMQ and its first job. Without a job, the setup could not be tested.
 - [ ] **B4** — 6.6: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed. After B1 and before B3, riders on the live server do not go offline yet, as today; nothing depends on it before Section 7.
@@ -508,7 +509,26 @@ An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS
 - Proof that the tests find mistakes, then undone: without the check of the last-seen time, three tests fail; with `isComplete` calculated after silent riders are dropped, one test fails.
 - For B3: race L1 can use `findNearby()`. The next free Redis database number is 5.
 
+**B3 (2026-12-26)** — report: `docs/reviews/section-06/B3-code-review.md`
+
+- 6.4 done: `bullmq` 6 and `@nestjs/bullmq` 11, `QueueModule`, `RepeatingJob` (registers its job at the start and after each reconnect, and closes within 5 s). Tests start in the role `api`; `createTestWorker()` starts a worker. Tests: full suite, `process-role.int-spec.ts` (new: SIGTERM while Redis is down).
+- 6.5 done: `removeSilent()` with one Lua script, `RIDER_OFFLINE` on `chan:ops`, `OfflineSweeper` every 5 s. Tests: `offline-sweeper.int-spec.ts` (Redis database number 5), races L1 and L2 in `location.race-spec.ts`.
+- Differences from the first version of this file, approved by the owner with the batch plan (2026-12-26):
+  - Queue and worker have the same connection settings, and both wait while Redis is down.
+  - The test "Redis is stopped, then SIGTERM" is in `process-role.int-spec.ts`, which already starts the built app.
+  - The root `package.json` blocks the install script of `msgpackr-extract`, an optional package of BullMQ.
+  - One more test: BullMQ cannot connect at the start.
+  - Log lines `job.failed` and `job.register_failed` (§23).
+- Added while building: two `warn` lines as plain sentences, "BullMQ is closed before it has finished" and "BullMQ error". All workers of a test file share one list of log lines, because `nestjs-pino` keeps one logger per process.
+- Finding 1 (in the role `all`, 5 s for BullMQ and 10 s for the slowest query use the whole shutdown limit of 15 s): accepted as a limit, noted for Section 7.
+- Finding 2 (the test of a failed start had only 1 s of tolerance): accepted, fixed; the upper limit is now 15 s.
+- Proof that the tests find mistakes, then undone: with separate commands instead of the Lua script, L1 and L2 fail; without registering after a reconnect, both tests of a Redis that lost its data fail; without the time limit when closing, the SIGTERM test fails.
+- Tried by hand with the built app: a rider went offline 60.6 s after the only ping.
+
 **For later sections**
+
+- For Section 7: `RepeatingJob` is the base of its sweepers. Each one closes within 5 s, but Nest closes modules one after the other, so several sweepers could together exceed the shutdown limit of 15 s. Close them at the same time.
+- For Section 7: a queue in the API must fail fast while Redis is down, so it needs other connection settings than `QueueModule`, which waits.
 
 - For Section 7: after a ping that returns `wasOffline`, and after `putOnline()` of the eval hook, add the matcher job. `location` must not call `dispatch` (§5.5), so it adds the job to the queue itself.
 - For Section 7: its sweepers must also be registered again after a reconnect, and its workers must finish before the shared Redis connection closes.
