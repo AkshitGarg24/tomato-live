@@ -351,7 +351,7 @@ sequenceDiagram
     API-->>Ri: 200 assigned
     loop every 5 s
         Ri->>API: POST /api/riders/:id/location
-        API->>Q: GEOADD + last-seen + publish location/ETA
+        API->>Q: GEOADD + last-seen + publish location
         API-->>Cu: SSE: location + ETA
     end
     Ri->>API: status PICKED_UP, then DELIVERED (rider load −1)
@@ -376,9 +376,9 @@ Each module owns its tables. **Other modules change those tables only by calling
 | `restaurants` | restaurants, menu_items | auth |
 | `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`) |
 | `payments` | payments, webhook_events, signature check, mock provider | orders (and the guard of `eval` that checks eval mode) |
-| `location` | Redis GEO, last-seen | — |
+| `location` | Redis GEO, last-seen, offline sweeper | — |
 | `riders` | riders (capacity, load) | location |
-| `dispatch` | offers, dispatch logic, queue processors, sweepers | orders, riders, location |
+| `dispatch` | offers, dispatch logic, queue processors, all sweepers except the offline sweeper | orders, riders, location |
 | `tracking` | SSE gateway, ETA | orders, location |
 | `support` | support_interactions, AI tool calls, delay classifier | orders, location |
 | `admin` | stats, audit, creating users | all (read only, except creating users through `auth`, `restaurants` and `riders`) |
@@ -441,7 +441,8 @@ tomato-live/
 │   │   │   ├── swagger.ts           # /docs and /docs-json
 │   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation, small shared helpers (money, distance, fields)
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
-│   │   │   ├── redis/               # redis clients (commands, subscriber)
+│   │   │   ├── redis/               # redis clients (commands, subscriber), channel names
+│   │   │   ├── queue/               # BullMQ connection, shared by all queues
 │   │   │   ├── modules/
 │   │   │   │   ├── auth/  restaurants/  orders/  payments/  location/  riders/
 │   │   │   │   ├── dispatch/        # dispatch.service, processors/, sweepers/
@@ -688,8 +689,8 @@ Bonus features add their own columns by migration when they are built (§18).
 | `riders:last_seen` | sorted set (score = epoch ms) | last ping time per rider (eval riders: first the time of creation) | location ping, eval hook; removed by offline sweeper |
 | `rider:{id}:loc` | hash | `lat, lng, speed, heading, ts` (`ts` in epoch ms; `speed` and `heading` are missing while unknown) | location ping, eval hook |
 | `rider:{id}:orders` | set | ids of orders the rider currently carries — used **only** to route pings to tracking channels | accept (add), DELIVERED/CANCELLED (remove); rebuilt from Postgres by the stuck-state sweeper |
-| `chan:order:{id}` | pub/sub channel | tracking events | any process that changes the order |
-| `chan:ops` | pub/sub channel | events for the ops dashboard | same |
+| `chan:order:{id}` | pub/sub channel | tracking events | any process that changes the order; location ping |
+| `chan:ops` | pub/sub channel | events for the ops dashboard | any process that changes an order; offline sweeper |
 | `bull:*` | BullMQ | queues | — |
 | `rl:*` | counters | rate limits | throttler |
 
@@ -797,7 +798,7 @@ The key and the order are created in the same transaction, so one can never exis
 | Auth | `Authorization: Bearer <JWT>` on every endpoint, including SSE. Public, without a user token: register, login, `/api/eval/*`, `/health/*`, `/metrics` (own optional token), `/docs`, and from Section 5 the payment webhook (signature instead). Tokens are never accepted in the URL, because URLs are stored in browser history and platform logs. The frontend reads the stream with `fetch`, which can set headers (`EventSource` cannot). D34 |
 | Request id | Every response has `X-Request-Id` (echoed from the request if it is 1–128 letters, digits, `.`, `_` or `-`; otherwise a new UUID). It appears in logs and errors. |
 | Time | ISO-8601 UTC, e.g. `2026-12-21T08:30:00.000Z` |
-| Coordinates | `lat` ∈ [−90, 90], `lng` ∈ [−180, 180] |
+| Coordinates | `lat` ∈ [−90, 90], `lng` ∈ [−180, 180]. Only `lat` of a location ping and `near.lat` of the eval hook must be within ±85, because Redis GEO stores no positions closer to the poles |
 | Unknown fields | **Stripped, not rejected**: `ValidationPipe({ whitelist: true, forbidNonWhitelisted: false, transform: true })` 🟡 D14 |
 | Pagination | `?limit=` (max 100), `?cursor=`; response `{ "data": [...], "next_cursor": "..." }` |
 
@@ -835,7 +836,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
-| 500 / 503 | Server error / dependency down (readiness check), or no database connection or lock free within 5 s (safe to try again) |
+| 500 / 503 | Server error / dependency down (readiness check; location ping without Redis), or no database connection or lock free within 5 s (safe to try again) |
 
 ### 10.4 Error codes
 
@@ -866,7 +867,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
-| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again |
+| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again. Also a location ping while Redis is not reachable: it may have been stored, but sending it again is always safe |
 
 ### 10.5 Order JSON
 
@@ -1002,11 +1003,11 @@ Details in §14.
 ```json
 { "lat": 28.6151, "lng": 77.2101, "heading": 90, "speed": 6.2, "recorded_at": "2026-12-21T08:30:05Z" }
 ```
-Only `lat` and `lng` are required (`latitude` / `longitude` also accepted). `speed` is metres per second.
+Only `lat` and `lng` are required (`latitude` / `longitude` also accepted). `lat` must be within ±85, because Redis GEO stores no positions closer to the poles. `speed` is metres per second. A `heading` or `speed` that is `null` or outside its range (0–360; 0 or more) counts as unknown, because phones send such values when they do not know it; another type gets a `400`.
 
 **Response:** `202 { "accepted": true, "online": true, "server_time": "…" }`.
 
-Every valid ping is stored; position order is decided by **server receive time** (§13).
+Every valid ping is stored; position order is decided by **server receive time** (§13). While Redis is not reachable, the answer is `503 SERVICE_UNAVAILABLE`, and the rider can send the location again.
 
 ### 11.8 `GET /api/riders/:id/offers` [fixed]
 
@@ -1279,6 +1280,8 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
 
 Repeatable jobs run once per interval across all worker processes, so multiple workers do not duplicate sweeps.
 
+Repeatable jobs are stored in Redis. If Redis restarts and loses its data, they are gone, and a running worker does not notice it. Every worker therefore registers its sweepers at the start **and after each reconnect to Redis**. Registering an existing job again changes nothing.
+
 ### 12.8 Edge cases
 
 | Situation | Behaviour |
@@ -1302,14 +1305,16 @@ Repeatable jobs run once per interval across all worker processes, so multiple w
 POST /api/riders/:id/location
 1. Auth: JWT check only (no database query). Token's rider id must equal :id.
 2. Validate lat/lng ranges.
-3. ONE Redis pipeline (one network round trip):
+3. ONE Redis transaction, MULTI … EXEC, sent as one pipeline (one network round trip), so that the
+   offline sweeper cannot run in between:
      ZSCORE   riders:last_seen  id            → previous ping time (was the rider offline?)
      GEOADD   geo:riders        lng lat id
      ZADD     riders:last_seen  <now_ms> id
+     DEL      rider:{id}:loc                  → a ping without a speed must not keep the old one
      HSET     rider:{id}:loc    lat lng speed heading ts
      SMEMBERS rider:{id}:orders
-4. For each order the rider carries: PUBLISH chan:order:{orderId} {lat, lng, heading, at}.
-5. If the previous ping was missing or older than 60 s: enqueue the matcher for this rider.
+4. For each order the rider carries: PUBLISH chan:order:{orderId} {type: "location", lat, lng, heading, speed, at}.
+5. If the previous ping was missing or 60 s old or older: enqueue the matcher for this rider.
 6. Return 202.
 ```
 
@@ -1319,7 +1324,7 @@ ETA is not computed in the ping path. The process that holds the customer's SSE 
 
 ### 13.2 Offline detection (M3)
 
-- The offline sweeper (every 5 s) reads `ZRANGEBYSCORE riders:last_seen -inf (now − 60 s)` and, for each rider: removes them from `geo:riders` and `riders:last_seen` (the last position stays in `rider:{id}:loc`) and publishes `RIDER_OFFLINE` to ops.
+- The offline sweeper (every 5 s) reads `ZRANGEBYSCORE riders:last_seen -inf (now − 60 s)` and, for each rider: removes them from `geo:riders` and `riders:last_seen` (the last position stays in `rider:{id}:loc`) and publishes `RIDER_OFFLINE` to ops. Reading and removing are one Lua script, for at most 1,000 riders at a time: otherwise a rider who sends a ping in between would be taken offline although they are active.
 - Dispatch also checks last-seen itself, so a rider silent for 61 s is never offered an order even if the sweeper has not run yet.
 - The next ping puts the rider back online and triggers the matcher.
 - Being offline affects **only new offers**. An accept of an offer the rider already holds is allowed (D19).
@@ -1733,8 +1738,8 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer |
-| Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, pings, SSE connections, webhooks by result, queue depth |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping could not be published |
+| Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |
 
@@ -1790,7 +1795,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. Later sections add the rest of the business flow: dispatch → accept → audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. Later sections add the rest of the business flow: dispatch → accept → audit.
 
 ### 25.4 Local
 
@@ -1858,7 +1863,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 |---|---|---|
 | Contract | Harness request bodies differ from the canonical shapes | Accepted variations (D16), unknown fields stripped, contract tests, OpenAPI docs |
 | Availability | Deployment sleeps or restarts during judging | Always-on plan, health checks, external uptime monitor, spending alert instead of hard stop |
-| Failure | Redis restart | Positions refresh within 5 s; sweepers re-create missed expiries and dispatches; Postgres unaffected |
+| Failure | Redis restart | Positions refresh within 5 s; the workers register their sweepers again (§12.7); sweepers re-create missed expiries and dispatches; Postgres unaffected |
 | Failure | Worker crash mid-job | BullMQ retries; idempotent steps; sweepers |
 | Failure | Crash between commit and publish / enqueue | Stuck-order sweeper within 10 s; SSE snapshot on reconnect (D31) |
 | Failure | SSE buffered by a proxy | `X-Accel-Buffering: no`, no compression on SSE, heartbeats, tested against the live URL |

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 6 — Rider locations ⬜ not started (Track B). Next: `/clear`, then prompt P2 for Section 6. Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
+- **Current section:** 6 — Rider locations 🟨 in progress (Track B, `docs/sections/06-locations.md`). Next: `/clear`, then prompt P6 for batch B1 (tasks 6.1–6.2). Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -18,7 +18,7 @@
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ✅ |
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ✅ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | ✅ |
-| 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
+| 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | 🟨 |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
 | 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 6 design**, approved by the owner part by part. Part 2: §5.5, §7 (the offline sweeper belongs to `location`, not to `dispatch`; folder `queue/`). Part 3: §11.7 (latitude within ±85, unknown `heading` and `speed`), §13.1 (`type` and `speed` in the published message). Part 4: §10.3, §11.7 (503 for a ping while Redis is down). Comparison with the plan (M1–M13): §5.4 (a ping publishes no ETA), §8.3 (writers of the channels), §10.1 (exceptions for the latitude), §10.4 (503 for a ping), §12.7, §27 (sweepers are registered again after a reconnect), §13.1 (one Redis transaction, 60 s or more), §13.2 (one script), §23, §25.3 (log lines, smoke check), roadmap row 6; `CLAUDE.md`: last-seen times use the server clock, as §8 says. Left to later sections: how Section 7 asks for more than 50 riders (§12.3), and the data for `RIDER_STATIONARY` in Section 9 (§16.4). Design review (`docs/reviews/section-06/`, 22 findings, all resolved with the owner): §23 (metric for overdue riders). No decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 5** after the drift check (`docs/reviews/section-05/drift.md`), approved by the owner: §4.3 (row for the mock provider), §7 (shared helpers in `common/`), §15.5 (event id and access of the script). No design decision changed.
 - **2026-12-26 — Section 5, batch B3**, approved by the owner: §23 (log line `mock_provider.failed`). No decision of §26 changed.
 - **2026-12-26 — Section 5, batch B1**, approved by the owner: §10.4 (`VALIDATION_FAILED` has no `fields` for broken characters or too many levels in an unknown field of a webhook). No decision of §26 changed.
@@ -146,6 +147,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 6 plan written, reviewed twice by `design-reviewer` (22 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-06/`.
+  - **Stopped at:** the plan, the reports and the changes of the master plan and `CLAUDE.md` are not committed.
+  - **Next:** commit them, `/clear`, then P6 for B1 (tasks 6.1–6.2: the complete ping with its metrics).
+  - **Remember later:** the notes "For later sections" in the section file (Sections 7, 8 and 9).
+  - **Open questions:** none.
 - 2026-12-26: **Section 5 closed.** Drift check: no mismatch with the brief, all 6 items fixed (`docs/reviews/section-05/drift.md`).
   - **Stopped at:** B4 and the drift fixes are not committed; the owner commits them. B1 to B3 are live, and the smoke check passes 7 of 7. 677 API unit tests, 441 integration, race and contract tests and 35 script tests pass. No change in Railway is needed.
   - **Next:** commit and push, wait for the deploy, run the smoke check again. Then `/clear` and P2 for Section 6 (Rider locations, Track B).
