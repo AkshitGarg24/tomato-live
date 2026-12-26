@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, and payments through a signed webhook are done. Dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, and rider locations are done. Dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -85,6 +85,19 @@ curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
   -H 'Content-Type: application/json' \
   -d '{"status": "CANCELLED"}'
 ```
+
+A rider sends their location every 5 seconds. Copy the `id` and the `token` of the rider from the first response:
+
+```bash
+RIDER_ID='<id of the rider>'
+RIDER_TOKEN='<token of the rider>'
+curl -X POST http://localhost:3000/api/riders/$RIDER_ID/location \
+  -H "Authorization: Bearer $RIDER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"lat": 12.971, "lng": 77.591}'
+```
+
+`riders_online` in <http://localhost:3000/metrics> now counts this rider. If you send no more locations, the rider goes offline after 60 seconds: the log of `npm run dev` shows `riders.offline` with their id. The next location brings them back.
 
 Other ways to get a token:
 

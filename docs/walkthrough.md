@@ -1,6 +1,6 @@
 # Walkthrough notes
 
-Answers to likely questions, with links to the code and tests. Each section adds its part when it is built. The answers on double assignment, late accepts and location writes follow with Sections 6 and 7; their short versions are in the [master plan, §28](TOMATO_LIVE_MASTER_PLAN.md#28-walkthrough-preparation).
+Answers to likely questions, with links to the code and tests. Each section adds its part when it is built. The answers on double assignment and late accepts follow with Section 7; their short versions are in the [master plan, §28](TOMATO_LIVE_MASTER_PLAN.md#28-walkthrough-preparation).
 
 ## Orders and state machine (Section 4)
 
@@ -110,3 +110,44 @@ Both changes lock the order, so one waits for the other. The result is the same 
 ### The secret is public. Is that a problem?
 
 On the judged server, yes: the brief publishes the secret, so anybody who knows an order id can pay that order. This is a rule of the competition. The secret is an environment variable, so a real server uses a private one, and all checks work without a change of the code.
+
+## Rider locations (Section 6)
+
+### How do location writes scale?
+
+A ping never writes to Postgres, and does not read from it either: the token alone tells who the rider is. `recordPing()` in [`location.service.ts`](../apps/api/src/modules/location/location.service.ts) sends all its commands to Redis in one network round trip. They store the position (`geo:riders`), the last-seen time (`riders:last_seen`) and the latest position with speed and heading (`rider:{id}:loc`). Only if the rider carries orders, a second round trip publishes the position to them.
+
+- **Old positions are replaced.** The data grows with the number of riders, not with the number of pings.
+- **More API servers can be added,** because they keep no positions in their own memory.
+- **Our estimate for today's peak** is about 5,000 riders online, each sending every 5 s: about 1,000 pings per second. Ten times that is about 10,000. The assumptions are in the [master plan, §13.3](TOMATO_LIVE_MASTER_PLAN.md#133-how-location-writes-scale). These numbers are calculated, not measured; the load test of Section 10 measures them.
+- **When one Redis is no longer enough,** each city gets its own, because an order is never offered to a rider in another city. Riders without an order can also send less often.
+
+**Test:** [`location.int-spec.ts`](../apps/api/test/integration/location.int-spec.ts) runs with a database that answers no query, and records the commands that Redis receives.
+
+### Why Redis GEO and not PostGIS?
+
+PostGIS stores positions in Postgres. Every ping would be a write to disk, in the same database that must stay fast for orders and payments. A position is replaced after 5 s, so it does not need that safety: if Redis loses it, the next ping brings it back. We search only for riders within a radius, and Redis GEO can do that. PostGIS would be better for areas with a complex shape or for a history of positions; we need neither.
+
+### How do riders go offline?
+
+A rider who is silent for 60 s is offline. A job in the worker runs every 5 s, removes these riders from `geo:riders` and `riders:last_seen`, and publishes `RIDER_OFFLINE`: [`offline-sweeper.ts`](../apps/api/src/modules/location/offline-sweeper.ts). The next ping brings the rider back.
+
+The search for nearby riders does not depend on this job. `findNearby()` checks the last-seen time itself, so a rider who is silent for 61 s is never found, even if the worker is down. The metric `riders_overdue` shows when the job has stopped.
+
+**Test:** [`offline-sweeper.int-spec.ts`](../apps/api/test/integration/offline-sweeper.int-spec.ts) and [`nearby-riders.int-spec.ts`](../apps/api/test/integration/nearby-riders.int-spec.ts).
+
+### What if a ping and this job run at the same moment?
+
+One of them runs completely before the other. The ping is a Redis transaction (`MULTI`), and the job finds and removes silent riders in one Lua script. Redis runs nothing else in between. If the ping is first, the rider stays. If the job is first, the rider is removed, and the ping puts them back.
+
+With separate commands, the job could read that a rider is silent, then the ping arrives, and then the job removes a rider who is active.
+
+**Test:** races L1 to L3 in [`location.race-spec.ts`](../apps/api/test/races/location.race-spec.ts), 50 times each. We replaced the script with separate commands as a trial, and L1 and L2 failed.
+
+### What if Redis fails or loses its data?
+
+- **Not reachable:** a ping gets `503`, and the rider's app can send it again. The search throws an error, so an outage never looks like "no riders nearby".
+- **Back again:** the app reconnects by itself. Each rider is online again with their next ping, within 5 s.
+- **Data lost:** the repeating job was stored in Redis too, and is gone. The worker therefore registers it at the start and after every reconnect: [`repeating-job.ts`](../apps/api/src/queue/repeating-job.ts). Orders and payments are in Postgres and are not affected.
+
+**Test:** "after Redis lost its data" in `offline-sweeper.int-spec.ts`, and "with a Redis of its own" in `location.int-spec.ts`.

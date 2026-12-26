@@ -294,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print seven lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one order in the live database, at latitude 0 and longitude 0. The order is paid and then cancelled, so it waits for its refund. Then check by hand:
+It must print eight lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one order in the live database, at latitude 0 and longitude 0. The order is paid and then cancelled, so it waits for its refund. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -309,6 +309,9 @@ It must print seven lines that start with `ok`. Each run leaves a rider, a resta
 | [ ] The eval hook creates 220 actors at once: status 201 | The command below |
 | [ ] `npm run sign-webhook` exits without `FAILED` for an unpaid order, without an option and with `--forge`, `--stale` and `--replay`. Cancel the order afterwards | Terminal; the [README](../README.md#try-the-api) shows how to create an order |
 | [ ] A customer pays their own order with `POST /api/mock-provider/pay`: 200 with `"result": "processed"`, and a second click gets `409 DUPLICATE_EVENT`. Cancel the order afterwards | Chrome: `<live URL>/docs`, with the token of the customer |
+| [ ] A rider goes offline: create a rider with `POST /api/eval/actors` and send one location with `POST /api/riders/{id}/location` (202). 60 to about 65 s later, the line `riders.offline` has the id of this rider. Not right after the command for 220 actors, because the line names at most 20 riders | Chrome: `<live URL>/docs`, with the token of the rider. Then the deploy log of `worker` |
+| [ ] `riders_overdue` is 0: the worker takes silent riders offline | `<live URL>/metrics` |
+| [ ] No line `job.register_failed` | Deploy log of `worker` |
 | [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
 
@@ -337,6 +340,8 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | The admin password was changed in Railway, but only the old one works | An existing admin is left unchanged. If the old password is lost, set another `ADMIN_EMAIL` together with a new password: this creates a second admin |
 | `Cannot connect to Postgres (DATABASE_URL)` | `Postgres` is not running, or its name is not exactly `Postgres` |
 | `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
+| `Cannot register the job offline-riders (REDIS_URL)` | Only `worker`. The first connection to Redis worked, but the one for background jobs did not. The reason is at the end of the line. Check that `Redis` is still running, then redeploy `worker` |
+| `riders_overdue` in `/metrics` stays above 0 | Nobody takes silent riders offline. Check that `worker` is running, and look for `job.failed` and `job.register_failed` in its log. Silent riders are still not found by the search for nearby riders |
 | Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
 | `Migration failed: waited longer than 60000 ms for a lock` | Another migration or a long transaction is still running. Wait until it has ended, then redeploy |
 | `Migration failed:` and another reason | The SQL does not fit the live data. Nothing was changed, because all migrations run in one transaction. Correct **the failing migration itself** in a new commit: a new migration after it would not help, because the failing one runs first again. This is allowed only because it was never applied to the live database. A local database that already applied the old file does not notice the change; recreate it with `docker compose down --volumes` (deletes all local data), `docker compose up -d --wait` and `npm run db:migrate` |

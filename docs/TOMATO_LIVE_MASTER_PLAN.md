@@ -442,7 +442,7 @@ tomato-live/
 │   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation, small shared helpers (money, distance, fields)
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
 │   │   │   ├── redis/               # redis clients (commands, subscriber), channel names
-│   │   │   ├── queue/               # BullMQ connection, shared by all queues
+│   │   │   ├── queue/               # BullMQ connection and the base of all repeating jobs
 │   │   │   ├── modules/
 │   │   │   │   ├── auth/  restaurants/  orders/  payments/  location/  riders/
 │   │   │   │   ├── dispatch/        # dispatch.service, processors/, sweepers/
@@ -1794,7 +1794,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
-4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
+4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs (for at most 5 s), then exits.
 5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. Later sections add the rest of the business flow: dispatch → accept → audit.
 
 ### 25.4 Local

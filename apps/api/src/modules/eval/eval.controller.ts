@@ -18,7 +18,12 @@ export class EvalController {
   constructor(private readonly evalService: EvalService) {}
 
   @Post('actors')
-  @ApiOperation({ summary: 'Create riders (online), restaurants (with a menu) and customers' })
+  @ApiOperation({
+    summary: 'Create riders (online), restaurants (with a menu) and customers',
+    description:
+      'Riders are online when they are created. A rider who sends no location for 60 seconds goes ' +
+      'offline and gets no new offers until the next location.',
+  })
   @ApiCreatedResponse({ type: ActorsResponse })
   @ApiInvalidInput('riders', 'must not be greater than 500')
   @ApiErrorResponse('EVAL_DISABLED', 'EVAL_HOOKS_ENABLED is not true on this server.', {

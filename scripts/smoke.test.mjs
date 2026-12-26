@@ -20,6 +20,9 @@ let orderBug;
 let webhookSecret;
 let webhooks;
 let savedEvents;
+// The locations that the fake server stored, and what a test can break.
+let locations;
+let locationBug;
 
 beforeEach(async () => {
   // Each token with the user that it belongs to.
@@ -51,6 +54,8 @@ beforeEach(async () => {
   webhookSecret = PUBLIC_SECRET;
   webhooks = [];
   savedEvents = new Set();
+  locations = [];
+  locationBug = {};
   server = createServer(async (req, res) => {
     const { status, body, headers } = await answer(req);
     res.writeHead(status, { 'X-Request-Id': REQUEST_ID, ...headers });
@@ -71,12 +76,29 @@ function answer(req) {
   if (req.url === '/api/restaurants/restaurant-id/menu') {
     return { status: 200, body: { items: [{ id: 'item-id', price: 99 }] } };
   }
+  if (/^\/api\/riders\/[^/]+\/location$/.test(req.url)) return storeLocation(req);
   if (req.url.startsWith('/api/orders')) return orderFlow(req);
   if (req.url === '/api/payments/webhook') return payOrder(req);
   return responses[req.url] ?? responses.unknown;
 }
 
 const userOf = (req) => users[req.headers.authorization?.replace('Bearer ', '')];
+
+/** Checks and stores a location like the real server, unless a test sets `locationBug`. */
+async function storeLocation(req) {
+  const user = userOf(req);
+  const { lat, lng } = await readJson(req);
+  if (user?.role !== 'rider') return locationBug.customer ?? refusal(403, 'FORBIDDEN');
+  if (Math.abs(lat) > 85) {
+    const error = { code: 'VALIDATION_FAILED', details: { fields: [{ field: 'lat' }] } };
+    return locationBug.latitude ?? { status: 400, body: { error } };
+  }
+  const id = req.url.split('/')[3];
+  if (id !== user.id) return locationBug.otherRider ?? refusal(404, 'NOT_FOUND');
+  locations.push({ id, lat, lng });
+  const body = { accepted: true, online: true, server_time: '2026-12-26T00:00:00.000Z' };
+  return { status: locationBug.status ?? 202, body: { ...body, ...locationBug.stored } };
+}
 
 /** Creates, reads and changes orders like the real server, unless a test sets `orderBug`. */
 async function orderFlow(req) {
@@ -188,9 +210,11 @@ function smokeWithSecret(secret, ...args) {
 test('passes for a healthy deployment, also with a final slash in the URL', async () => {
   for (const argument of [url, `${url}/`]) {
     orders = [];
+    locations = [];
     const result = await smoke(argument);
     assert.equal(result.status, 0, result.output);
-    assert.equal(result.ok, 7);
+    assert.equal(result.ok, 8);
+    assert.deepEqual(locations, [{ id: 'rider-id', lat: 0, lng: 0 }]);
     assert.deepEqual(
       orders.map(({ status, payment_status }) => [status, payment_status]),
       [['CANCELLED', 'REFUND_PENDING']],
@@ -240,7 +264,7 @@ test('fails when a store is down, and still runs the other checks', async () => 
   assert.equal(result.status, 1);
   assert.match(result.output, /FAILED {2}\/health\/ready/);
   assert.match(result.output, /got 503: .*SERVICE_UNAVAILABLE/);
-  assert.equal(result.ok, 6);
+  assert.equal(result.ok, 7);
 });
 
 test('fails when an unknown route does not return JSON', async () => {
@@ -269,6 +293,7 @@ test('fails when the eval hook is off, and still runs the other checks', async (
   const result = await smoke(url);
   assert.equal(result.status, 1);
   assert.match(result.output, /got 404: .*EVAL_DISABLED/);
+  assert.match(result.output, /No rider to send a location/);
   assert.match(result.output, /No actors to order with/);
   assert.equal(result.ok, 5);
 });
@@ -336,7 +361,33 @@ test('fails when a part of the order flow is wrong, and names the part', async (
     const result = await smoke(url);
     assert.equal(result.status, 1);
     assert.match(result.output, problem);
-    assert.equal(result.ok, 6);
+    assert.equal(result.ok, 7);
+  }
+});
+
+test('fails when a part of the location check is wrong, and names the part', async () => {
+  const accepted = { status: 202, body: { accepted: true, online: true } };
+  const unnamed = { code: 'VALIDATION_FAILED', details: { fields: [{ field: 'lng' }] } };
+  for (const [bug, problem] of [
+    [{ status: 200 }, /Send a location: .*got 200/],
+    [{ stored: { accepted: false } }, /Send a location: wrong accepted/],
+    [{ stored: { online: false } }, /Send a location: wrong online/],
+    [{ stored: { server_time: undefined } }, /Send a location: server_time is not a time/],
+    [{ stored: { server_time: 'now' } }, /Send a location: server_time is not a time/],
+    [{ latitude: accepted }, /Send a latitude of 91: .*got 202/],
+    [{ latitude: refusal(400, 'INVALID_SIGNATURE') }, /Send a latitude of 91: .*INVALID_SIG/s],
+    [{ latitude: { status: 400, body: { error: unnamed } } }, /latitude of 91: .*not name lat/],
+    [{ otherRider: accepted }, /Send the location of another rider: .*got 202/],
+    [{ otherRider: refusal(404, 'ROUTE_NOT_FOUND') }, /of another rider: .*ROUTE_NOT_FOUND/s],
+    [{ customer: accepted }, /Send a location as a customer: .*got 202/],
+    [{ customer: refusal(403, 'NOT_FOUND') }, /Send a location as a customer: .*NOT_FOUND/s],
+  ]) {
+    orders = [];
+    locationBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+    assert.equal(result.ok, 7);
   }
 });
 
@@ -358,7 +409,7 @@ test('fails with the reason when nothing answers', async () => {
   await stopServer();
   const result = await smoke(url);
   assert.equal(result.status, 1);
-  assert.equal(result.failed, 7);
+  assert.equal(result.failed, 8);
   assert.match(result.output, /No answer: ECONNREFUSED/);
 });
 

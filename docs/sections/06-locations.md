@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** medium
 **Master plan sections:** §13, §11.7 (plus §5.2 for the worker, §8.3 for the Redis keys, §12.2–12.3 for the search of nearby riders, §12.7 for the sweeper, §23 for metrics)
-**Status:** in progress
+**Status:** done
 
 ## Goal
 
@@ -460,19 +460,19 @@ There are no open questions in part 5.
 - [x] **B1** — 6.1, 6.2: the complete ping. The metrics count what the ping stores.
 - [x] **B2** — 6.3: the search. Separate because it can fail independently, and before B3 because race L1 uses it.
 - [x] **B3** — 6.4, 6.5: BullMQ and its first job. Without a job, the setup could not be tested.
-- [ ] **B4** — 6.6: delivery. Separate because it can fail for reasons outside the code.
+- [x] **B4** — 6.6: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed. After B1 and before B3, riders on the live server do not go offline yet, as today; nothing depends on it before Section 7.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
-- [ ] Coverage of `src/modules/location/` and `src/queue/` at least 85 % (statements)
-- [ ] Code review report saved in `docs/reviews/section-06/` and resolved for every batch
-- [ ] Deployed; live check passed, including a rider who goes offline
-- [ ] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
+- [x] All batch tests green, full suite green; race tests pass 50 times each
+- [x] Coverage of `src/modules/location/` and `src/queue/` at least 85 % (statements)
+- [x] Code review report saved in `docs/reviews/section-06/` and resolved for every batch
+- [x] Deployed; live check passed, including a rider who goes offline
+- [x] Drift check run and resolved
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
 
 An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS)" is written in Section 13 (§19.5).
 
@@ -525,6 +525,22 @@ An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS
 - Proof that the tests find mistakes, then undone: with separate commands instead of the Lua script, L1 and L2 fail; without registering after a reconnect, both tests of a Redis that lost its data fail; without the time limit when closing, the SIGTERM test fails.
 - Tried by hand with the built app: a rider went offline 60.6 s after the only ping.
 
+**B4 (2026-12-26)** — report: `docs/reviews/section-06/B4-code-review.md`
+
+- 6.6 done: the smoke check sends a location and three that must be refused; "Try the API" with a location in the README, live checks and problems in the deployment guide, walkthrough answers on rider locations. Tests: `smoke.test.mjs`; each new step is broken at least once, and the check must name it.
+- Review: no findings.
+- Differences from this file, approved by the owner with the batch plan (2026-12-26):
+  - The 404 is checked with a random UUID instead of the id of a second rider, because the endpoint compares the id only with the token.
+  - The walkthrough has four more answers: Redis GEO or PostGIS, how riders go offline, a ping and the sweeper at the same moment, and a Redis that fails or loses its data.
+  - The deployment guide has two more problems, and a check for `job.register_failed`.
+- Coverage (statements), measured with the integration, race and contract tests: `src/modules/location/` 99.5 %, `src/queue/` 98.4 %.
+- Live, on commit `c52c71b` (B1 to B3): smoke check 8 of 8. About 85 s later, `riders_online` had gone from 1 to 0 and `riders_overdue` was 0, so the live worker removes silent riders.
+- Check by hand (2026-12-26): the owner sent a location in the live `/docs`, checked the log of `worker` on Railway, and confirmed that everything works.
+
+**Drift check (2026-12-26)** — report: `docs/reviews/section-06/drift.md`
+
+- No mismatch with the brief. All 3 items accepted and fixed: the description of `POST /api/eval/actors` in `/docs` says when riders go offline; master plan §7 (`queue/`) and §25.3 (time limit for running jobs). No endpoint behaves differently.
+
 **For later sections**
 
 - For Section 7: `RepeatingJob` is the base of its sweepers. Each one closes within 5 s, but Nest closes modules one after the other, so several sweepers could together exceed the shutdown limit of 15 s. Close them at the same time.
@@ -534,6 +550,7 @@ An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS
 - For Section 7: its sweepers must also be registered again after a reconnect, and its workers must finish before the shared Redis connection closes.
 - For Section 7: `findNearby()` returns at most `count` riders. Ask again with a larger `count` while `isComplete` is false and no candidate is left (M6).
 - For Section 7: `wasOffline` is not guaranteed after a 503. The matcher must not be the only way to find waiting orders.
+- For Section 7: §23 lists the metric "queue depth", which does not exist yet. Dispatch is the first queue in which waiting jobs matter.
 - For Section 8: ignore a position whose `at` is older than the last one that was sent. The message of a ping has `speed`, which the `location` event of §14.2 does not show.
 - For Section 9: `RIDER_STATIONARY` needs data that no key stores yet (M7).
 

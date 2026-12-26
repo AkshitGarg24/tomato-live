@@ -150,7 +150,46 @@ const checks = {
       assert.equal(json?.[list]?.length, 1, `The response does not contain one of "${list}"`);
       await step(`Token of the ${role}`, () => checkToken(role, json[list][0]));
     }
-    actors = { restaurant: json.restaurants[0], customer: json.customers[0] };
+    actors = {
+      rider: json.riders[0],
+      restaurant: json.restaurants[0],
+      customer: json.customers[0],
+    };
+  },
+
+  '/api/riders/:id/location: stores the location of a rider': async () => {
+    assert.ok(actors, 'No rider to send a location, because the check of the eval hook failed');
+    const { rider, customer } = actors;
+    const { token } = rider;
+    const path = `/api/riders/${rider.id}/location`;
+
+    await step('Send a location', async () => {
+      const { json } = await sendForJson(path, 202, { token, json: TEST_PLACE });
+      assert.equal(json?.accepted, true, 'wrong accepted');
+      assert.equal(json.online, true, 'wrong online');
+      assert.ok(!Number.isNaN(Date.parse(json.server_time)), 'server_time is not a time');
+    });
+
+    await step('Send a latitude of 91', async () => {
+      const { json } = await sendForJson(path, 400, { token, json: { ...TEST_PLACE, lat: 91 } });
+      assert.equal(json?.error?.code, 'VALIDATION_FAILED');
+      const fields = json.error.details?.fields?.map(({ field }) => field);
+      assert.deepEqual(fields, ['lat'], 'the error does not name lat');
+    });
+
+    // The server compares this id only with the token, so the other rider does not have to exist.
+    await step('Send the location of another rider', async () => {
+      const { json } = await sendForJson(`/api/riders/${randomUUID()}/location`, 404, {
+        token,
+        json: TEST_PLACE,
+      });
+      assert.equal(json?.error?.code, 'NOT_FOUND');
+    });
+
+    await step('Send a location as a customer', async () => {
+      const { json } = await sendForJson(path, 403, { token: customer.token, json: TEST_PLACE });
+      assert.equal(json?.error?.code, 'FORBIDDEN');
+    });
   },
 
   '/api/orders: creates, pays and cancels an order': async () => {
