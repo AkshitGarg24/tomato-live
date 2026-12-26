@@ -1,4 +1,4 @@
-import type { Redis } from 'ioredis';
+import { Redis } from 'ioredis';
 import { Stores } from '../../src/app.module';
 import { Database } from '../../src/database/connect-database';
 
@@ -13,6 +13,16 @@ export function fakeStores(
 ): Stores {
   return {
     database: { $client: { query: postgres, end: answersAtOnce } } as unknown as Database,
-    redis: { ping: redis, disconnect: () => undefined } as unknown as Redis,
+    redis: closedRedis(redis),
   };
+}
+
+/**
+ * A real client that was closed before it ever connected, so every other command fails at once. BullMQ
+ * would not recognise a plain object, and would open a connection to localhost instead.
+ */
+function closedRedis(ping: Answer): Redis {
+  const redis = new Redis({ lazyConnect: true });
+  redis.disconnect();
+  return Object.assign(redis, { ping });
 }

@@ -1,6 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
-import type { Redis } from 'ioredis';
 import {
   DATABASE,
   type Database,
@@ -10,21 +9,19 @@ import { orders } from '../../database/schema/orders';
 import { inTransaction } from '../../database/transaction';
 import { afterCommit } from '../../queue/after-commit';
 import { JobsService } from '../../queue/jobs.service';
-import { REDIS } from '../../redis/connect-redis';
-import { publish } from '../../redis/publish';
 import {
   type DispatchEvent,
-  type NewOffer,
+  type OfferedRider,
   OrderDispatchService,
 } from '../orders/order-dispatch.service';
 import { OrdersService } from '../orders/orders.service';
 import { type Candidate, Candidates } from './candidates';
-import { dispatchMessages } from './dispatch-messages';
+import { DispatchMessages } from './dispatch-messages';
 import { OffersService } from './offers.service';
 
 type Order = typeof orders.$inferSelect;
 
-export interface CreatedOffer extends NewOffer {
+export interface CreatedOffer extends OfferedRider {
   distanceM: number;
 }
 
@@ -46,12 +43,12 @@ export class DispatchService {
 
   constructor(
     @Inject(DATABASE) private readonly database: Database,
-    @Inject(REDIS) private readonly redis: Redis,
     private readonly candidates: Candidates,
     private readonly offers: OffersService,
     private readonly orders: OrdersService,
     private readonly orderDispatch: OrderDispatchService,
     private readonly jobs: JobsService,
+    private readonly messages: DispatchMessages,
   ) {}
 
   /**
@@ -109,21 +106,13 @@ export class DispatchService {
   }
 
   private async announce(event: DispatchEvent, offer?: CreatedOffer): Promise<void> {
-    const { orderId } = event;
-    const steps = [
-      publish(this.redis, dispatchMessages(event), (error) =>
-        this.logger.warn(
-          { err: error, order_id: orderId, type: event.type },
-          'dispatch.publish_failed',
-        ),
-      ),
-    ];
+    const steps = [this.messages.send(event)];
     if (offer) steps.push(this.jobs.expireOffer(offer.id));
     await afterCommit(steps);
     if (!offer) return;
     this.logger.log(
       {
-        order_id: orderId,
+        order_id: event.orderId,
         offer_id: offer.id,
         rider_id: offer.riderId,
         attempt: offer.attemptNo,

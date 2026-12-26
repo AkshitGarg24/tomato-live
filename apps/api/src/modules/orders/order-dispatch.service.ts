@@ -7,7 +7,9 @@ import type { LockedOrder } from './orders.service';
 
 type DispatchStatus = (typeof orders.$inferSelect)['dispatchStatus'];
 
-export interface NewOffer {
+/** An offer as this service needs it. */
+export interface OfferedRider {
+  /** The id of the offer. */
   id: string;
   riderId: string;
   /** 1 for the first rider who gets the order, then 2, 3, … */
@@ -18,7 +20,7 @@ export interface NewOffer {
 export interface DispatchEvent {
   /** The id of the row in the timeline. */
   id: number;
-  type: 'OFFER_CREATED' | 'DISPATCH_NO_RIDER';
+  type: 'OFFER_CREATED' | 'DISPATCH_NO_RIDER' | 'RIDER_ASSIGNED';
   orderId: string;
   /** Null if there is no offer. */
   offerId: string | null;
@@ -35,7 +37,7 @@ export class OrderDispatchService {
   async offered(
     tx: DatabaseOrTransaction,
     { order, now }: LockedOrder,
-    { id: offerId, riderId, attemptNo: attempt }: NewOffer,
+    { id: offerId, riderId, attemptNo: attempt }: OfferedRider,
   ): Promise<DispatchEvent> {
     const dispatchStatus = 'OFFERED';
     await update(tx, order.id, { dispatchStatus, dispatchAttempts: attempt, updatedAt: now });
@@ -50,6 +52,34 @@ export class OrderDispatchService {
     return {
       id,
       type: 'OFFER_CREATED',
+      orderId: order.id,
+      offerId,
+      riderId,
+      attempt,
+      dispatchStatus,
+      at: now,
+    };
+  }
+
+  /** The rider has accepted the offer. Throws if the order already has a rider. */
+  async assign(
+    tx: DatabaseOrTransaction,
+    { order, now }: LockedOrder,
+    { id: offerId, riderId, attemptNo: attempt }: OfferedRider,
+  ): Promise<DispatchEvent> {
+    const dispatchStatus = 'ASSIGNED';
+    await update(tx, order.id, { riderId, dispatchStatus, assignedAt: now, updatedAt: now });
+    const id = await addOrderEvent(tx, {
+      orderId: order.id,
+      type: 'RIDER_ASSIGNED',
+      payload: { offer_id: offerId, rider_id: riderId, attempt, dispatch_status: dispatchStatus },
+      actorType: 'rider',
+      actorId: riderId,
+      createdAt: now,
+    });
+    return {
+      id,
+      type: 'RIDER_ASSIGNED',
       orderId: order.id,
       offerId,
       riderId,

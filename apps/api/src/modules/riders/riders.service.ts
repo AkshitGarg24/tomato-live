@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, lt, sql } from 'drizzle-orm';
 import {
   DATABASE,
   type Database,
@@ -30,6 +30,19 @@ export class RidersService {
   ): Promise<void> {
     if (ids.length === 0) return;
     await database.insert(riders).values(ids.map((id) => ({ id, capacity })));
+  }
+
+  /**
+   * The rider carries one order more. Returns false and changes nothing if they are full. If this
+   * waits for another change of the rider, Postgres checks the condition again with the new load.
+   */
+  async claim(tx: DatabaseOrTransaction, id: string): Promise<boolean> {
+    const claimed = await tx
+      .update(riders)
+      .set({ activeOrders: sql`${riders.activeOrders} + 1` })
+      .where(and(eq(riders.id, id), lt(riders.activeOrders, riders.capacity)))
+      .returning({ id: riders.id });
+    return claimed.length > 0;
   }
 
   /**

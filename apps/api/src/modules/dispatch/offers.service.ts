@@ -11,6 +11,8 @@ import { offers } from '../../database/schema/offers';
 import { orders } from '../../database/schema/orders';
 import type { OfferDto } from './rider-offers.dto';
 
+export type Offer = typeof offers.$inferSelect;
+
 type OfferToCreate = Pick<
   typeof offers.$inferInsert,
   'orderId' | 'riderId' | 'attemptNo' | 'distanceM'
@@ -55,6 +57,37 @@ export class OffersService {
     if (rider!.hasRoom) return id;
     await tx.delete(offers).where(eq(offers.id, id));
     return undefined;
+  }
+
+  /** Returns nothing for an offer of another rider. */
+  async find(
+    database: DatabaseOrTransaction,
+    id: string,
+    riderId: string,
+  ): Promise<Offer | undefined> {
+    const [offer] = await database
+      .select()
+      .from(offers)
+      .where(and(eq(offers.id, id), eq(offers.riderId, riderId)));
+    return offer;
+  }
+
+  /**
+   * Ends an open offer whose time is not over at `now`. Returns whether it did. The caller locks the
+   * order and checks the offer. The conditions also protect it from code without the lock.
+   */
+  async end(
+    tx: DatabaseOrTransaction,
+    id: string,
+    status: 'ACCEPTED',
+    now: Date,
+  ): Promise<boolean> {
+    const ended = await tx
+      .update(offers)
+      .set({ status, respondedAt: now })
+      .where(and(eq(offers.id, id), eq(offers.status, 'PENDING'), gt(offers.expiresAt, now)))
+      .returning({ id: offers.id });
+    return ended.length > 0;
   }
 
   /** The offers that the rider can still accept. At most one, because of a unique index (D5). */

@@ -657,7 +657,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 
 - [x] **B1** — 7.1, 7.2: queues and the choice of the rider. Both work without changing an order.
 - [x] **B2** — 7.3, 7.4: an offer is created and can be read.
-- [ ] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
+- [x] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
 - [ ] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
 - [ ] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
 - [ ] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
@@ -716,6 +716,26 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Tried by hand with the built app: the nearer of two eval riders got the offer after a job was added.
 - For B3: the API then needs `DispatchModule`, so solve the fake Redis of the unit tests first (note of B1). `DispatchEvent` in `order-dispatch.service.ts` has only the two types of B2; `RIDER_ASSIGNED` needs another message for the order channel.
 - For B4: add the expiry processor to `DispatchWorkerModule`. Until then, an offer stays PENDING when its time is over.
+
+**B3 (2026-12-27)** — report: `docs/reviews/section-07/B3-code-review.md`
+
+- 7.5 done: `OfferResponseService.accept()` ends the offer, assigns the order and raises the load in one transaction, then adds the order to `rider:{id}:orders` and publishes. Tests: `rider-offers.int-spec.ts` (now with Redis database number 10), races D1a, D1b, D1c, D2 and D9.
+- Finding 1 (D9 could fail on a slow computer although the code is correct): accepted, fixed. Either side can get the head start, and its step doubles until the other side wins.
+- Answer of the owner with the batch plan (2026-12-26): a failed write of `rider:{id}:orders` is logged as `location.carried_failed` (§23).
+- Differences from this file, approved by the owner with the batch plan:
+  - The matcher job after an accept, with its test, comes in 7.7, and `removeCarried()` in 7.8.
+  - The accept does not return `ready_at`, `assigned_at` and whether it was a repetition. 7.11 adds what the metric needs.
+  - `OffersService.end()` takes only ACCEPTED. 7.6 adds DECLINED and EXPIRED.
+  - `DispatchMessages` is a service, which publishes and logs a failure itself.
+  - A body that is not valid JSON gets the 400 of every endpoint (§10.4). Any other body is ignored.
+- Changed while building:
+  - Two classes for offers were renamed (`OfferPickupDto`, `OfferDropoffDto`). Since B2 they had the same names as those of the Order JSON, so `/docs` showed wrong fields for `pickup` and `dropoff` of an order. The API documentation needs a different class name for every shape.
+  - D9 gives the accept a head start instead of starting each side first in half of the rounds: the cancellation always won. The test now checks that both results happen.
+- The fake Redis of the unit tests (note of B1) is now a real client that is already closed. BullMQ accepts it and opens no connection.
+- Proof that the races find mistakes, then undone: without the lock, checks and conditions on the order, D1c fails; without the condition on the capacity, D2 fails; without the release after a cancellation, D9 fails. In the first two cases Postgres still refused the wrong rows, with a 500.
+- Tried by hand with the built app: offer, accept twice, ping, PICKED_UP, DELIVERED. The order channel got one `assignment` and the position.
+- For B4: `accept()` shows the pattern for decline and expiry. `needsAccept()` has the checks that a decline shares.
+- For B5: `riders.claim()` returns only whether it worked. The matcher job needs to know whether there is room left. Until `removeCarried()` exists, a delivered order stays in `rider:{id}:orders`.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

@@ -1,17 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import { TestingModule } from '@nestjs/testing';
-import { eq, inArray } from 'drizzle-orm';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
+import request from 'supertest';
+import type { AuthUser } from '../../src/common/auth/auth-user';
+import type { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import type { Database } from '../../src/database/connect-database';
 import { riders, users } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
-import { DispatchModule } from '../../src/modules/dispatch/dispatch.module';
+import { TokenService } from '../../src/modules/auth/token.service';
 import { DispatchService } from '../../src/modules/dispatch/dispatch.service';
 import { LocationService } from '../../src/modules/location/location.service';
 import { connectTestRedis } from '../integration/setup/test-redis';
-import { connectTestDatabase, createOrder, offerOf } from '../integration/setup/test-rows';
-import { createTestModule } from '../support/test-app';
+import {
+  connectTestDatabase,
+  createOrder,
+  createRider,
+  offerOf,
+} from '../integration/setup/test-rows';
+import { admin, rider } from '../support/callers';
+import { createTestApp, TestApp } from '../support/test-app';
 
 // The result of a race depends on timing, so each one runs many times (master plan §21).
 const ROUNDS = 50;
@@ -20,20 +29,20 @@ const RESTAURANT = { lat: 12.97, lng: 77.59 };
 
 let database: Database;
 let redis: Redis;
-let modules: TestingModule;
+let testApp: TestApp;
 let dispatch: DispatchService;
 let location: LocationService;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
   redis = await connectTestRedis(DATABASE_NUMBER);
-  modules = await createTestModule(DispatchModule, { database, redis });
-  dispatch = modules.get(DispatchService, { strict: false });
-  location = modules.get(LocationService, { strict: false });
+  testApp = await createTestApp([], {}, { database, redis });
+  dispatch = testApp.app.get(DispatchService, { strict: false });
+  location = testApp.app.get(LocationService, { strict: false });
 });
 beforeEach(() => redis.flushdb());
 // Also closes both stores.
-afterAll(() => modules.close());
+afterAll(() => testApp.app.close());
 
 /** Puts new online riders at growing distances, starting here. Returns their ids, nearest first. */
 async function createRiders(count: number, firstKm = 0.1) {
@@ -105,4 +114,197 @@ it('D14: 20 orders with the same nearest rider get 20 different riders', async (
     expect(saved.map(({ orderId }) => orderId).sort()).toEqual([...orderIds].sort());
     expect(saved.map(({ riderId }) => riderId).sort()).toEqual([...riderIds].sort());
   }
+});
+
+interface Accept {
+  riderId: string;
+  offerId: string;
+}
+
+const post = ({ app }: TestApp, user: AuthUser, path: string, body?: object) =>
+  request(app.getHttpServer())
+    .post(path)
+    .set('Authorization', `Bearer ${app.get(TokenService).issue(user).token}`)
+    .send(body);
+
+const accept = ({ riderId, offerId }: Accept, app = testApp) =>
+  post(app, rider(riderId), `/api/riders/${riderId}/offers/${offerId}/accept`);
+
+/** 200, or the code of the error. */
+const resultOf = ({ status, body }: request.Response) =>
+  status === 200 ? 200 : ((body as ErrorResponse).error?.code ?? status);
+
+/** Sends all accepts at the same time. Returns how often each result came. */
+async function acceptTogether(accepts: Accept[], app = testApp) {
+  const responses = await Promise.all(accepts.map((one) => accept(one, app)));
+  const results = responses.map(resultOf);
+  const counts: Record<string, number> = {};
+  for (const result of results) counts[result] = (counts[result] ?? 0) + 1;
+  return { results, counts };
+}
+
+/** Adds an open offer. */
+async function offerTo(riderId: string, orderId: string, target = database): Promise<Accept> {
+  const [row] = await target.insert(offers).values(offerOf(orderId, riderId)).returning();
+  return { riderId, offerId: row!.id };
+}
+
+async function loadsOf(ids: string[], target = database) {
+  const rows = await target.select().from(riders).where(inArray(riders.id, ids));
+  return new Map(rows.map(({ id, activeOrders }) => [id, activeOrders]));
+}
+
+async function stateOf(orderId: string, target = database) {
+  const [order] = await target.select().from(orders).where(eq(orders.id, orderId));
+  const events = await target
+    .select()
+    .from(orderEvents)
+    .where(eq(orderEvents.orderId, orderId))
+    .orderBy(asc(orderEvents.id));
+  return { order: order!, types: events.map(({ type }) => type) };
+}
+
+it('D1a: of 50 riders who accept one offer, only its rider gets the order', async () => {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id: riderId } = await createRider(database);
+    const { id } = await readyOrder();
+    const { offerId } = await offerTo(riderId, id);
+    const others = Array.from({ length: 49 }, () => ({ riderId: randomUUID(), offerId }));
+    const { results, counts } = await acceptTogether([...others, { riderId, offerId }]);
+
+    expect(counts).toEqual({ 200: 1, NOT_FOUND: 49 });
+    expect(results.at(-1)).toBe(200);
+    expect(await stateOf(id)).toMatchObject({ order: { riderId }, types: ['RIDER_ASSIGNED'] });
+    expect((await loadsOf([riderId])).get(riderId)).toBe(1);
+  }
+});
+
+it('D1b: a rider who accepts 50 times at once gets the order once', async () => {
+  const subscriber = await connectTestRedis(DATABASE_NUMBER);
+  const messages: string[] = [];
+  subscriber.on('pmessage', (_pattern, channel, text) => {
+    const { order_id } = JSON.parse(text) as { order_id?: string };
+    messages.push(channel === 'chan:ops' ? `ops ${order_id}` : channel);
+  });
+  await subscriber.psubscribe('chan:*');
+  const expected: string[] = [];
+  try {
+    for (let round = 1; round <= ROUNDS; round++) {
+      const { id: riderId } = await createRider(database);
+      const { id } = await readyOrder();
+      const offer = await offerTo(riderId, id);
+      const { counts } = await acceptTogether(Array.from({ length: 50 }, () => offer));
+      expected.push(`chan:order:${id}`, `ops ${id}`);
+
+      expect(counts).toEqual({ 200: 50 });
+      expect(await stateOf(id)).toMatchObject({ order: { riderId }, types: ['RIDER_ASSIGNED'] });
+      expect((await loadsOf([riderId])).get(riderId)).toBe(1);
+    }
+    // Other test files use the same channels.
+    await sleep(200);
+    const own = new Set(expected);
+    expect(messages.filter((message) => own.has(message)).sort()).toEqual([...expected].sort());
+  } finally {
+    subscriber.disconnect();
+  }
+});
+
+// Postgres refuses a second open offer for an order or a rider. Without these two indexes, the tests
+// show that the accept is safe on its own.
+describe('without the indexes for open offers', () => {
+  let ownApp: TestApp;
+  let ownDatabase: Database;
+
+  beforeAll(async () => {
+    ownDatabase = await connectTestDatabase();
+    await ownDatabase.execute(
+      sql`DROP INDEX offers_one_pending_per_order, offers_one_pending_per_rider`,
+    );
+    const stores = { database: ownDatabase, redis: await connectTestRedis(DATABASE_NUMBER) };
+    ownApp = await createTestApp([], {}, stores);
+  });
+  afterAll(() => ownApp.app.close());
+
+  const waitingOrder = () =>
+    createOrder(ownDatabase, {
+      status: 'READY',
+      dispatchStatus: 'SEARCHING',
+      readyAt: new Date(),
+    });
+
+  it('D1c: of 50 riders with an offer for the same order, one gets it', async () => {
+    const riderIds = await Promise.all(
+      Array.from({ length: 50 }, async () => (await createRider(ownDatabase)).id),
+    );
+    for (let round = 1; round <= ROUNDS; round++) {
+      await ownDatabase.update(riders).set({ activeOrders: 0 });
+      const { id } = await waitingOrder();
+      const accepts = await Promise.all(riderIds.map((one) => offerTo(one, id, ownDatabase)));
+      const { results, counts } = await acceptTogether(accepts, ownApp);
+
+      expect(counts).toEqual({ 200: 1, ORDER_ALREADY_ASSIGNED: 49 });
+      const winner = riderIds[results.indexOf(200)]!;
+      expect(await stateOf(id, ownDatabase)).toMatchObject({
+        order: { riderId: winner },
+        types: ['RIDER_ASSIGNED'],
+      });
+      const loads = await loadsOf(riderIds, ownDatabase);
+      expect(riderIds.filter((one) => loads.get(one) !== 0)).toEqual([winner]);
+      expect(loads.get(winner)).toBe(1);
+    }
+  });
+
+  it('D2: a rider with room for 2 orders who accepts 5 offers gets 2', async () => {
+    for (let round = 1; round <= ROUNDS; round++) {
+      const { id: riderId } = await createRider(ownDatabase, { capacity: 2 });
+      const waiting = await Promise.all(Array.from({ length: 5 }, waitingOrder));
+      const accepts = await Promise.all(waiting.map(({ id }) => offerTo(riderId, id, ownDatabase)));
+      const { results, counts } = await acceptTogether(accepts, ownApp);
+
+      expect(counts).toEqual({ 200: 2, RIDER_AT_CAPACITY: 3 });
+      expect((await loadsOf([riderId], ownDatabase)).get(riderId)).toBe(2);
+      const states = await Promise.all(waiting.map(({ id }) => stateOf(id, ownDatabase)));
+      expect(states.map(({ order }) => order.riderId)).toEqual(
+        results.map((result) => (result === 200 ? riderId : null)),
+      );
+    }
+  });
+});
+
+it('D9: a cancellation by an admin against an accept always wins and leaves no load', async () => {
+  const results: unknown[] = [];
+  // The accept reads the offer before it locks the order, so it needs a head start. After each round it
+  // gets less if it won and more if it lost: then both reach the lock at almost the same time. Below 0,
+  // the cancellation starts first. The step grows until the other side wins, also on a slow computer.
+  let headStartMs = 0;
+  let stepMs = 1;
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id: riderId } = await createRider(database, { activeOrders: 1 });
+    const { id } = await readyOrder();
+    const offer = await offerTo(riderId, id);
+    const [accepted, cancelled] = await Promise.all([
+      sleep(Math.max(0, -headStartMs)).then(() => accept(offer)),
+      sleep(Math.max(0, headStartMs)).then(() =>
+        post(testApp, admin, `/api/orders/${id}/status`, { status: 'CANCELLED' }),
+      ),
+    ]);
+
+    expect(cancelled.status).toBe(200);
+    const result = resultOf(accepted);
+    stepMs = result === results.at(-1) ? stepMs * 2 : 1;
+    headStartMs += result === 200 ? -stepMs : stepMs;
+    results.push(result);
+    expect([200, 'OFFER_NOT_PENDING']).toContain(result);
+    const { order, types } = await stateOf(id);
+    expect(order).toMatchObject({
+      status: 'CANCELLED',
+      riderId: result === 200 ? riderId : null,
+    });
+    expect(types).toEqual(
+      result === 200 ? ['RIDER_ASSIGNED', 'STATUS_CHANGED'] : ['STATUS_CHANGED'],
+    );
+    expect((await loadsOf([riderId])).get(riderId)).toBe(1);
+  }
+  // Otherwise the two never really raced.
+  expect(new Set(results).size).toBe(2);
 });

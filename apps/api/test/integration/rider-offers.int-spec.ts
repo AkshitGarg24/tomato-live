@@ -1,41 +1,99 @@
 import { randomUUID } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Logger } from '@nestjs/common';
+import { asc, eq, sql } from 'drizzle-orm';
+import type { Redis } from 'ioredis';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
+import type { ErrorResponse } from '../../src/common/errors/error-response.dto';
+import { createLogger } from '../../src/common/logger/logger';
 import type { Database } from '../../src/database/connect-database';
+import { riders } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
+import { orderEvents, orders } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
-import type { OffersResponse } from '../../src/modules/dispatch/rider-offers.dto';
+import { OffersService } from '../../src/modules/dispatch/offers.service';
+import type {
+  AcceptedOfferResponse,
+  OffersResponse,
+} from '../../src/modules/dispatch/rider-offers.dto';
+import type { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
+import { RidersService } from '../../src/modules/riders/riders.service';
+import { connectRedis } from '../../src/redis/connect-redis';
 import { admin, customer, rider, staffOf } from '../support/callers';
-import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
+import { RedisProxy } from './setup/redis-proxy';
+import { connectTestRedis, testRedisUrl } from './setup/test-redis';
 import {
   connectTestDatabase,
   createOrder,
   createRider,
   createUser,
   offerOf,
+  withOneConnection,
 } from './setup/test-rows';
+
+const DATABASE_NUMBER = 10;
 
 let testApp: TestApp;
 let database: Database;
+/** Between the app and Redis. The tests themselves use `redis`. */
+let proxy: RedisProxy;
+let appRedis: Redis;
+let redis: Redis;
+let subscriber: Redis;
+let received: { channel: string; message: Record<string, unknown> }[] = [];
 let riderId: string;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
-  testApp = await createTestApp([], {}, { ...fakeStores(), database });
+  redis = await connectTestRedis(DATABASE_NUMBER);
+  subscriber = await connectTestRedis(DATABASE_NUMBER);
+  subscriber.on('pmessage', (_pattern, channel, message) =>
+    received.push({ channel, message: JSON.parse(message) as Record<string, unknown> }),
+  );
+  await subscriber.psubscribe('chan:*');
+  proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
+  appRedis = await connectRedis(await proxy.listen(), createLogger({ write: () => undefined }));
+  testApp = await createTestApp([], {}, { database, redis: appRedis });
 });
 beforeEach(async () => {
   riderId = (await createRider(database)).id;
+  received = [];
+  testApp.logLines.length = 0;
 });
-// Also closes the database.
-afterAll(() => testApp.app.close());
+afterEach(() => jest.restoreAllMocks());
+afterAll(async () => {
+  // Also closes the database.
+  await testApp.app.close();
+  proxy.close();
+  subscriber.disconnect();
+  redis.disconnect();
+});
 
 const http = () => request(testApp.app.getHttpServer());
+const tokenOf = (user: AuthUser) => `Bearer ${testApp.app.get(TokenService).issue(user).token}`;
 const listAs = (user: AuthUser, id: string) =>
+  http().get(`/api/riders/${id}/offers`).set('Authorization', tokenOf(user));
+const acceptAs = (user: AuthUser, id: string, offerId: string, body?: object) =>
   http()
-    .get(`/api/riders/${id}/offers`)
-    .set('Authorization', `Bearer ${testApp.app.get(TokenService).issue(user).token}`);
+    .post(`/api/riders/${id}/offers/${offerId}/accept`)
+    .set('Authorization', tokenOf(user))
+    .send(body);
+
+async function accept(offerId: string) {
+  const response = await acceptAs(rider(riderId), riderId, offerId).expect(200);
+  return response.body as AcceptedOfferResponse;
+}
+
+async function changeStatus(user: AuthUser, orderId: string, status: OrderStatus) {
+  await http()
+    .post(`/api/orders/${orderId}/status`)
+    .set('Authorization', tokenOf(user))
+    .send({ status })
+    .expect(200);
+}
 
 async function offersOf(id = riderId) {
   const response = await listAs(rider(id), id).expect(200);
@@ -135,5 +193,326 @@ describe('GET /api/riders/:id/offers', () => {
     }
     await http().get(`/api/riders/${riderId}/offers`).expect(401);
     await listAs(rider(riderId), 'me').expect(400);
+  });
+});
+
+/** Everything that an accept can write to Postgres. */
+async function saved(orderId: string) {
+  const [order] = await database.select().from(orders).where(eq(orders.id, orderId));
+  const [row] = await database.select().from(riders).where(eq(riders.id, riderId));
+  return {
+    order: order!,
+    load: row!.activeOrders,
+    offers: await database.select().from(offers).where(eq(offers.orderId, orderId)),
+    events: await database
+      .select()
+      .from(orderEvents)
+      .where(eq(orderEvents.orderId, orderId))
+      .orderBy(asc(orderEvents.id)),
+  };
+}
+
+const setLoad = (activeOrders: number) =>
+  database.update(riders).set({ activeOrders }).where(eq(riders.id, riderId));
+
+const carried = () => redis.smembers(`rider:${riderId}:orders`);
+
+/** All database numbers share the channels, so only messages about this order count. */
+const messagesAbout = (orderId: string) =>
+  received.filter(
+    ({ channel, message }) =>
+      channel === `chan:order:${orderId}` ||
+      (channel === 'chan:ops' && message.order_id === orderId),
+  );
+
+const logsOf = (message: string) =>
+  testApp.logLines
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+    .filter((line) => line.message === message);
+
+async function waitUntil(condition: () => boolean) {
+  const deadline = performance.now() + 5_000;
+  while (!condition()) {
+    if (performance.now() > deadline) throw new Error('Waited too long');
+    await sleep(10);
+  }
+}
+
+describe('POST /api/riders/:id/offers/:offerId/accept', () => {
+  it('assigns the order, saves everything with one time, and announces it', async () => {
+    const { id, orderId } = await offer({ attemptNo: 3 });
+    const answer = await accept(id);
+    await waitUntil(() => messagesAbout(orderId).length === 2);
+    const { order, load, offers: rows, events } = await saved(orderId);
+
+    const now = order.assignedAt!;
+    expect(order).toMatchObject({
+      status: 'READY',
+      riderId,
+      dispatchStatus: 'ASSIGNED',
+      updatedAt: now,
+    });
+    expect(rows).toMatchObject([{ id, status: 'ACCEPTED', respondedAt: now }]);
+    expect(now < rows[0]!.expiresAt).toBe(true);
+    expect(load).toBe(1);
+    expect(events).toEqual([
+      {
+        id: expect.any(Number) as number,
+        orderId,
+        type: 'RIDER_ASSIGNED',
+        payload: { offer_id: id, rider_id: riderId, attempt: 3, dispatch_status: 'ASSIGNED' },
+        actorType: 'rider',
+        actorId: riderId,
+        createdAt: now,
+      },
+    ]);
+
+    const at = now.toISOString();
+    const assigned = { id: riderId, name: 'Test user', vehicle: 'bike' };
+    const read = await http()
+      .get(`/api/orders/${orderId}`)
+      .set('Authorization', tokenOf(rider(riderId)))
+      .expect(200);
+    expect(answer).toEqual({
+      offer_id: id,
+      order_id: orderId,
+      status: 'ACCEPTED',
+      order: { ...(read.body as OrderDto), is_late: expect.any(Boolean) as boolean },
+    });
+    expect(answer.order).toMatchObject({
+      rider_id: riderId,
+      rider: assigned,
+      timeline: [{ type: 'RIDER_ASSIGNED', at }],
+    });
+
+    expect(await carried()).toEqual([orderId]);
+    expect(messagesAbout(orderId)).toEqual([
+      {
+        channel: `chan:order:${orderId}`,
+        message: { type: 'assignment', event_id: events[0]!.id, rider: assigned, at },
+      },
+      {
+        channel: 'chan:ops',
+        message: {
+          type: 'RIDER_ASSIGNED',
+          order_id: orderId,
+          offer_id: id,
+          rider_id: riderId,
+          attempt: 3,
+          at,
+        },
+      },
+    ]);
+    expect(await offersOf()).toEqual([]);
+  });
+
+  it('writes one log line, also when it is repeated', async () => {
+    const { id, orderId } = await offer();
+    const log = jest.spyOn(Logger.prototype, 'log');
+    await accept(id);
+    await accept(id);
+
+    const lines = log.mock.calls.filter(([, message]) => message === 'rider.assigned');
+    expect(lines).toEqual([
+      [{ order_id: orderId, offer_id: id, rider_id: riderId, attempt: 1 }, 'rider.assigned'],
+    ]);
+  });
+
+  it('sends the next pings of the rider to the order', async () => {
+    const { id, orderId } = await offer();
+    await accept(id);
+    await http()
+      .post(`/api/riders/${riderId}/location`)
+      .set('Authorization', tokenOf(rider(riderId)))
+      .send({ lat: 12.97, lng: 77.59 })
+      .expect(202);
+    await waitUntil(() => messagesAbout(orderId).length === 3);
+
+    expect(messagesAbout(orderId)[2]).toMatchObject({
+      channel: `chan:order:${orderId}`,
+      message: { type: 'location', lat: 12.97, lng: 77.59 },
+    });
+  });
+
+  it.each<[string, string, Parameters<typeof offer>[0], number]>([
+    ['over, but not marked yet', 'OFFER_EXPIRED', endingIn(-0.1), 0],
+    ['expired', 'OFFER_EXPIRED', { ...endingIn(-5), status: 'EXPIRED' }, 0],
+    ['declined', 'OFFER_NOT_PENDING', { status: 'DECLINED' }, 0],
+    // Its time can end after the cancellation. The code stays the same.
+    ['cancelled', 'OFFER_NOT_PENDING', { ...endingIn(-5), status: 'CANCELLED' }, 0],
+    ['for a rider who is full', 'RIDER_AT_CAPACITY', {}, 2],
+  ])('refuses an offer that is %s with %s', async (_name, code, changes, load) => {
+    await setLoad(load);
+    const { id, orderId } = await offer(changes);
+
+    await expectRefused(id, orderId, code);
+  });
+
+  it('refuses an order that has a rider or is not READY', async () => {
+    const assigned = await offer();
+    const { id: other } = await createRider(database);
+    await database.update(orders).set({ riderId: other }).where(eq(orders.id, assigned.orderId));
+    await expectRefused(assigned.id, assigned.orderId, 'ORDER_ALREADY_ASSIGNED');
+    // A rider has only one open offer.
+    await database.update(offers).set({ status: 'EXPIRED' }).where(eq(offers.id, assigned.id));
+
+    const { id, orderId } = await offer();
+    await database.update(orders).set({ status: 'CANCELLED' }).where(eq(orders.id, orderId));
+    await expectRefused(id, orderId, 'ORDER_ALREADY_ASSIGNED');
+  });
+
+  /** Checks the error, and that nothing was saved or announced. */
+  async function expectRefused(id: string, orderId: string, code: string) {
+    const before = await saved(orderId);
+    const response = await acceptAs(rider(riderId), riderId, id).expect(409);
+
+    expect((response.body as ErrorResponse).error.code).toBe(code);
+    expect(await saved(orderId)).toEqual(before);
+    expect(await carried()).toEqual([]);
+    expect(messagesAbout(orderId)).toEqual([]);
+  }
+
+  it('works after the full rider has delivered another order', async () => {
+    await setLoad(2);
+    const { id, orderId } = await offer();
+    await acceptAs(rider(riderId), riderId, id).expect(409);
+    await setLoad(1);
+    await accept(id);
+
+    expect(await saved(orderId)).toMatchObject({ load: 2, order: { riderId } });
+  });
+
+  it('returns the order as it is now when it is repeated, and does nothing else', async () => {
+    const { id, orderId } = await offer();
+    const first = await accept(id);
+    expect(await accept(id)).toMatchObject({
+      offer_id: id,
+      status: 'ACCEPTED',
+      order: first.order,
+    });
+
+    await changeStatus(rider(riderId), orderId, 'PICKED_UP');
+    await changeStatus(rider(riderId), orderId, 'DELIVERED');
+    // As the work after a delivery will do it.
+    await redis.del(`rider:${riderId}:orders`);
+    const before = await saved(orderId);
+
+    expect(await accept(id)).toMatchObject({ status: 'ACCEPTED', order: { status: 'DELIVERED' } });
+    expect(await saved(orderId)).toEqual(before);
+    expect(before.load).toBe(0);
+    expect(await carried()).toEqual([]);
+    await sleep(100);
+    expect(messagesAbout(orderId)).toHaveLength(2);
+  });
+
+  it('can also be repeated after a cancellation', async () => {
+    const { id, orderId } = await offer();
+    await accept(id);
+    await changeStatus(admin, orderId, 'CANCELLED');
+
+    expect(await accept(id)).toMatchObject({ status: 'ACCEPTED', order: { status: 'CANCELLED' } });
+    expect((await saved(orderId)).load).toBe(0);
+  });
+
+  it('ignores the body, and works for ids in capital letters and riders who are offline', async () => {
+    const { id, orderId } = await offer();
+    expect(await redis.zscore('riders:last_seen', riderId)).toBeNull();
+    const response = await acceptAs(rider(riderId), riderId.toUpperCase(), id.toUpperCase(), {
+      status: 'DECLINED',
+      order_id: 5,
+    }).expect(200);
+
+    expect(response.body).toMatchObject({ offer_id: id, order_id: orderId, status: 'ACCEPTED' });
+  });
+
+  it('refuses everybody else', async () => {
+    const { id, orderId } = await offer();
+    const { id: other } = await createRider(database);
+    const before = await saved(orderId);
+
+    for (const [ownId, path, offerId, message] of [
+      [other, riderId, id, 'Rider not found.'],
+      [other, other, id, 'Offer not found.'],
+      [riderId, riderId, randomUUID(), 'Offer not found.'],
+    ] as const) {
+      const response = await acceptAs(rider(ownId), path, offerId).expect(404);
+      expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND', message } });
+    }
+    for (const user of [customer(riderId), staffOf(riderId), admin]) {
+      await acceptAs(user, riderId, id).expect(403);
+    }
+    await http().post(`/api/riders/${riderId}/offers/${id}/accept`).expect(401);
+    for (const [path, offerId, field] of [
+      ['me', id, 'id'],
+      [riderId, '1', 'offerId'],
+    ] as const) {
+      const response = await acceptAs(rider(riderId), path, offerId).expect(400);
+      expect(response.body).toMatchObject({ error: { details: { fields: [{ field }] } } });
+    }
+    expect(await saved(orderId)).toEqual(before);
+  });
+
+  it('works although only one database connection is free', async () => {
+    const { id } = await offer();
+
+    await withOneConnection(database, () => accept(id));
+  });
+
+  it.each(['offer', 'rider'])('saves nothing when the change of the %s fails', async (part) => {
+    const { id, orderId } = await offer();
+    const before = await saved(orderId);
+    if (part === 'offer') {
+      jest.spyOn(testApp.app.get(OffersService, { strict: false }), 'end').mockResolvedValue(false);
+    } else {
+      jest
+        .spyOn(testApp.app.get(RidersService, { strict: false }), 'claim')
+        .mockRejectedValue(new Error('Test failure'));
+    }
+
+    await acceptAs(rider(riderId), riderId, id).expect(500);
+    expect(await saved(orderId)).toEqual(before);
+  });
+
+  describe('without Redis', () => {
+    const failures = () => ({
+      list: logsOf('location.carried_failed'),
+      messages: logsOf('dispatch.publish_failed'),
+    });
+
+    it('succeeds at once if the connection is lost', async () => {
+      const { id, orderId } = await offer();
+      appRedis.disconnect();
+      const startedAt = performance.now();
+      try {
+        await accept(id);
+        expect(performance.now() - startedAt).toBeLessThan(900);
+      } finally {
+        await appRedis.connect();
+      }
+
+      expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
+      expect(failures()).toMatchObject({
+        list: [{ level: 'warn', rider_id: riderId, order_id: orderId }],
+        messages: [{ level: 'warn', order_id: orderId, type: 'RIDER_ASSIGNED' }],
+      });
+    });
+
+    it('succeeds after 1 second if Redis does not answer', async () => {
+      const { id, orderId } = await offer();
+      const held = proxy.hold();
+      const startedAt = performance.now();
+      try {
+        await accept(id);
+        expect(performance.now() - startedAt).toBeLessThan(2_000);
+        await held;
+      } finally {
+        const isBack = once(appRedis, 'ready');
+        proxy.cut();
+        await isBack;
+      }
+
+      expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
+      await waitUntil(() => failures().list.length === 1 && failures().messages.length === 1);
+    });
   });
 });

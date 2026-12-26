@@ -140,6 +140,21 @@ export class LocationService {
   }
 
   /**
+   * From now on, the pings of the rider are published to this order. Never throws, because the order
+   * is already assigned.
+   */
+  async addCarried(riderId: string, orderId: string): Promise<void> {
+    try {
+      await this.redis.sadd(carriedOrders(riderId), orderId);
+    } catch (error) {
+      this.logger.warn(
+        { err: error, rider_id: riderId, order_id: orderId },
+        'location.carried_failed',
+      );
+    }
+  }
+
+  /**
    * Looks at the `count` riders who are nearest to the place, and returns those who are online.
    * Throws when Redis fails, so that an outage never looks like "no riders".
    */

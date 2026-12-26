@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { OrderDto } from '../orders/orders.dto';
 
-class PickupDto {
+class OfferPickupDto {
   @ApiProperty({ example: 12.97 })
   lat!: number;
 
@@ -11,7 +12,7 @@ class PickupDto {
   restaurant_name!: string;
 }
 
-class DropoffDto {
+class OfferDropoffDto {
   @ApiProperty({ example: 12.98 })
   lat!: number;
 
@@ -34,10 +35,10 @@ export class OfferDto {
   expires_in_seconds!: number;
 
   @ApiProperty()
-  pickup!: PickupDto;
+  pickup!: OfferPickupDto;
 
   @ApiProperty()
-  dropoff!: DropoffDto;
+  dropoff!: OfferDropoffDto;
 
   @ApiProperty({
     type: 'integer',
@@ -50,4 +51,19 @@ export class OfferDto {
 export class OffersResponse {
   @ApiProperty({ type: [OfferDto] })
   offers!: OfferDto[];
+}
+
+/** The answer to an accept (§11.9). */
+export class AcceptedOfferResponse {
+  @ApiProperty({ format: 'uuid' })
+  offer_id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  order_id!: string;
+
+  @ApiProperty({ enum: ['ACCEPTED'] })
+  status!: 'ACCEPTED';
+
+  @ApiProperty({ description: 'The order as it is now.' })
+  order!: OrderDto;
 }
