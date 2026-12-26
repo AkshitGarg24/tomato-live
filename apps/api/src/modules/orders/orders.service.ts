@@ -17,6 +17,12 @@ import { RestaurantsService } from '../restaurants/restaurants.service';
 import { OrderDto, OrdersQuery, OrdersResponse } from './orders.dto';
 import { toOrderDto } from './to-order-dto';
 
+export interface LockedOrder {
+  order: typeof orders.$inferSelect;
+  /** The time of the database after the lock. Every row of the change gets this time. */
+  now: Date;
+}
+
 /** Reads orders, and decides who may see them (§4.3). */
 @Injectable()
 export class OrdersService {
@@ -32,14 +38,34 @@ export class OrdersService {
       this.database,
       async (tx) => {
         const now = await databaseTime(tx);
-        const hasOffer = user.role === 'rider' && (await this.offers.hasOpenOffer(tx, id, user.id));
-        const visible = hasOffer ? undefined : ownOrdersOf(user);
-        const [order] = await load(tx, now, and(eq(orders.id, id), visible));
-        if (!order) throw new AppException('NOT_FOUND', 'Order not found.');
+        const [order] = await load(tx, now, await this.visibleOrder(tx, user, id));
+        if (!order) throw notFound();
         return order;
       },
       ONE_SNAPSHOT,
     );
+  }
+
+  /**
+   * Locks the order until the transaction ends, or returns nothing if it does not exist. Every change
+   * of an order starts here: order, then offer, then rider (§12.4). The time is read in a second
+   * query, because the first one may wait for another change, and this one is later.
+   */
+  async lock(tx: DatabaseOrTransaction, id: string): Promise<LockedOrder | undefined> {
+    const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for('update');
+    return order && { order, now: await databaseTime(tx) };
+  }
+
+  /**
+   * As lock(), but a foreign order gets the same 404 as a missing one (D2). Checked after the lock:
+   * while this request waits, the order can get another rider.
+   */
+  async lockVisible(tx: DatabaseOrTransaction, user: AuthUser, id: string): Promise<LockedOrder> {
+    const locked = await this.lock(tx, id);
+    if (!locked || !(await tx.$count(orders, await this.visibleOrder(tx, user, id)))) {
+      throw notFound();
+    }
+    return locked;
   }
 
   /** An order that surely exists, for the transaction that has just written it. */
@@ -57,6 +83,16 @@ export class OrdersService {
   async listOfRestaurant(user: AuthUser, id: string, query: OrdersQuery): Promise<OrdersResponse> {
     await this.restaurants.findOwn(user, id);
     return this.listWhere(eq(orders.restaurantId, id), query);
+  }
+
+  /** Finds this order only if the user may see it. */
+  private async visibleOrder(
+    tx: DatabaseOrTransaction,
+    user: AuthUser,
+    id: string,
+  ): Promise<SQL | undefined> {
+    const hasOffer = user.role === 'rider' && (await this.offers.hasOpenOffer(tx, id, user.id));
+    return and(eq(orders.id, id), hasOffer ? undefined : ownOrdersOf(user));
   }
 
   /** Newest first. Several orders can have the same time, so the id is part of the position. */
@@ -85,6 +121,10 @@ export class OrdersService {
       ONE_SNAPSHOT,
     );
   }
+}
+
+function notFound(): AppException {
+  return new AppException('NOT_FOUND', 'Order not found.');
 }
 
 /** Without orders that are only offered to a rider. */

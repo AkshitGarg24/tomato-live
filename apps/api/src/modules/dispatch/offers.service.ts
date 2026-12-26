@@ -26,4 +26,12 @@ export class OffersService {
       );
     return open.length > 0;
   }
+
+  /** Withdraws the offer of a cancelled order, if there is one. Afterwards nobody can accept it. */
+  async cancelPending(tx: DatabaseOrTransaction, orderId: string, now: Date): Promise<void> {
+    await tx
+      .update(offers)
+      .set({ status: 'CANCELLED', respondedAt: now })
+      .where(and(eq(offers.orderId, orderId), eq(offers.status, 'PENDING')));
+  }
 }

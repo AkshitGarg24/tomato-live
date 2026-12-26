@@ -976,7 +976,7 @@ Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (a
 
 ### 11.4 `POST /api/orders/:id/status` [fixed]
 
-**Body:** `{ "status": "READY", "reason": "optional, for CANCELLED" }`. Also accepted: `{ "to": "READY" }` and lowercase values. `reason` has at most 200 characters.
+**Body:** `{ "status": "READY", "reason": "optional, for CANCELLED" }`. Also accepted: `{ "to": "READY" }` and lowercase values. If both are sent, `status` wins; `to` is used only when `status` is missing or `null`. `reason` has at most 200 characters.
 
 **Responses:** `200` Order JSON. Errors: `400` (unknown status value), `403`, `404`, `409 INVALID_TRANSITION / PAYMENT_REQUIRED / RIDER_NOT_ASSIGNED / CANCELLATION_NOT_ALLOWED`.
 

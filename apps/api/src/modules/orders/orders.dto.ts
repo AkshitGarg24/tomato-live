@@ -1,12 +1,17 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Expose, Transform } from 'class-transformer';
 import { IsIn, IsOptional } from 'class-validator';
 import { Page, PageQuery } from '../../common/pagination/page';
+import { IsText } from '../../common/validation/is-text.decorator';
 import { dispatchStatus, orderStatus, paymentStatus } from '../../database/schema/orders';
 
 export type OrderStatus = (typeof orderStatus.enumValues)[number];
 
 const ORDER_STATUSES = orderStatus.enumValues;
+const MAX_REASON_LENGTH = 200;
+
+/** Any other value stays as it is, so that validation rejects it. */
+const toUpperCase = (value: unknown) => (typeof value === 'string' ? value.toUpperCase() : value);
 
 export class OrdersQuery extends PageQuery {
   @ApiPropertyOptional({
@@ -14,11 +19,34 @@ export class OrdersQuery extends PageQuery {
     description: 'Only orders with this status. Lowercase is also accepted.',
   })
   @IsOptional()
-  @Transform(({ value }: { value: unknown }) =>
-    typeof value === 'string' ? value.toUpperCase() : value,
-  )
+  @Transform(({ value }: { value: unknown }) => toUpperCase(value))
   @IsIn(ORDER_STATUSES)
   status?: OrderStatus;
+}
+
+export class StatusChangeDto {
+  @ApiProperty({
+    enum: ORDER_STATUSES,
+    example: 'READY',
+    description: 'Lowercase is also accepted, and "to" instead of "status".',
+  })
+  // Without it, the transformation would not run for a body that has only "to".
+  @Expose()
+  @Transform(({ value, obj }: { value: unknown; obj: { to?: unknown } }) =>
+    toUpperCase(value ?? obj.to),
+  )
+  @IsIn(ORDER_STATUSES)
+  status!: OrderStatus;
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    maxLength: MAX_REASON_LENGTH,
+    description:
+      'Only used for CANCELLED. Default: who cancelled, such as "CANCELLED_BY_CUSTOMER".',
+  })
+  @IsText(MAX_REASON_LENGTH)
+  reason: string | null = null;
 }
 
 export class OrderItemDto {

@@ -8,6 +8,7 @@ import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orderItems } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
 import { OrderDto, OrdersResponse } from '../../src/modules/orders/orders.dto';
+import { admin, customer, rider, staffOf } from '../support/callers';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
 import {
@@ -29,15 +30,6 @@ beforeAll(async () => {
 });
 // Also closes the database.
 afterAll(() => testApp.app.close());
-
-const customer = (id: string): AuthUser => ({ id, role: 'customer', restaurantId: null });
-const rider = (id: string): AuthUser => ({ id, role: 'rider', restaurantId: null });
-const staffOf = (restaurantId: string | null): AuthUser => ({
-  id: randomUUID(),
-  role: 'restaurant',
-  restaurantId,
-});
-const admin: AuthUser = { id: randomUUID(), role: 'admin', restaurantId: null };
 
 const get = (user: AuthUser, path: string, query: object = {}) =>
   request(testApp.app.getHttpServer())

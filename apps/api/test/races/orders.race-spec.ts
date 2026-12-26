@@ -1,11 +1,20 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import request from 'supertest';
+import type { AuthUser } from '../../src/common/auth/auth-user';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { Database } from '../../src/database/connect-database';
-import { orders } from '../../src/database/schema/orders';
+import { riders } from '../../src/database/schema/actors';
+import { orderEvents, orders } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
-import { OrderDto } from '../../src/modules/orders/orders.dto';
-import { connectTestDatabase, createRestaurant, createUser } from '../integration/setup/test-rows';
+import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
+import {
+  connectTestDatabase,
+  createOrder,
+  createRestaurant,
+  createRider,
+  createUser,
+} from '../integration/setup/test-rows';
+import { admin, customer, rider, staffOf } from '../support/callers';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
 
@@ -73,5 +82,99 @@ it('R2: of two bodies with one key, only one creates an order', async () => {
       }
     });
     expect(responses.filter(isReplay)).toHaveLength(4);
+  }
+});
+
+/**
+ * Requests the statuses at the same time. Checks that every 200 has the requested status, and that
+ * there is one event per change. Returns the status codes and the order afterwards.
+ */
+async function changeTogether(id: string, requests: [AuthUser, OrderStatus][]) {
+  const responses = await Promise.all(
+    requests.map(([user, status]) =>
+      request(testApp.app.getHttpServer())
+        .post(`/api/orders/${id}/status`)
+        .set('Authorization', `Bearer ${testApp.app.get(TokenService).issue(user).token}`)
+        .send({ status }),
+    ),
+  );
+  responses.forEach(({ status, body }, index) => {
+    if (status === 200) expect((body as OrderDto).status).toBe(requests[index]![1]);
+    else expect(status).toBe(409);
+  });
+  const [order] = await database.select().from(orders).where(eq(orders.id, id));
+  const events = await database.$count(
+    orderEvents,
+    and(eq(orderEvents.orderId, id), eq(orderEvents.type, 'STATUS_CHANGED')),
+  );
+  return { codes: responses.map(({ status }) => status), order: order!, events };
+}
+
+// Two orders, so that releasing the rider twice gives a wrong number and not only an error.
+async function createPickedUpOrder() {
+  const { id: riderId } = await createRider(database, { activeOrders: 2 });
+  const { id } = await createOrder(database, { status: 'PICKED_UP', riderId });
+  return { id, riderId };
+}
+
+async function loadOf(riderId: string): Promise<number> {
+  const [row] = await database.select().from(riders).where(eq(riders.id, riderId));
+  return row!.activeOrders;
+}
+
+it('R3: READY against a cancellation by the customer has one winner', async () => {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id, customerId, restaurantId } = await createOrder(database, { status: 'ACCEPTED' });
+    const { codes, order, events } = await changeTogether(id, [
+      [staffOf(restaurantId), 'READY'],
+      [customer(customerId), 'CANCELLED'],
+    ]);
+
+    expect([...codes].sort()).toEqual([200, 409]);
+    expect(order.status).toBe(codes[0] === 200 ? 'READY' : 'CANCELLED');
+    expect(events).toBe(1);
+  }
+});
+
+it('R4: READY against a cancellation by an admin always ends as CANCELLED', async () => {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id, restaurantId } = await createOrder(database, { status: 'ACCEPTED' });
+    const { codes, order, events } = await changeTogether(id, [
+      [staffOf(restaurantId), 'READY'],
+      [admin, 'CANCELLED'],
+    ]);
+
+    expect(codes[1]).toBe(200);
+    expect(order).toMatchObject({ status: 'CANCELLED', dispatchStatus: 'NOT_STARTED' });
+    expect(events).toBe(codes[0] === 200 ? 2 : 1);
+  }
+});
+
+it('R5: DELIVERED 10 times at once releases the rider once', async () => {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id, riderId } = await createPickedUpOrder();
+    const { codes, events } = await changeTogether(
+      id,
+      Array.from({ length: 10 }, () => [rider(riderId), 'DELIVERED']),
+    );
+
+    expect(codes).toEqual(codes.map(() => 200));
+    expect(events).toBe(1);
+    expect(await loadOf(riderId)).toBe(1);
+  }
+});
+
+it('R6: DELIVERED against a cancellation by an admin has one winner', async () => {
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id, riderId } = await createPickedUpOrder();
+    const { codes, order, events } = await changeTogether(id, [
+      [rider(riderId), 'DELIVERED'],
+      [admin, 'CANCELLED'],
+    ]);
+
+    expect([...codes].sort()).toEqual([200, 409]);
+    expect(order.status).toBe(codes[0] === 200 ? 'DELIVERED' : 'CANCELLED');
+    expect(events).toBe(1);
+    expect(await loadOf(riderId)).toBe(1);
   }
 });

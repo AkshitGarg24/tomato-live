@@ -470,7 +470,7 @@ There are no open questions in part 5.
 - [x] **B1** — 4.1, 4.2, 4.3: the parts that every order needs and that work without an endpoint.
 - [x] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
 - [x] **B3** — 4.6: idempotency. Separate because it is high risk.
-- [ ] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
+- [x] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
 - [ ] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
 - [ ] **B6** — 4.10: delivery. Separate because it can fail for reasons outside the code.
 
@@ -546,3 +546,16 @@ There are no open questions in part 5.
 - B2 was pushed to `main` on 2026-12-26 at 10:17, before B3 was finished. Until B3 is pushed, a live server with B2 ignores the key.
 - For B4: `waitForLocks(database, count)` in `test-rows.ts` waits until queries are blocked. New race tests go into `test/races/orders.race-spec.ts`; Jest already runs this folder.
 - For Section 7: the cleanup deletes keys by `created_at`; its age alone does not end a key.
+
+**B4 (2026-12-26)**
+- ✅ 4.7 Transition table as data in `transitions.ts`: `mayRequest()`, `allowedFrom()`, `checkTransition()`. Tests: `transitions.spec.ts` (all 144 combinations against a table written by hand).
+- ✅ 4.8 `POST /api/orders/:id/status` with all side effects in one transaction: `OrderStatusService.change()`, `OrdersService.lock()`, `OffersService.cancelPending()`, `RidersService.release()`. Tests: `order-status.int-spec.ts`, `public-routes.spec.ts`, races R3 to R6 (50 rounds each).
+- Decisions (owner, 2026-12-26): if a body has `status` and `to`, `status` wins; the *change* that part 3 returns to its callers is added in B5, its first user.
+- Deviation: `OrdersService.lockVisible()` next to `lock()`. It checks after the lock who may see the order, because the order can get another rider while the request waits. Test added.
+- Deviation: `public-routes.spec.ts` sends a body to the route whose 403 depends on it, so that the 403 is really tested.
+- Deviation: "ACCEPTED again → 200" uses an order inserted as ACCEPTED. B5 repeats it with `acceptPaid`.
+- Deviation: new file `test/support/callers.ts`, shared by the tests of reading and changing orders.
+- Checked by breaking the code: tests fail without the row lock (with and without `WHERE status`), with the visibility checked before the lock, and with the time read before the lock.
+- Code review: no findings.
+- For B5: `acceptPaid` and `cancelUnpaid` use the private `apply()` of `OrderStatusService`. It must then accept the actor `system` (no id, reason `PAYMENT_TIMEOUT`) and return the *change*; `addOrderEvent()` must return the id of the event. `TRANSITIONS` already contains `system`, but `checkTransition()` takes only roles. `acceptPaid` also sets `payment_status` and writes `PAYMENT_SUCCEEDED`. Repeat "ACCEPTED again → 200" with `acceptPaid`.
+- For Section 7: an order with a rider must never have a PENDING offer, because a rider with an open offer sees the order and could then request PICKED_UP. The accept transaction must keep this rule.

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { eq, sql } from 'drizzle-orm';
 import type { DatabaseOrTransaction } from '../../database/connect-database';
 import { riders } from '../../database/schema/actors';
 
@@ -19,5 +20,16 @@ export class RidersService {
   ): Promise<void> {
     if (ids.length === 0) return;
     await database.insert(riders).values(ids.map((id) => ({ id, capacity })));
+  }
+
+  /**
+   * The rider carries one order less. Postgres refuses a load below 0, which can only come from a bug,
+   * and the whole change is then undone.
+   */
+  async release(tx: DatabaseOrTransaction, id: string): Promise<void> {
+    await tx
+      .update(riders)
+      .set({ activeOrders: sql`${riders.activeOrders} - 1` })
+      .where(eq(riders.id, id));
   }
 }

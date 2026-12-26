@@ -1,0 +1,450 @@
+import { randomUUID } from 'node:crypto';
+import { asc, eq, sql } from 'drizzle-orm';
+import request from 'supertest';
+import type { AuthUser } from '../../src/common/auth/auth-user';
+import { ErrorResponse } from '../../src/common/errors/error-response.dto';
+import { Database } from '../../src/database/connect-database';
+import { riders } from '../../src/database/schema/actors';
+import { offers } from '../../src/database/schema/offers';
+import { orderEvents, orders } from '../../src/database/schema/orders';
+import { TokenService } from '../../src/modules/auth/token.service';
+import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
+import { admin, customer, rider, staffOf } from '../support/callers';
+import { fakeStores } from '../support/fake-stores';
+import { createTestApp, TestApp } from '../support/test-app';
+import {
+  connectTestDatabase,
+  createOrder,
+  createRestaurant,
+  createRider,
+  offerOf,
+  waitForLocks,
+  withOneConnection,
+} from './setup/test-rows';
+
+let testApp: TestApp;
+let database: Database;
+
+beforeAll(async () => {
+  database = await connectTestDatabase();
+  testApp = await createTestApp([], {}, { ...fakeStores(), database });
+});
+// Also closes the database.
+afterAll(() => testApp.app.close());
+
+/** Sends the request at once, also when nobody waits for the response yet. */
+async function send(user: AuthUser, id: string, body?: object) {
+  return request(testApp.app.getHttpServer())
+    .post(`/api/orders/${id}/status`)
+    .set('Authorization', `Bearer ${testApp.app.get(TokenService).issue(user).token}`)
+    .send(body);
+}
+
+async function change(user: AuthUser, id: string, status: OrderStatus, reason?: string) {
+  const response = await send(user, id, { status, reason });
+  expect(response.status).toBe(200);
+  return response.body as OrderDto;
+}
+
+/** Everything that a status change can write. */
+async function readRows(id: string) {
+  const [order] = await database.select().from(orders).where(eq(orders.id, id));
+  return {
+    order: order!,
+    events: await database
+      .select()
+      .from(orderEvents)
+      .where(eq(orderEvents.orderId, id))
+      .orderBy(asc(orderEvents.id)),
+    offers: await database
+      .select()
+      .from(offers)
+      .where(eq(offers.orderId, id))
+      .orderBy(asc(offers.id)),
+    riders: await database
+      .select({ activeOrders: riders.activeOrders })
+      .from(riders)
+      .innerJoin(orders, eq(orders.riderId, riders.id))
+      .where(eq(orders.id, id)),
+  };
+}
+
+/** Checks the error, and that nothing was saved. */
+async function expectRefused(
+  user: AuthUser,
+  id: string,
+  body: object | undefined,
+  status: number,
+  code: string,
+) {
+  const before = await readRows(id);
+  const response = await send(user, id, body);
+  const { error } = response.body as ErrorResponse;
+
+  expect({ status: response.status, code: error.code }).toEqual({ status, code });
+  expect(await readRows(id)).toEqual(before);
+  return error;
+}
+
+async function createAssignedOrder(changes: Parameters<typeof createOrder>[1] = {}) {
+  const { id: riderId } = await createRider(database, { activeOrders: 1 });
+  const order = await createOrder(database, {
+    status: 'READY',
+    paymentStatus: 'SUCCEEDED',
+    dispatchStatus: 'ASSIGNED',
+    riderId,
+    ...changes,
+  });
+  await database.insert(offers).values(offerOf(order.id, riderId, 'ACCEPTED'));
+  return { ...order, riderId };
+}
+
+async function createOfferedOrder() {
+  const { id: riderId } = await createRider(database);
+  const order = await createOrder(database, { status: 'READY', dispatchStatus: 'OFFERED' });
+  await database.insert(offers).values(offerOf(order.id, riderId));
+  return { ...order, riderId };
+}
+
+describe('POST /api/orders/:id/status', () => {
+  it('marks an accepted order as READY', async () => {
+    const { id, restaurantId } = await createOrder(database, { status: 'ACCEPTED' });
+    const staff = staffOf(restaurantId);
+    const response = await change(staff, id, 'READY');
+    const { order, events } = await readRows(id);
+
+    expect(response).toMatchObject({ id, status: 'READY', dispatch_status: 'SEARCHING' });
+    expect(response.timeline).toEqual([
+      { type: 'STATUS_CHANGED', status: 'READY', at: response.updated_at },
+    ]);
+    expect(order).toMatchObject({ status: 'READY', dispatchStatus: 'SEARCHING' });
+    expect(order.readyAt).toEqual(order.updatedAt);
+    expect(events).toMatchObject([
+      {
+        type: 'STATUS_CHANGED',
+        payload: { from: 'ACCEPTED', to: 'READY' },
+        actorType: 'restaurant',
+        actorId: staff.id,
+        createdAt: order.updatedAt,
+      },
+    ]);
+  });
+
+  it.each(['rider', 'admin'] as const)('delivers an order, requested by the %s', async (role) => {
+    const { id, riderId } = await createAssignedOrder();
+    const user = role === 'admin' ? admin : rider(riderId);
+
+    expect(await change(user, id, 'PICKED_UP')).toMatchObject({ status: 'PICKED_UP' });
+    const pickedUp = await readRows(id);
+    expect(pickedUp.order.pickedUpAt).toEqual(pickedUp.order.updatedAt);
+    expect(pickedUp.riders).toEqual([{ activeOrders: 1 }]);
+
+    expect(await change(user, id, 'DELIVERED')).toMatchObject({ status: 'DELIVERED' });
+    const delivered = await readRows(id);
+    expect(delivered.order.deliveredAt).toEqual(delivered.order.updatedAt);
+    expect(delivered.order).toMatchObject({
+      dispatchStatus: 'ASSIGNED',
+      paymentStatus: 'SUCCEEDED',
+    });
+    expect(delivered.riders).toEqual([{ activeOrders: 0 }]);
+    expect(delivered.events).toMatchObject([
+      { payload: { from: 'READY', to: 'PICKED_UP' }, actorType: role, actorId: user.id },
+      { payload: { from: 'PICKED_UP', to: 'DELIVERED' }, actorType: role, actorId: user.id },
+    ]);
+  });
+
+  it('changes nothing when the order already has the status', async () => {
+    const { id, riderId } = await createAssignedOrder({ status: 'PICKED_UP' });
+    const first = await change(rider(riderId), id, 'DELIVERED');
+    const rows = await readRows(id);
+
+    expect(await change(rider(riderId), id, 'DELIVERED')).toEqual(first);
+    expect(await readRows(id)).toEqual(rows);
+  });
+
+  it('refuses ACCEPTED before the payment, and changes nothing after it', async () => {
+    const unpaid = await createOrder(database);
+    const paid = await createOrder(database, { status: 'ACCEPTED', paymentStatus: 'SUCCEEDED' });
+    const body = { status: 'ACCEPTED' };
+
+    for (const user of [staffOf(unpaid.restaurantId), admin]) {
+      const error = await expectRefused(user, unpaid.id, body, 409, 'PAYMENT_REQUIRED');
+      expect(error.details).toEqual({ from: 'PLACED', to: 'ACCEPTED' });
+    }
+    const before = await readRows(paid.id);
+    for (const user of [staffOf(paid.restaurantId), admin]) {
+      expect(await change(user, paid.id, 'ACCEPTED')).toMatchObject({ status: 'ACCEPTED' });
+    }
+    expect(await readRows(paid.id)).toEqual(before);
+  });
+
+  it('refuses an illegal change, and lists the allowed ones', async () => {
+    const { id, customerId } = await createOrder(database);
+
+    const error = await expectRefused(
+      admin,
+      id,
+      { status: 'DELIVERED' },
+      409,
+      'INVALID_TRANSITION',
+    );
+    expect(error).toMatchObject({
+      message: 'Cannot move order from PLACED to DELIVERED.',
+      details: { from: 'PLACED', to: 'DELIVERED', allowed: ['CANCELLED'] },
+    });
+    const body = { status: 'PLACED' };
+    await expectRefused(customer(customerId), id, body, 409, 'INVALID_TRANSITION');
+  });
+
+  it('changes nothing after the end of an order', async () => {
+    const delivered = await createAssignedOrder({ status: 'DELIVERED' });
+    const cancelled = await createAssignedOrder({ status: 'CANCELLED' });
+
+    for (const [{ id }, status] of [
+      [delivered, 'CANCELLED'],
+      [cancelled, 'DELIVERED'],
+    ] as const) {
+      const error = await expectRefused(admin, id, { status }, 409, 'INVALID_TRANSITION');
+      expect(error.details).toMatchObject({ allowed: [] });
+    }
+  });
+
+  it('refuses the pickup while no rider is assigned', async () => {
+    const { id, riderId } = await createOfferedOrder();
+
+    for (const user of [rider(riderId), admin]) {
+      const body = { status: 'PICKED_UP' };
+      const error = await expectRefused(user, id, body, 409, 'RIDER_NOT_ASSIGNED');
+      expect(error.details).toEqual({ from: 'READY', to: 'PICKED_UP' });
+    }
+  });
+
+  it('refuses a role that may never request the status, also for a missing order', async () => {
+    const { id, customerId, riderId, restaurantId } = await createAssignedOrder();
+
+    await expectRefused(customer(customerId), id, { status: 'READY' }, 403, 'FORBIDDEN');
+    await expectRefused(staffOf(restaurantId), id, { status: 'DELIVERED' }, 403, 'FORBIDDEN');
+    await expectRefused(rider(riderId), id, { status: 'CANCELLED' }, 403, 'FORBIDDEN');
+    expect((await send(rider(riderId), randomUUID(), { status: 'READY' })).status).toBe(403);
+  });
+
+  it('gives the 404 of a missing order to everyone who does not see it', async () => {
+    const { id } = await createAssignedOrder();
+    const strangers: [AuthUser, OrderStatus][] = [
+      [customer(randomUUID()), 'CANCELLED'],
+      [staffOf((await createRestaurant(database)).id), 'READY'],
+      [staffOf(null), 'READY'],
+      [rider((await createRider(database)).id), 'PICKED_UP'],
+    ];
+
+    for (const [user, status] of strangers) {
+      const foreign = await expectRefused(user, id, { status }, 404, 'NOT_FOUND');
+      const missing = (await send(user, randomUUID(), { status })).body as ErrorResponse;
+      expect(missing.error).toMatchObject({ code: 'NOT_FOUND', message: foreign.message });
+    }
+    expect((await send(admin, randomUUID(), { status: 'READY' })).status).toBe(404);
+  });
+
+  it('undoes everything when the rider has no order to release', async () => {
+    const { id, riderId } = await createAssignedOrder({ status: 'PICKED_UP' });
+    await database.update(riders).set({ activeOrders: 0 }).where(eq(riders.id, riderId));
+
+    await expectRefused(rider(riderId), id, { status: 'DELIVERED' }, 500, 'INTERNAL_ERROR');
+  });
+});
+
+describe('cancelling', () => {
+  it.each(['PLACED', 'ACCEPTED'] as const)('is open to all three roles while %s', async (from) => {
+    for (const role of ['customer', 'restaurant', 'admin'] as const) {
+      const { id, customerId, restaurantId } = await createOrder(database, { status: from });
+      const user = { customer: customer(customerId), restaurant: staffOf(restaurantId), admin };
+      const response = await change(user[role], id, 'CANCELLED');
+      const { order, events } = await readRows(id);
+      const reason = `CANCELLED_BY_${role.toUpperCase()}`;
+
+      expect(response).toMatchObject({
+        status: 'CANCELLED',
+        payment_status: 'PENDING',
+        cancel_reason: reason,
+        cancelled_by: role,
+      });
+      expect(order.cancelledAt).toEqual(order.updatedAt);
+      expect(events).toMatchObject([
+        { payload: { from, to: 'CANCELLED', reason }, actorType: role, actorId: user[role].id },
+      ]);
+    }
+  });
+
+  it.each(['READY', 'PICKED_UP'] as const)('is only open to an admin once %s', async (status) => {
+    const { id, customerId, restaurantId } = await createAssignedOrder({ status });
+
+    for (const user of [customer(customerId), staffOf(restaurantId)]) {
+      const body = { status: 'CANCELLED' };
+      const error = await expectRefused(user, id, body, 409, 'CANCELLATION_NOT_ALLOWED');
+      expect(error.details).toEqual({ from: status, to: 'CANCELLED' });
+    }
+    expect(await change(admin, id, 'CANCELLED')).toMatchObject({ status: 'CANCELLED' });
+  });
+
+  it('releases the rider, keeps the accepted offer and starts the refund', async () => {
+    const { id, riderId } = await createAssignedOrder();
+    const before = await readRows(id);
+    const response = await change(admin, id, 'CANCELLED');
+    const after = await readRows(id);
+
+    expect(response).toMatchObject({
+      payment_status: 'REFUND_PENDING',
+      dispatch_status: 'ASSIGNED',
+      rider_id: riderId,
+    });
+    expect(after.riders).toEqual([{ activeOrders: 0 }]);
+    expect(after.offers).toEqual(before.offers);
+  });
+
+  it('withdraws a pending offer, also one whose time has passed', async () => {
+    const open = await createOfferedOrder();
+    const expired = await createOfferedOrder();
+    const other = await createOfferedOrder();
+    await database
+      .update(offers)
+      .set({ expiresAt: sql`clock_timestamp()` })
+      .where(eq(offers.orderId, expired.id));
+
+    for (const { id } of [open, expired]) {
+      expect(await change(admin, id, 'CANCELLED')).toMatchObject({
+        dispatch_status: 'NOT_STARTED',
+      });
+      const { order, offers: saved } = await readRows(id);
+      expect(saved).toMatchObject([{ status: 'CANCELLED', respondedAt: order.cancelledAt }]);
+    }
+    expect((await readRows(other.id)).offers).toMatchObject([{ status: 'PENDING' }]);
+  });
+
+  it('saves the given reason, and keeps the first one', async () => {
+    const { id, customerId } = await createOrder(database);
+    const user = customer(customerId);
+
+    const first = await change(user, id, 'CANCELLED', ' Wrong address ');
+    expect(first.cancel_reason).toBe('Wrong address');
+    expect((await readRows(id)).events).toMatchObject([{ payload: { reason: 'Wrong address' } }]);
+    expect(await change(user, id, 'CANCELLED', 'Other')).toEqual(first);
+  });
+
+  it('uses the default for a blank reason', async () => {
+    const { id } = await createOrder(database);
+
+    expect(await change(admin, id, 'CANCELLED', ' ')).toMatchObject({
+      cancel_reason: 'CANCELLED_BY_ADMIN',
+    });
+  });
+});
+
+describe('the body', () => {
+  it.each([
+    { to: 'ready' },
+    { status: 'Ready', reason: 'Not used' },
+    { status: null, to: 'READY' },
+    { status: 'READY', to: 'CANCELLED' },
+  ])('%j requests READY', async (body) => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const response = await send(admin, id, body);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ status: 'READY', cancel_reason: null });
+    expect((await readRows(id)).events[0]!.payload).toEqual({ from: 'ACCEPTED', to: 'READY' });
+  });
+
+  it.each([
+    ['status', undefined],
+    ['status', {}],
+    ['status', { status: 'COOKING' }],
+    ['status', { status: 5 }],
+    ['status', { to: ['READY'] }],
+    ['status', { status: 'COOKING', to: 'READY' }],
+    ['reason', { status: 'CANCELLED', reason: 'x'.repeat(201) }],
+    ['reason', { status: 'CANCELLED', reason: '\ud800' }],
+    ['reason', { status: 'CANCELLED', reason: 5 }],
+  ])('is refused because of its %s: %j', async (field, body) => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const error = await expectRefused(admin, id, body, 400, 'VALIDATION_FAILED');
+
+    const { fields } = error.details as { fields: { field: string }[] };
+    expect(new Set(fields.map((problem) => problem.field))).toEqual(new Set([field]));
+  });
+
+  it('is refused if it is a list', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+
+    await expectRefused(admin, id, [], 400, 'VALIDATION_FAILED');
+    await expectRefused(admin, id, [{ status: 'READY' }], 400, 'VALIDATION_FAILED');
+  });
+
+  it('is not read for a malformed id', async () => {
+    const response = await send(admin, 'abc', { status: 'READY' });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({ error: { details: { fields: [{ field: 'id' }] } } });
+  });
+});
+
+describe('a request that waits for another change of the order', () => {
+  /** Sends the request while the order is locked, then saves the changes and ends the lock. */
+  async function sendDuring(user: AuthUser, id: string, status: OrderStatus, changes: string[]) {
+    const client = await database.$client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [id]);
+      const response = send(user, id, { status });
+      await waitForLocks(database, 1);
+      for (const statement of changes) await client.query(statement, [id]);
+      await client.query('COMMIT');
+      return await response;
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  }
+
+  it('saves a later time than that change', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const response = await sendDuring(admin, id, 'CANCELLED', [
+      `UPDATE orders SET status = 'READY', ready_at = clock_timestamp() WHERE id = $1`,
+    ]);
+    const { order } = await readRows(id);
+
+    expect(response.status).toBe(200);
+    expect(order.cancelledAt!.getTime()).toBeGreaterThanOrEqual(order.readyAt!.getTime());
+  });
+
+  it('does not see the order any more if it went to another rider', async () => {
+    const { id, riderId } = await createOfferedOrder();
+    const { id: otherId } = await createRider(database, { activeOrders: 1 });
+    const response = await sendDuring(rider(riderId), id, 'PICKED_UP', [
+      `UPDATE offers SET status = 'DECLINED' WHERE order_id = $1`,
+      `UPDATE orders SET rider_id = '${otherId}' WHERE id = $1`,
+    ]);
+
+    expect(response.status).toBe(404);
+    expect((await readRows(id)).order.status).toBe('READY');
+  });
+});
+
+describe('with only one free connection', () => {
+  it('checks the offer of a rider', async () => {
+    const { id, riderId } = await createOfferedOrder();
+    const response = await withOneConnection(database, () =>
+      send(rider(riderId), id, { status: 'PICKED_UP' }),
+    );
+
+    expect(response.status).toBe(409);
+  });
+
+  it('cancels with all side effects', async () => {
+    const { id } = await createAssignedOrder();
+    const response = await withOneConnection(database, () =>
+      send(admin, id, { status: 'CANCELLED' }),
+    );
+
+    expect(response.status).toBe(200);
+  });
+});

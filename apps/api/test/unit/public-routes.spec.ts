@@ -15,6 +15,11 @@ const PUBLIC_ROUTES = [
   'POST /api/eval/actors',
 ];
 
+// Routes that refuse a role only for some bodies, each with a body that some roles may not send.
+const REFUSED_BODIES: Record<string, object> = {
+  'POST /api/orders/{id}/status': { status: 'READY' },
+};
+
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
 interface Operation {
@@ -58,16 +63,17 @@ describe('routes in the API documentation', () => {
   afterAll(() => testApp.app.close());
 
   const http = () => request(testApp.app.getHttpServer());
-  async function statusOf({ method, path }: Route, token?: string): Promise<number> {
+  async function statusOf({ method, path }: Route, token?: string, body?: object): Promise<number> {
     const response = await http()
       [method](path.replace(/{\w+}/g, randomUUID()))
-      .set(token ? { Authorization: `Bearer ${token}` } : {});
+      .set(token ? { Authorization: `Bearer ${token}` } : {})
+      .send(body);
     return response.status;
   }
   const documenting = (status: string) =>
     namesOf(routes.filter(({ statuses }) => statuses.includes(status)));
-  const namesOf = (list: Route[]) =>
-    list.map(({ method, path }) => `${method.toUpperCase()} ${path}`).sort();
+  const nameOf = ({ method, path }: Route) => `${method.toUpperCase()} ${path}`;
+  const namesOf = (list: Route[]) => list.map(nameOf).sort();
 
   // The token is checked before the input and before any store is used, so an open route is
   // recognised by any other answer, such as 400 for the missing body.
@@ -95,7 +101,7 @@ describe('routes in the API documentation', () => {
     expect(documenting('400')).toEqual(namesOf(routes.filter(({ hasInput }) => hasInput)));
   });
 
-  // The role is checked before the input and before any store is used. An allowed role gets another
+  // The role is checked before the input, except for REFUSED_BODIES, and before any store is used. An allowed role gets another
   // error here, because the stores are fake.
   it('document the 403 exactly when they refuse a role', async () => {
     const tokens = userRole.enumValues.map(
@@ -103,7 +109,9 @@ describe('routes in the API documentation', () => {
     );
     const refusing: Route[] = [];
     for (const route of routes.filter(({ hasPadlock }) => hasPadlock)) {
-      const statuses = await Promise.all(tokens.map((token) => statusOf(route, token)));
+      const statuses = await Promise.all(
+        tokens.map((token) => statusOf(route, token, REFUSED_BODIES[nameOf(route)])),
+      );
       if (statuses.includes(403)) refusing.push(route);
     }
 

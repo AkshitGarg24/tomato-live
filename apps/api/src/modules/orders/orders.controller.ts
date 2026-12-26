@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, Res } from '@nestjs/common';
 import {
   ApiBody,
   ApiCreatedResponse,
@@ -22,7 +22,8 @@ import { CreateOrderService } from './create-order.service';
 import { REPLAYED_HEADER } from './idempotency';
 import { IdempotencyKey, KEY_HEADER, MAX_KEY_LENGTH } from './idempotency-key.decorator';
 import { NewOrderDto, parseNewOrder } from './new-order.dto';
-import { OrderDto, OrdersQuery, OrdersResponse } from './orders.dto';
+import { OrderStatusService } from './order-status.service';
+import { OrderDto, OrdersQuery, OrdersResponse, StatusChangeDto } from './orders.dto';
 import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
@@ -32,6 +33,7 @@ export class OrdersController {
   constructor(
     private readonly orders: OrdersService,
     private readonly createOrder: CreateOrderService,
+    private readonly orderStatus: OrderStatusService,
   ) {}
 
   @Post()
@@ -104,5 +106,52 @@ export class OrdersController {
   })
   get(@CurrentUser() user: AuthUser, @IdParam() id: string): Promise<OrderDto> {
     return this.orders.getVisible(user, id);
+  }
+
+  @Post(':id/status')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Change the status of an order',
+    description:
+      'READY: restaurant. PICKED_UP, DELIVERED: assigned rider. CANCELLED: customer and restaurant ' +
+      'until the order is READY. An admin may do all of these, and cancel until the order is ' +
+      'DELIVERED. ACCEPTED is set by the payment. Requesting the current status changes nothing.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: OrderDto })
+  @ApiInvalidInput('reason', 'must be shorter than or equal to 200 characters')
+  // Not @Roles(): which roles are refused depends on the requested status.
+  @ApiErrorResponse('FORBIDDEN', 'Your role may never request this status.', {
+    message: 'Your role is not allowed to request this status.',
+  })
+  @ApiErrorResponse('NOT_FOUND', 'The order does not exist or is not visible to you.', {
+    message: 'Order not found.',
+  })
+  // The first of these four is the example in the documentation.
+  @ApiErrorResponse('INVALID_TRANSITION', '"details.allowed" lists what you can request now.', {
+    message: 'Cannot move order from PLACED to DELIVERED.',
+    details: { from: 'PLACED', to: 'DELIVERED', allowed: ['CANCELLED'] },
+  })
+  @ApiErrorResponse('PAYMENT_REQUIRED', 'ACCEPTED was requested before the payment.', {
+    message: 'The order is accepted when its payment succeeds.',
+    details: { from: 'PLACED', to: 'ACCEPTED' },
+  })
+  @ApiErrorResponse('RIDER_NOT_ASSIGNED', 'PICKED_UP was requested before a rider accepted.', {
+    message: 'No rider is assigned to this order yet.',
+    details: { from: 'READY', to: 'PICKED_UP' },
+  })
+  @ApiErrorResponse('CANCELLATION_NOT_ALLOWED', 'It is too late for your role to cancel.', {
+    message: 'You cannot cancel an order that is READY.',
+    details: { from: 'READY', to: 'CANCELLED' },
+  })
+  @ApiErrorResponse('SERVICE_UNAVAILABLE', 'The database is busy. Nothing was saved.', {
+    message: 'The database is busy or not reachable. Nothing was saved, so you can try again.',
+  })
+  changeStatus(
+    @CurrentUser() user: AuthUser,
+    @IdParam() id: string,
+    @Body() body: StatusChangeDto,
+  ): Promise<OrderDto> {
+    return this.orderStatus.change(user, id, body);
   }
 }
