@@ -1,5 +1,6 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
 import { Request, Response } from 'express';
+import { isDatabaseUnavailable } from '../../database/unavailable';
 import { AppException } from '../errors/app.exception';
 import { ErrorCode } from '../errors/error-codes';
 import { ErrorResponse } from '../errors/error-response.dto';
@@ -54,6 +55,12 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
 function toAppException(exception: unknown, req: Request): AppException {
   if (exception instanceof AppException) return exception;
+  if (isDatabaseUnavailable(exception)) {
+    return new AppException(
+      'SERVICE_UNAVAILABLE',
+      'The database is busy or not reachable. Nothing was saved, so you can try again.',
+    );
+  }
 
   const status = clientErrorStatus(exception);
   if (status === undefined) {

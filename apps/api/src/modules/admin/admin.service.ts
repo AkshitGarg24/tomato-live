@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DATABASE, type Database } from '../../database/connect-database';
+import { inTransaction } from '../../database/transaction';
 import { UserDto } from '../auth/auth.dto';
 import { AuthService, toUserDto } from '../auth/auth.service';
 import { PasswordService } from '../auth/password.service';
@@ -23,7 +24,7 @@ export class AdminService {
     // Before the transaction: hashing is slow, and would keep a database connection busy.
     const passwordHash = await this.passwords.hash(body.password);
 
-    return this.database.transaction(async (tx) => {
+    return inTransaction(this.database, async (tx) => {
       const user = await this.auth.createUser(tx, { email, passwordHash, name, role });
       if (role === 'restaurant') {
         // Validation has checked that the restaurant is there.

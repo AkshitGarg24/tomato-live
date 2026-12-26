@@ -12,6 +12,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { menuItems, restaurants, riders, users } from './actors';
@@ -98,6 +99,9 @@ export const orders = pgTable(
     index('orders_status').on(table.status),
     // Drizzle writes NULLS LAST by default. Postgres cannot use that for ORDER BY created_at DESC.
     index('orders_customer_newest').on(table.customerId, table.createdAt.desc().nullsFirst()),
+    index('orders_restaurant_newest').on(table.restaurantId, table.createdAt.desc().nullsFirst()),
+    index('orders_rider_newest').on(table.riderId, table.createdAt.desc().nullsFirst()),
+    index('orders_newest').on(table.createdAt.desc().nullsFirst()),
     index('orders_restaurant_status').on(table.restaurantId, table.status),
     index('orders_active_per_rider')
       .on(table.riderId)
@@ -125,11 +129,15 @@ export const orderItems = pgTable(
     name: text('name').notNull(),
     unitPricePaise: integer('unit_price_paise').notNull(),
     quantity: integer('quantity').notNull(),
+    // The line number within the order, from 1. Rows have no order of their own.
+    position: integer('position').notNull(),
   },
   (table) => [
     check('order_items_price_positive', sql`${table.unitPricePaise} > 0`),
     check('order_items_quantity_positive', sql`${table.quantity} > 0`),
-    index('order_items_order').on(table.orderId),
+    check('order_items_position_positive', sql`${table.position} > 0`),
+    // Also the index for reading the lines of an order.
+    unique('order_items_order_position').on(table.orderId, table.position),
   ],
 );
 

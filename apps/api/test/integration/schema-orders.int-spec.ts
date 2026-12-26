@@ -8,6 +8,7 @@ import {
   createOrder,
   createRider,
   createUser,
+  expectMissing,
   expectRejected,
 } from './setup/test-rows';
 
@@ -66,28 +67,52 @@ describe('orders', () => {
     await expectRejected(order, 'orders_rider_id_riders_id_fk');
   });
 
-  it("can read a customer's newest orders from the index without sorting", async () => {
+  it.each([
+    { list: 'a customer', index: 'orders_customer_newest', owner: sql`customer_id = ` },
+    { list: 'a restaurant', index: 'orders_restaurant_newest', owner: sql`restaurant_id = ` },
+    { list: 'a rider', index: 'orders_rider_newest', owner: sql`rider_id = ` },
+    { list: 'an admin', index: 'orders_newest', owner: undefined },
+  ])('can read the newest orders of $list from an index without sorting', async (list) => {
+    const condition = list.owner ? sql`WHERE ${list.owner}${randomUUID()}` : sql``;
     const { rows } = await database.transaction(async (tx) => {
       // Postgres reads a small table completely unless this is off.
       await tx.execute(sql`SET LOCAL enable_seqscan = off`);
       await tx.execute(sql`SET LOCAL enable_bitmapscan = off`);
       return tx.execute(sql`
-        EXPLAIN SELECT * FROM orders WHERE customer_id = ${randomUUID()}
-        ORDER BY created_at DESC LIMIT 20`);
+        EXPLAIN SELECT * FROM orders ${condition} ORDER BY created_at DESC LIMIT 20`);
     });
     const plan = JSON.stringify(rows);
 
-    expect(plan).toContain('orders_customer_newest');
+    expect(plan).toContain(list.index);
     expect(plan).not.toContain('Sort');
   });
 });
 
 describe('order_items', () => {
   const addItem = async (changes: Partial<typeof orderItems.$inferInsert> = {}) => {
-    const { id: orderId } = await createOrder(database);
-    const values = { orderId, name: 'Dosa', unitPricePaise: 1, quantity: 1, ...changes };
-    return database.insert(orderItems).values(values).returning();
+    const orderId = changes.orderId ?? (await createOrder(database)).id;
+    const values = { orderId, name: 'Dosa', unitPricePaise: 1, quantity: 1, position: 1 };
+    return database
+      .insert(orderItems)
+      .values({ ...values, ...changes })
+      .returning();
   };
+
+  it('rejects an item without a line number', async () => {
+    await expectMissing(addItem({ position: sql`NULL` as unknown as number }), 'position');
+  });
+
+  it('rejects a line number of 0', async () => {
+    await expectRejected(addItem({ position: 0 }), 'order_items_position_positive');
+  });
+
+  it('rejects the same line number twice in one order', async () => {
+    const { id: orderId } = await createOrder(database);
+    await addItem({ orderId, position: 1 });
+    await addItem({ orderId, position: 2 });
+
+    await expectRejected(addItem({ orderId, position: 2 }), 'order_items_order_position');
+  });
 
   it('accepts an item that is not on the menu', async () => {
     expect(await addItem()).toMatchObject([{ menuItemId: null }]);

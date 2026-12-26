@@ -43,27 +43,23 @@ describe('connectDatabase', () => {
   it('undoes a transaction whose query takes too long', async () => {
     const database = await connectDatabase(DATABASE_URL, memoryLogger().logger);
     await database.execute(sql`CREATE TABLE timeout_test (id int PRIMARY KEY, value text)`);
-    await database.execute(sql`INSERT INTO timeout_test VALUES (1, 'old'), (2, 'old')`);
-    const locker = await database.$client.connect();
-    await locker.query('BEGIN; SELECT * FROM timeout_test WHERE id = 2 FOR UPDATE');
+    await database.execute(sql`INSERT INTO timeout_test VALUES (1, 'old')`);
 
-    const blocked = database.transaction(async (tx) => {
-      await tx.execute(sql`UPDATE timeout_test SET value = 'new' WHERE id = 1`);
-      await tx.execute(sql`UPDATE timeout_test SET value = 'new' WHERE id = 2`);
+    const slow = database.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE timeout_test SET value = 'new'`);
+      await tx.execute(sql`SELECT pg_sleep(20)`);
     });
-    await expect(blocked).rejects.toMatchObject({
+    await expect(slow).rejects.toMatchObject({
       cause: { message: 'canceling statement due to statement timeout' },
     });
 
     // This transaction uses the same connection. It must not save the changes of the failed one.
     await database.transaction((tx) => tx.execute(sql`SELECT 1`));
-    await locker.query('COMMIT');
-    locker.release();
-    const { rows } = await database.execute(sql`SELECT value FROM timeout_test ORDER BY id`);
+    const { rows } = await database.execute(sql`SELECT value FROM timeout_test`);
     await database.execute(sql`DROP TABLE timeout_test`);
     await database.$client.end();
 
-    expect(rows).toEqual([{ value: 'old' }, { value: 'old' }]);
+    expect(rows).toEqual([{ value: 'old' }]);
   });
 });
 

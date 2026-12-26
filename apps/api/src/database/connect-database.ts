@@ -16,6 +16,9 @@ export type DatabaseOrTransaction = PgDatabase<NodePgQueryResultHKT>;
 
 const MAX_CONNECTIONS = 10;
 const CONNECT_TIMEOUT_MS = 5_000;
+// How long a query waits for a row that another transaction has locked. Shorter than the limit below,
+// so that the client learns that it can try again (503).
+const LOCK_TIMEOUT_MS = 5_000;
 // Postgres cancels a slow query itself, so that its transaction can be rolled back.
 const STATEMENT_TIMEOUT_MS = 8_000;
 // Only for a Postgres that does not answer at all. It must be the longer limit: Node stops waiting,
@@ -28,6 +31,7 @@ export async function connectDatabase(url: string, logger: Logger): Promise<Data
     connectionString: url,
     max: MAX_CONNECTIONS,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    lock_timeout: LOCK_TIMEOUT_MS,
     statement_timeout: STATEMENT_TIMEOUT_MS,
     query_timeout: QUERY_TIMEOUT_MS,
   });

@@ -36,6 +36,13 @@
       "when": 1798216379498,
       "tag": "0004_lowercase_emails",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798258928348,
+      "tag": "0005_order_lists",
+      "breakpoints": true
     }
   ]
 }

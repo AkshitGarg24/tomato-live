@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Role } from '../../common/auth/auth-user';
 import { Position } from '../../common/earth';
 import { DATABASE, type Database } from '../../database/connect-database';
+import { inTransaction } from '../../database/transaction';
 import { AuthService } from '../auth/auth.service';
 import { TokenService } from '../auth/token.service';
 import { LocationService } from '../location/location.service';
@@ -52,7 +53,7 @@ export class EvalService {
       WORK_RADIUS_KM,
     ).map((owner) => ({ ...owner, id: randomUUID(), ownerUserId: owner.id }));
 
-    await this.database.transaction(async (tx) => {
+    await inTransaction(this.database, async (tx) => {
       await this.auth.createEvalUsers(tx, [
         ...riders.map(({ id, name, role }) => ({ id, name, role })),
         ...restaurants.map(({ ownerUserId, name, role }) => ({ id: ownerUserId, name, role })),
