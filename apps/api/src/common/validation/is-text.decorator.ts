@@ -24,10 +24,13 @@ export function IsStorable(): PropertyDecorator {
     name: 'isStorable',
     validator: {
       // Other values are the task of @IsString().
-      validate: (value: unknown) =>
-        typeof value !== 'string' || !(value.includes('\0') || /\p{Surrogate}/u.test(value)),
+      validate: (value: unknown) => typeof value !== 'string' || isStorable(value),
       defaultMessage: () =>
         '$property must not contain a zero character or half of a Unicode character',
     },
   });
+}
+
+export function isStorable(text: string): boolean {
+  return !(text.includes('\0') || /\p{Surrogate}/u.test(text));
 }

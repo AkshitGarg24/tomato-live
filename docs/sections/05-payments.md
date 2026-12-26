@@ -279,7 +279,9 @@ It prints every status and body, and exits with 1 if an answer differs from the 
 | `data.amount` | A JSON number. Missing, `null` or a number as text → 400, as in the other endpoints. Rounded to paise, it must be from 1 to 2,147,483,647, otherwise 400. Every amount in between is accepted, and flagged if it differs |
 | Unknown fields | Accepted, and kept in `payments.raw` |
 | A zero character or half of a Unicode pair in any text or key of a `payment.succeeded` | 400. Postgres refuses both in `jsonb`, and the request would fail with a 500 |
-| More than 32 levels of objects and lists in a `payment.succeeded` | 400. The validation library fails with a 500 at about 5,000 levels. The check runs before it and is a loop, not a recursive function |
+| More than 32 levels of objects and lists in a `payment.succeeded` | 400. The event itself is level 1. The check is a loop, not a recursive function, and runs after the validation |
+| An object or a list as `id`, `type`, `data.order_id` or `data.amount`, for every type | 400. It is replaced by `null` before the validation, because the validation library fails with a 500 at about 5,000 levels |
+| Names in the error | Our four fields are named exactly. For broken characters or too many levels in any other field, the message says what is wrong, without `details.fields` |
 
 A `400` stores nothing. The provider can send the corrected event with the same id.
 
@@ -461,7 +463,7 @@ There are no open questions in part 5.
 
 ## Batches
 
-- [ ] **B1** — 5.1, 5.2: the parts without a database or an endpoint.
+- [x] **B1** — 5.1, 5.2: the parts without a database or an endpoint.
 - [ ] **B2** — 5.3, 5.4, 5.5: the complete webhook. The high-risk task 5.4 is not separate, because an endpoint that handles only some cases must not go live, and the contract test proves the result before the push.
 - [ ] **B3** — 5.6, 5.7: both ways to send a webhook without a real provider. Both use `sign()`, and both need the finished webhook.
 - [ ] **B4** — 5.8: delivery. Separate because it can fail for reasons outside the code.
@@ -482,6 +484,17 @@ Every batch can be pushed when it is closed.
 ## Notes and review findings
 
 (One line per completed task and per review finding accepted / rejected, with date.)
+
+**B1 (2026-12-26)** — report: `docs/reviews/section-05/B1-code-review.md`
+
+- 5.1 done: `sign()` and `verify()` in `signature.ts`. Tests: `signature.spec.ts`, with examples calculated by `openssl`.
+- 5.2 done: `readEvent()` in `webhook-event.ts`, request classes in `webhook.dto.ts`. Tests: `webhook-event.spec.ts`. `isFields()` and `toFields()` moved from `new-order.dto.ts` to `common/fields.ts`; `isStorable()` is now a function of its own.
+- Decisions (owner, 2026-12-26): the event itself is level 1 of 32; an error in a field that we do not know has a message, but no `details.fields`.
+- Finding 1 (invisible byte order mark in a test): accepted, now written as `\ufeff`.
+- Finding 2 (the level check runs after the validation): accepted, part 4 corrected.
+- Finding 3 (Node warning when `signature.ts` runs directly): accepted for B3, no change in B1.
+- For B2: `readEvent()` is asynchronous and returns the amount in rupees (`toPaise()` for the column). The response classes of `webhook.dto.ts` are still missing. `verify()` needs the time in whole seconds.
+- For B3 (5.7): hide the Node warning with `--disable-warning=MODULE_TYPELESS_PACKAGE_JSON`, as `npm run check:migrations` does. Do not add `"type": "module"` to `apps/api/package.json`.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-05/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief or a decision of §26.
 

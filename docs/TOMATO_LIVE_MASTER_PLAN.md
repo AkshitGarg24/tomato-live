@@ -840,7 +840,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 
 | Code | HTTP | Meaning |
 |---|---|---|
-| `VALIDATION_FAILED` | 400 | Body, query or params invalid, including a body that is not valid JSON (then `details` has no `fields`) |
+| `VALIDATION_FAILED` | 400 | Body, query or params invalid, including a body that is not valid JSON, or a webhook with broken characters or too many levels in a field that we do not know (then `details` has no `fields`) |
 | `INVALID_SIGNATURE` | 400 | Webhook signature missing, malformed or wrong 🟡 D8 |
 | `SIGNATURE_EXPIRED` | 400 | Webhook timestamp outside ±300 s 🟡 D8 |
 | `UNAUTHENTICATED` | 401 | No / invalid token; login with a wrong password or an unknown email (same answer for both) |

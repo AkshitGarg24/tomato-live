@@ -12,6 +12,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { Fields, isFields, toFields } from '../../common/fields';
 import { createValidationPipe } from '../../common/pipes/validation.pipe';
 import { IsLat, IsLng } from '../../common/validation/is-coordinate.decorator';
 import { IsName, MAX_NAME_LENGTH } from '../../common/validation/is-name.decorator';
@@ -161,8 +162,6 @@ export async function parseNewOrder(body: unknown): Promise<NewOrderDto> {
   return order as NewOrderDto;
 }
 
-type Fields = Record<string, unknown>;
-
 function toCanonical(body: unknown): Fields {
   const fields = toFields(body);
   const total = [fields.total, fields.amount].find((value) => !isAbsent(value));
@@ -240,13 +239,4 @@ function isAbsent(value: unknown): boolean {
 
 function isBlank(value: unknown): boolean {
   return isNil(value) || (typeof value === 'string' && value.trim() === '');
-}
-
-function isFields(value: unknown): value is Fields {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Anything that is not an object has no fields, so validation reports the missing ones. */
-function toFields(value: unknown): Fields {
-  return isFields(value) ? value : {};
 }
