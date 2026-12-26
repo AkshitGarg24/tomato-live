@@ -266,7 +266,7 @@ flowchart LR
             DSP[Dispatch processor]
             MATCH[Rider-available matcher]
             EXP[Offer expiry processor]
-            SWP[Sweepers: offline riders, expired offers, stuck orders, unpaid orders]
+            SWP[Sweepers: offline riders, expired offers, stuck orders, order time limits, housekeeping]
         end
     end
 
@@ -362,7 +362,7 @@ sequenceDiagram
 
 1. Every important change writes an `order_events` row **in the same transaction** as the change. This table is the order's permanent timeline and the source for replaying missed tracking events.
 2. **After the transaction commits**, the same code publishes the event on Redis pub/sub and, where needed, enqueues a job (for example dispatch after READY).
-3. If the process crashes between step 1 and step 2, the change is still saved; only the notification is missed. Sweepers detect the stuck state (for example a READY order with no offer and no rider) and enqueue the job again **within 10 seconds**. A customer who missed a live message receives the current state from the snapshot on reconnect.
+3. If the process crashes between step 1 and step 2, the change is still saved; only the notification is missed. Sweepers detect the stuck state (for example a READY order with no offer and no rider) and enqueue the job again **within 10 seconds** (60 seconds for an order that is READY for 2 minutes or longer). If a worker crashes in the middle of a job, another one takes the job over within about 15 seconds. A customer who missed a live message receives the current state from the snapshot on reconnect.
 
 This trades a rare 10-second delay after a crash for a much simpler design than a fully guaranteed delivery pipeline. 🟡 D31
 
@@ -374,16 +374,18 @@ Each module owns its tables. **Other modules change those tables only by calling
 |---|---|---|
 | `auth` | users, JWT, guards | — (reads `restaurants` to put `restaurant_id` in the token) |
 | `restaurants` | restaurants, menu_items | auth |
-| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`) |
+| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`), location (the orders that a rider carries), `queue/jobs.service` |
 | `payments` | payments, webhook_events, signature check, mock provider | orders (and the guard of `eval` that checks eval mode) |
-| `location` | Redis GEO, last-seen, offline sweeper | — |
+| `location` | Redis GEO, last-seen, carried orders, offline sweeper | `queue/jobs.service` |
 | `riders` | riders (capacity, load) | location |
-| `dispatch` | offers, dispatch logic, queue processors, all sweepers except the offline sweeper | orders, riders, location |
+| `dispatch` | offers, dispatch logic, queue processors, all sweepers except the offline sweeper | orders, riders, location, `queue/jobs.service` |
 | `tracking` | SSE gateway, ETA | orders, location |
 | `support` | support_interactions, AI tool calls, delay classifier | orders, location |
 | `admin` | stats, audit, creating users | all (read only, except creating users through `auth`, `restaurants` and `riders`) |
 | `eval` | test hooks (always loaded; a guard answers `EVAL_DISABLED` unless `EVAL_HOOKS_ENABLED=true`) | auth, restaurants, riders, location |
 | `common` | error format, validation, logging, request id, config, DB and Redis providers | — |
+
+`queue/jobs.service` adds all dispatch, matcher and expiry jobs. It calls no module, so `orders` and `location` can start dispatch without calling `dispatch`.
 
 ---
 
@@ -442,7 +444,7 @@ tomato-live/
 │   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation, small shared helpers (money, distance, fields)
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
 │   │   │   ├── redis/               # redis clients (commands, subscriber), channel names
-│   │   │   ├── queue/               # BullMQ connection and the base of all repeating jobs
+│   │   │   ├── queue/               # BullMQ connection, the service that adds jobs, the bases of processors and repeating jobs
 │   │   │   ├── modules/
 │   │   │   │   ├── auth/  restaurants/  orders/  payments/  location/  riders/
 │   │   │   │   ├── dispatch/        # dispatch.service, processors/, sweepers/
@@ -608,7 +610,7 @@ UNIQUE `(order_id, position)`, which is also the index for reading the lines of 
 |---|---|---|
 | id | bigserial PK | monotonic; also the SSE event id for status-type events |
 | order_id | uuid FK | indexed `(order_id, id)` |
-| type | text | `ORDER_PLACED, PAYMENT_SUCCEEDED, STATUS_CHANGED, OFFER_CREATED, OFFER_EXPIRED, OFFER_DECLINED, RIDER_ASSIGNED, …` |
+| type | text | `ORDER_PLACED, PAYMENT_SUCCEEDED, STATUS_CHANGED, OFFER_CREATED, OFFER_EXPIRED, OFFER_DECLINED, DISPATCH_NO_RIDER, RIDER_ASSIGNED, PAYMENT_REFUNDED, …` |
 | payload | jsonb | |
 | actor_type, actor_id | text | who caused it; `actor_type` CHECK: `customer`, `restaurant`, `rider`, `admin`, `system` |
 | created_at | timestamptz | |
@@ -711,7 +713,7 @@ stateDiagram-v2
     PICKED_UP --> DELIVERED: assigned rider hands over
     PLACED --> CANCELLED: customer / restaurant / admin / system (unpaid 15 min)
     ACCEPTED --> CANCELLED: customer / restaurant / admin
-    READY --> CANCELLED: admin
+    READY --> CANCELLED: admin / system (no rider for 30 min)
     PICKED_UP --> CANCELLED: admin
     DELIVERED --> [*]
     CANCELLED --> [*]
@@ -737,7 +739,7 @@ This satisfies "only accept the order after payment succeeds" whether the harnes
 | PICKED_UP | DELIVERED | assigned rider, admin | — | `delivered_at`, rider `active_orders − 1`, event; after commit: trigger the rider-available matcher |
 | PLACED | CANCELLED | customer (own), restaurant (own), admin, system | reason (default given) | if paid → `REFUND_PENDING` |
 | ACCEPTED | CANCELLED | customer (own), restaurant (own), admin | reason | refund if paid |
-| READY | CANCELLED | admin | reason | pending offer → CANCELLED; if assigned, rider `active_orders − 1`; refund; `dispatch_status = NOT_STARTED` if no rider was assigned |
+| READY | CANCELLED | admin, system (rule 5) | reason | pending offer → CANCELLED; if assigned, rider `active_orders − 1`; refund; `dispatch_status = NOT_STARTED` if no rider was assigned |
 | PICKED_UP | CANCELLED | admin | reason | rider `active_orders − 1`; refund |
 | DELIVERED, CANCELLED | any | nobody | terminal | `409 INVALID_TRANSITION` |
 
@@ -756,14 +758,16 @@ This satisfies "only accept the order after payment succeeds" whether the harnes
    Requesting `PLACED` is always `409 INVALID_TRANSITION`, also for a PLACED order, because no transition leads to it.
 3. The status change, its `order_events` row and its side effects (rider load, offer cancellation) are in **one transaction**, taking row locks in the global order (§12.4).
 4. **Unpaid timeout:** a sweeper cancels orders still `PLACED` and unpaid after **15 minutes** (`reason: PAYMENT_TIMEOUT`). 🟡 D12
+5. **No rider:** the same sweeper cancels and refunds orders that are READY without a rider for **30 minutes** (`reason: NO_RIDER_AVAILABLE`), also while an offer is open.
 
 ### 9.4 Cancellation rules
 
 - **Customer:** until the order is READY.
 - **Restaurant:** until it marks READY.
 - **Admin:** any time before DELIVERED.
+- **System:** unpaid for 15 minutes, or READY without a rider for 30 minutes (§9.3).
 - **Rider:** cannot cancel an order. A rider can decline an offer or let it expire.
-- Cancelling a paid order sets `REFUND_PENDING`; a sweeper marks it `REFUNDED` (refunds are mocked).
+- Cancelling a paid order sets `REFUND_PENDING`; a sweeper marks it `REFUNDED` and writes the event `PAYMENT_REFUNDED` (refunds are mocked).
 - Cancelling after assignment leaves the rider's offer as ACCEPTED (it is history) and frees the rider's capacity.
 
 ### 9.5 Idempotent order creation (M2) 🟡 D13
@@ -855,8 +859,8 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `PAYMENT_REQUIRED` | 409 | ACCEPTED requested before payment |
 | `RIDER_NOT_ASSIGNED` | 409 | Pickup requested while no rider is assigned |
 | `CANCELLATION_NOT_ALLOWED` | 409 | Cancel outside that role's window |
-| `OFFER_EXPIRED` | 409 | Accept after the 30 s window |
-| `OFFER_NOT_PENDING` | 409 | Offer already declined, cancelled or expired |
+| `OFFER_EXPIRED` | 409 | Accept or decline after the 30 s window, whether the expiry job has run or not |
+| `OFFER_NOT_PENDING` | 409 | Offer already declined or cancelled; for a decline, also already accepted |
 | `ORDER_ALREADY_ASSIGNED` | 409 | Order already has a rider |
 | `RIDER_AT_CAPACITY` | 409 | Rider is full |
 | `DUPLICATE_EVENT` | 409 | Webhook event id already processed 🟡 D9 |
@@ -1037,15 +1041,15 @@ Only pending, unexpired offers. Empty: `{ "offers": [] }`.
 
 | Situation | Response |
 |---|---|
-| 30 s window passed (database time) | `409 OFFER_EXPIRED` |
-| Offer declined, cancelled or already expired | `409 OFFER_NOT_PENDING` |
+| 30 s window passed (database time), whether the expiry job has run or not | `409 OFFER_EXPIRED` |
+| Offer declined or cancelled | `409 OFFER_NOT_PENDING` |
 | Order already has a rider | `409 ORDER_ALREADY_ASSIGNED` |
 | Rider is full | `409 RIDER_AT_CAPACITY` (offer stays PENDING until it expires; the rider can free capacity and retry within the window) |
 | Offer belongs to another rider | `404 NOT_FOUND` |
 | Same rider accepts the same offer again | `200`, same result |
 | Rider currently offline (no ping for 60 s) | **Allowed** — an accept is accepted regardless of online state 🟡 D19 |
 
-Also [ours]: `POST /api/riders/:id/offers/:offerId/decline` → `200`; the offer becomes DECLINED and dispatch moves to the next rider immediately.
+Also [ours]: `POST /api/riders/:id/offers/:offerId/decline` → `200 { "offer_id", "order_id", "status": "DECLINED" }`; the offer becomes DECLINED and dispatch moves to the next rider immediately. Declining again gives the same `200`. Errors: `404`, `409 OFFER_EXPIRED` and `409 OFFER_NOT_PENDING` as for accept; an accepted offer also gets `OFFER_NOT_PENDING`.
 
 ### 11.10 `POST /api/payments/webhook` [fixed]
 
@@ -1143,14 +1147,14 @@ A rider is a candidate for an order when **all** hold:
 1. **Online:** last ping within 60 s (Redis `riders:last_seen`).
 2. **Spare capacity:** `active_orders < capacity` (Postgres).
 3. **No pending offer** right now (Postgres; D5).
-4. **Not in this order's cool-down:** the rider has not declined or let expire *this* order in the last 2 minutes — unless no other candidate exists. 🟡 D6
+4. **Not in this order's cool-down:** the rider has not declined or let expire *this* order in the last 2 minutes — unless no other candidate exists in any ring. Even then not within 10 seconds of their answer, so that a lone rider who declines does not get the same order again at once. 🟡 D6
 5. **Within the search radius** of the restaurant: rings of **2 km, 4 km, 7 km**; nothing beyond 7 km. 🟡 D22
 
 Riders already carrying one order (capacity 2) are candidates, ranked after idle riders at similar distance (score penalty equivalent to 1.5 km). 🟡 D21
 
 ### 12.3 The dispatch job
 
-**Job id** `dispatch-<order_id>`, removed on completion. While such a job is waiting or running, adding another with the same id is ignored, so one order is never dispatched by two jobs at once. (BullMQ does not allow `:` in custom ids, hence `-`.)
+**Deduplication id** `dispatch-<order_id>` (BullMQ `keepLastIfActive`). While such a job is waiting, adding another one is ignored. While it is running, one newer job is kept and starts after it, so that a decline in this moment is not lost. One order is never dispatched by two jobs at once.
 
 ```text
 1. Load the order. Stop if it is not READY, already has a rider, or already has a PENDING offer.
@@ -1158,24 +1162,31 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
      GEOSEARCH geo:riders FROMLONLAT <restaurant> BYRADIUS <r> km ASC COUNT 50 WITHDIST
      Drop riders whose last-seen is older than 60 s.
      One Postgres query keeps riders with spare capacity, no pending offer, not in cool-down.
+     Nobody left, but there may be more riders in this ring → the same ring with 4 × COUNT.
+     Nobody in any ring → riders in cool-down whose answer is at least 10 s old.
 3. Score: distance, plus the busy-rider penalty. Sort ascending.
 4. In ONE transaction:
      SELECT … FROM orders WHERE id = $order FOR UPDATE;   -- lock order first (global lock order)
      re-check: still READY, no rider, no pending offer — else stop
      for each candidate in score order:
          INSERT INTO offers (order_id, rider_id, status, attempt_no, distance_m, created_at, expires_at)
-         VALUES ($order, $rider, 'PENDING', $n, $d, clock_timestamp(), clock_timestamp() + interval '30 seconds')
+         SELECT $order, $rider, 'PENDING', $n, $d, t.now, t.now + interval '30 seconds'
+         FROM (SELECT clock_timestamp() AS now) t
          ON CONFLICT DO NOTHING
          RETURNING id;
          -- no row returned = this rider just got another offer (unique index) → try the next one
          -- ON CONFLICT DO NOTHING does not abort the transaction, unlike a failed plain INSERT
+         SELECT active_orders < capacity FROM riders WHERE id = $rider;
+         -- a new statement, because the INSERT may have waited for an accept of this rider:
+         -- full → DELETE the new offer, try the next one
      first success: dispatch_status = 'OFFERED', dispatch_attempts + 1, OFFER_CREATED event
    COMMIT.
-5. After commit: delayed job expire-<offer_id> at +30 s; publish dispatch event to the order and ops channels.
+   All candidates were taken meanwhile → again from step 2, at most 3 times, then step 6.
+5. After commit: delayed job expire-<offer_id> at +30.2 s (0.2 s for differences between the clocks); publish dispatch event to the order and ops channels.
 6. No candidate in any ring: in the same locked transaction set dispatch_status = 'NO_RIDER_AVAILABLE'
    and, only if it was not already NO_RIDER_AVAILABLE, write a DISPATCH_NO_RIDER event (so sweeper
-   retries don't flood the timeline). The order waits for a rider-available trigger (§12.5); the
-   stuck-order sweeper retries it every 10 s as a fallback.
+   retries don't flood the timeline). If it was already so, no transaction is needed. The order waits for a rider-available trigger (§12.5); the
+   sweepers retry it as a fallback (§12.7).
 ```
 
 `ON CONFLICT DO NOTHING` may briefly wait if another transaction is inserting a conflicting row at the same moment; it then either inserts or skips. It never produces two pending offers for one rider or one order.
@@ -1191,20 +1202,22 @@ This is the answer to "how is double assignment prevented?".
 SELECT order_id FROM offers WHERE id = $offer AND rider_id = $rider;
 
 BEGIN;
-SELECT id FROM orders WHERE id = $order FOR UPDATE;                  -- (0) lock the order
+SELECT * FROM orders WHERE id = $order FOR UPDATE;                   -- (0) lock the order
+SELECT clock_timestamp();                                            -- $now, for all steps below
+SELECT * FROM offers WHERE id = $offer;                              -- nobody can change it now
+-- offer ACCEPTED (by this rider)              → 200 (idempotent retry)
+-- offer EXPIRED, or PENDING and over at $now  → 409 OFFER_EXPIRED
+-- offer DECLINED or CANCELLED                 → 409 OFFER_NOT_PENDING
+-- order has a rider or is not READY           → 409 ORDER_ALREADY_ASSIGNED
 
-UPDATE offers SET status = 'ACCEPTED', responded_at = clock_timestamp()
- WHERE id = $offer AND status = 'PENDING' AND expires_at > clock_timestamp()
+UPDATE offers SET status = 'ACCEPTED', responded_at = $now
+ WHERE id = $offer AND status = 'PENDING' AND expires_at > $now
 RETURNING id;                                                         -- (1) claim the offer
--- 0 rows → ROLLBACK, then report why:
---   offer already ACCEPTED by this rider → 200 (idempotent retry)
---   expires_at passed                    → 409 OFFER_EXPIRED
---   otherwise                            → 409 OFFER_NOT_PENDING
 
-UPDATE orders SET rider_id = $rider, dispatch_status = 'ASSIGNED', assigned_at = now()
+UPDATE orders SET rider_id = $rider, dispatch_status = 'ASSIGNED', assigned_at = $now
  WHERE id = $order AND rider_id IS NULL AND status = 'READY'
 RETURNING id;                                                         -- (2) claim the order
--- 0 rows → ROLLBACK → 409 ORDER_ALREADY_ASSIGNED
+-- 0 rows in (1) or (2) → a bug, because the order is locked and checked: ROLLBACK → 500
 
 UPDATE riders SET active_orders = active_orders + 1
  WHERE id = $rider AND active_orders < capacity
@@ -1215,13 +1228,15 @@ INSERT INTO order_events (order_id, type, …) VALUES ($order, 'RIDER_ASSIGNED',
 COMMIT;
 ```
 
-After commit: add the order to `rider:{id}:orders` (tracking fan-out), publish `assignment` to the order channel. The expiry job for this offer will find it no longer PENDING and do nothing.
+The time is read once, after the lock. With a second reading, an offer accepted in the last moment could be saved with a time after `expires_at`.
+
+After commit: add the order to `rider:{id}:orders` (tracking fan-out), publish `assignment` to the order channel, and run the matcher if the rider has capacity left. The expiry job for this offer will find it no longer PENDING and do nothing.
 
 **What each guard prevents:**
 
 | Guard | Prevents |
 |---|---|
-| Conditional update on the offer (`status = 'PENDING' AND expires_at > clock_timestamp()`) | Two accepts of the same offer; an accept after expiry |
+| Order lock, and conditional update on the offer (`status = 'PENDING' AND expires_at > $now`) | Two accepts of the same offer; an accept after expiry |
 | Conditional update on the order (`rider_id IS NULL`) | A second rider being set on the order through any offer |
 | Unique index `offers_one_accepted_per_order` | Two accepted offers for one order, even from a code path that skips the guards above |
 | `CHECK (active_orders <= capacity)` + conditional update | A rider's counter exceeding capacity, even from a buggy code path |
@@ -1236,14 +1251,14 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
 **What happens when a rider accepts after the timeout:**
 
 1. `expires_at` is set from the database clock when the offer is created.
-2. The accept's first update requires `expires_at > clock_timestamp()`. A late accept therefore fails by itself with `409 OFFER_EXPIRED`, even if the expiry job has not run yet.
-3. The expiry job (`expire-<offer_id>`, at +30 s) locks the order, then runs:
+2. The accept requires `expires_at` to be later than the database time after the lock. A late accept therefore fails by itself with `409 OFFER_EXPIRED`, even if the expiry job has not run yet.
+3. The expiry job (`expire-<offer_id>`, at +30.2 s) locks the order, reads `clock_timestamp()` as `$now`, then runs:
    ```sql
-   UPDATE offers SET status = 'EXPIRED', responded_at = clock_timestamp()
-    WHERE id = $1 AND status = 'PENDING' AND expires_at <= clock_timestamp()
+   UPDATE offers SET status = 'EXPIRED', responded_at = $now
+    WHERE id = $1 AND status = 'PENDING' AND expires_at <= $now
    RETURNING order_id;
    ```
-   One row → the offer expired; dispatch the order to the next rider. Zero rows → the rider accepted (or declined) in time; nothing to do.
+   One row → the offer expired; in the same transaction `dispatch_status` becomes `SEARCHING` (also after a decline) and the event is written; then dispatch the order to the next rider. Zero rows → the rider accepted (or declined) in time; nothing to do.
 4. At the exact boundary, accept and expiry both lock the order first and both require `status = 'PENDING'`, so they run one after the other and exactly one succeeds.
 
 **Who triggers the next step after each outcome:**
@@ -1253,20 +1268,20 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
 | Order becomes READY | Dispatch the order | API, after commit |
 | Offer expires | Dispatch the order again (that rider in cool-down); run the matcher for that rider | Expiry job |
 | Offer declined | Same as expiry, immediately | API, after commit |
-| Offer accepted | Nothing; order assigned | — |
+| Offer accepted | Order assigned. If the rider has capacity left → run the matcher for that rider | API, after commit |
 | Order DELIVERED or cancelled after assignment | Rider has free capacity → run the matcher for that rider | API, after commit |
-| Rider comes online (first ping after being offline) | Run the matcher for that rider | Location endpoint |
-| Any of the above missed (crash between commit and enqueue) | Recovered | Sweepers (§12.7): stuck orders within 10 s, missed expiries within about 11 s |
+| Rider comes online (first ping after being offline) | Run the matcher for that rider. Not when the eval hook creates riders: orders left by an earlier test would take their first offers | Location endpoint |
+| Any of the above missed (crash between commit and enqueue) | Recovered | Sweepers (§12.7): stuck orders within 10 s (60 s if READY for 2 minutes or longer), missed expiries within about 11 s. A job whose worker crashed: within about 15 s, when its lock ends |
 
-**Rider-available matcher** (job `match-rider-<rider_id>`): finds READY orders with no rider and no pending offer within 7 km of that rider's position, oldest `ready_at` first, and tries to offer the nearest one to this rider with the same offer-creation transaction as §12.3. This assigns waiting orders as soon as capacity appears, instead of waiting for a retry timer.
+**Rider-available matcher** (job `match-rider-<rider_id>`): finds READY orders with no rider and no pending offer within 7 km of that rider's position. Orders that are READY for less than 2 minutes come first, then the older ones, each group oldest first. It runs the complete dispatch of §12.3 for one after the other, until this rider has an offer. The search decides who gets each order, so a nearer free rider still goes first. This assigns waiting orders as soon as capacity appears, instead of waiting for a retry timer.
 
 ### 12.6 Parallel dispatch (the judges' 100 riders / 300 orders scenario)
 
 - Dispatch jobs run concurrently (`WORKER_CONCURRENCY`, default 20), and several worker processes can run.
 - Two jobs for **different** orders may pick the same nearest rider. `offers_one_pending_per_rider` lets only one insert succeed; the other job takes its next candidate.
-- Two jobs for the **same** order are prevented by the job id, and by the order row lock plus `offers_one_pending_per_order` if that ever failed.
+- Two jobs for the **same** order are prevented by the deduplication id, and by the order row lock plus `offers_one_pending_per_order` if that ever failed.
 - 300 orders against 100 riders of capacity 2 means some orders must wait for capacity. They sit as `NO_RIDER_AVAILABLE` and are matched as soon as a rider delivers or an offer expires.
-- Fetching 50 riders per ring and filtering in Postgres means riders who hold pending offers do not hide free riders further away.
+- Fetching 50 riders per ring, filtering in Postgres and asking for more while nobody is left means riders who hold pending offers do not hide free riders further away.
 
 ### 12.7 Sweepers (BullMQ repeatable jobs)
 
@@ -1274,9 +1289,9 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
 |---|---|---|
 | Offline riders | 5 s | Riders silent ≥ 60 s: remove from `geo:riders`, publish `RIDER_OFFLINE` to ops (§13.2) |
 | Expired offers | 10 s | PENDING offers with `expires_at` more than 1 s in the past (missed expiry jobs): expire them as in §12.5 |
-| Stuck orders | 10 s | READY orders with no rider and no PENDING offer: enqueue dispatch. Also rebuilds `rider:{id}:orders` from Postgres |
-| Unpaid orders | 60 s | PLACED and unpaid for 15 min → CANCELLED |
-| Housekeeping | 1 h | Delete idempotency keys older than 24 h; mark REFUND_PENDING as REFUNDED |
+| Stuck orders | 10 s | READY orders with no rider and no PENDING offer, READY for less than 2 min: enqueue dispatch. Also rebuilds `rider:{id}:orders` from Postgres |
+| Order time limits | 60 s | PLACED and unpaid for 15 min, or READY without a rider for 30 min → CANCELLED. Enqueues dispatch for waiting orders that are READY for 2 min or longer |
+| Housekeeping | 1 h | Delete idempotency keys older than 24 h; mark REFUND_PENDING as REFUNDED, with an event |
 
 Repeatable jobs run once per interval across all worker processes, so multiple workers do not duplicate sweeps.
 
@@ -1291,7 +1306,7 @@ Repeatable jobs are stored in Redis. If Redis restarts and loses its data, they 
 | Rider goes offline carrying an order | Order stays assigned. After 60 s silent the delay classifier reports `RIDER_OFFLINE` to ops |
 | Order cancelled while an offer is pending | Offer → CANCELLED in the cancel transaction; a later accept gets `409 OFFER_NOT_PENDING` |
 | Order cancelled after assignment | Rider `active_orders − 1`, order removed from `rider:{id}:orders`, matcher runs for the rider |
-| No riders within 7 km | `NO_RIDER_AVAILABLE`; customer sees "looking for a rider"; matcher or sweeper retries |
+| No riders within 7 km | `NO_RIDER_AVAILABLE`; customer sees "looking for a rider"; matcher or sweeper retries. After 30 minutes the order is cancelled and refunded |
 | Same rider accepts twice (retry) | `200`, same result |
 | Worker crashes mid-job | BullMQ retries; every step re-checks state first, so repeating is safe |
 
@@ -1647,7 +1662,7 @@ The load-test script calls it at the end; the ops dashboard shows the result.
 
 ### 19.3 Chaos mode
 
-Simulator flag `--chaos`: some riders ignore offers (timeout path), some accept late on purpose (expect `409`), some send the same accept 5 times in parallel (expect exactly one success), some go silent (offline path); duplicate, stale and forged webhooks are sent. The audit must still report zero violations.
+Simulator flag `--chaos`: some riders ignore offers (timeout path), some accept late on purpose (expect `409`), some send the same accept 5 times in parallel (expect `200` for each, but exactly one assignment), some go silent (offline path); duplicate, stale and forged webhooks are sent. The audit must still report zero violations.
 
 ### 19.4 Order timeline
 
@@ -1695,8 +1710,8 @@ Screens 3 and 4 are built only once screens 1–2 work on the live deployment; u
 
 **Race tests (G1).** Race outcomes depend on timing, so each test is repeated (target: 50 consecutive passes locally before a section is marked done) to hit many different interleavings.
 
-1. 50 riders accept the same offer at once → exactly one `200`; the order has one rider.
-2. A capacity-2 rider with 5 accept attempts at once on 5 different orders → exactly 2 succeed; `active_orders = 2`. (The offers are created directly in SQL, because the dispatcher never gives one rider 5 pending offers; this test proves the capacity constraint and conditional update themselves.)
+1. 50 riders accept the same offer at once → exactly one `200`; the order has one rider. Also 50 riders who each hold an offer for the same order (indexes removed as in test 2) → exactly one `200`.
+2. A capacity-2 rider with 5 accept attempts at once on 5 different orders → exactly 2 succeed; `active_orders = 2`. (The offers are created directly in SQL, in a database of its own without the two unique indexes for pending offers, which would refuse them; this test proves the capacity constraint and conditional update themselves.)
 3. Accept vs expiry at the 30 s boundary (`expires_at` set just before / after now) → never both.
 4. 20 dispatch attempts for one order at once → exactly one pending offer.
 5. 100 orders READY at once with 10 riders → no rider ever has two pending offers; after accepts, nobody over capacity.
@@ -1738,8 +1753,8 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `job.failed` when a background job failed, `job.register_failed` when a repeating job could not be registered (it is tried again) |
-| Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `job.failed` when a background job failed, `job.register_failed` when a repeating job could not be registered (it is tried again), `job.add_failed` when a job could not be added (a sweeper finds the work), `dispatch.publish_failed` when a dispatch message could not be published |
+| Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth. The API reports all of them, because the worker has no port: offers are counted in Postgres, jobs in Redis |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |
 
@@ -1795,7 +1810,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs (for at most 5 s), then exits.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. Later sections add the rest of the business flow: dispatch → accept → audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. Section 10 adds the audit.
 
 ### 25.4 Local
 
@@ -1846,7 +1861,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | D28 | Rate limiting on in the judged deployment; keyed by user; harness routes ≥ 10× the judges' load | Decided 2026-12-21 (review) |
 | D29 | Frontend served by the same deployable | Accepted |
 | D30 | Hosting: Railway (free trial first, Hobby plan before judging) | Decided 2026-12-21, trial added 2026-12-24 |
-| D31 | Events published after commit; sweepers recover missed triggers within 10 s (no outbox relay, no Redis replay list) | Decided 2026-12-21 (review) |
+| D31 | Events published after commit; sweepers recover missed triggers within 10 s, or 60 s for orders that are READY for 2 minutes or longer (no outbox relay, no Redis replay list) | Decided 2026-12-21 (review), extended 2026-12-26 (Section 7 design review) |
 | D32 | Global lock order order → offer → rider; retry on deadlock / serialization errors | Decided 2026-12-21 (review) |
 | D33 | Sweepers are BullMQ repeatable jobs (no `@nestjs/schedule`) | Decided 2026-12-21 (review) |
 | D34 | The SSE stream takes the token only from the `Authorization` header; no token in URLs | Decided 2026-12-22 |
@@ -1865,7 +1880,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | Availability | Deployment sleeps or restarts during judging | Always-on plan, health checks, external uptime monitor, spending alert instead of hard stop |
 | Failure | Redis restart | Positions refresh within 5 s; the workers register their sweepers again (§12.7); sweepers re-create missed expiries and dispatches; Postgres unaffected |
 | Failure | Worker crash mid-job | BullMQ retries; idempotent steps; sweepers |
-| Failure | Crash between commit and publish / enqueue | Stuck-order sweeper within 10 s; SSE snapshot on reconnect (D31) |
+| Failure | Crash between commit and publish / enqueue | Sweepers within 10 s, or 60 s for orders that are READY for 2 minutes or longer; SSE snapshot on reconnect (D31) |
 | Failure | SSE buffered by a proxy | `X-Accel-Buffering: no`, no compression on SSE, heartbeats, tested against the live URL |
 | Failure | OpenAI down or out of credit | Template fallback |
 | Failure | Raw-body handling bug rejects every webhook | Contract test with the real secret and byte-exact bodies |
@@ -1888,7 +1903,7 @@ Full answers, with links to the code and tests, live in `docs/walkthrough.md`. S
 > Accepting an offer is one Postgres transaction. It locks the order row, then makes three conditional updates: the offer must still be pending and unexpired, the order must have no rider, and the rider must have spare capacity. If any update changes zero rows, the whole transaction rolls back. Partial unique indexes allow only one pending and one accepted offer per order, and a CHECK constraint caps each rider's load at capacity. Every transaction that touches these rows locks them in the same order, so they cannot deadlock each other. The race tests (for example, 50 riders accepting one offer → exactly one wins) and the audit after the 300-order scenario show zero violations.
 
 **Q2. What happens when a rider accepts after the timeout?**
-> The expiry time is set by the database clock. The accept's update requires `expires_at > clock_timestamp()`, so a late accept fails with `409 OFFER_EXPIRED` even if the expiry job has not run yet. The expiry job and the accept both lock the order and both require the offer to be pending, so at the exact boundary only one of them succeeds. When expiry wins, the order is offered to the next rider straight away; a sweeper catches any expiry job that was missed.
+> The expiry time is set by the database clock. The accept compares it with the database time, read after the order is locked, so a late accept fails with `409 OFFER_EXPIRED` even if the expiry job has not run yet. The expiry job and the accept both lock the order and both require the offer to be pending, so at the exact boundary only one of them succeeds. When expiry wins, the order is offered to the next rider straight away; a sweeper catches any expiry job that was missed.
 
 **Q3. How do location writes scale?**
 > A ping never writes to Postgres. It is one Redis pipeline — GEO position, last-seen time, latest-position hash — plus a publish to the orders that rider carries. The API is stateless, so more instances can be added. Our planning estimate for today's peak is about 1,000 pings per second; the load-test report has the measured numbers. Beyond a single Redis, positions shard by city, because dispatch never crosses cities.

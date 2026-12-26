@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch ⬜ not started (Track B, high risk, `docs/sections/07-dispatch.md`). Next: `/clear`, then prompt P2 for Section 7. Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). Plan approved, no code yet. Next: `/clear`, then prompt P6 for batch B1. Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -19,7 +19,7 @@
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ✅ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | ✅ |
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
-| 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
+| 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | 🟨 |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
 | 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
@@ -44,10 +44,11 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 All decisions with full wording are in the master plan §26. **No open decisions.**
 
-Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). Decided on 2026-12-25: D37 (first admin from environment variables), D38 (lowercase emails). Extended on 2026-12-26: D17 (when a client `total` is used). All other decisions: as in master plan §26.
+Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first, Hobby before judging), D9 (duplicate webhook event → 409 DUPLICATE_EVENT), D10 (payment is the only way to ACCEPTED; no switch), D13 (Idempotency-Key optional), D19 (only pings decide online for new offers; accept always allowed). Decided on 2026-12-22: D34 (the SSE stream takes the token only from the `Authorization` header). Decided on 2026-12-24: D35 (one restaurant per owner), D36 (migrations run before each deploy of `api` and `worker`, with a lock). Decided on 2026-12-25: D37 (first admin from environment variables), D38 (lowercase emails). Extended on 2026-12-26: D17 (when a client `total` is used), D31 (60 s for missed jobs of older orders). All other decisions: as in master plan §26.
 
 ## Change log
 
+- **2026-12-26 — Section 7 design**, approved by the owner part by part. Part 1: §9.1, §9.3, §9.4, §12.7, §12.8 (the system cancels and refunds an order that is READY without a rider for 30 minutes), §23 (the API reports the metrics of the worker). Part 2: §5.5, §7 (`queue/jobs.service`; `orders` calls `location`). Part 3: §10.4, §11.9 (a late accept always gets `OFFER_EXPIRED`), §12.2 (10 s pause before the same rider gets the same order again; the rest of D6 stays), §12.5 (matcher after an accept, order of the waiting orders). Part 4: §12.5 (the eval hook starts no matcher job, which replaces the note of Section 3; order of the waiting orders, changed again by the design review). Part 5: §21 (race test 2 without the PENDING indexes). Comparison with the plan (M1–M12): §5.4, §8.2, §11.9 (answer and errors of decline), §12.3 (deduplication instead of a job id, more than 50 riders, search again), §12.4, §12.5 (time read once after the lock, `SEARCHING` after a decline or expiry), §19.3, §21 (race test 1), §23, §25.3, §28. Left to Section 10: how the target "READY to assignment" (§1.4) counts orders that wait for a free rider. Design review (`docs/reviews/section-07/`, 19 findings, all resolved with the owner): §5.4, §12.5, §12.7 (fresh orders first, older ones retried every 60 s; the matcher runs the normal dispatch, so that the nearest rider wins), §12.3 (capacity checked again after the `INSERT`). **D31 extended** (§26, §27): missed jobs of orders that are READY for 2 minutes or longer are repaired within 60 s. No other decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 6** after the drift check (`docs/reviews/section-06/drift.md`), approved by the owner: §7 (content of `queue/`), §25.3 (running jobs get at most 5 s at shutdown). No design decision changed.
 - **2026-12-26 — Section 6, batch B3**, approved by the owner: §23 (log lines `job.failed` and `job.register_failed`). No decision of §26 changed.
 - **2026-12-26 — Section 6 design**, approved by the owner part by part. Part 2: §5.5, §7 (the offline sweeper belongs to `location`, not to `dispatch`; folder `queue/`). Part 3: §11.7 (latitude within ±85, unknown `heading` and `speed`), §13.1 (`type` and `speed` in the published message). Part 4: §10.3, §11.7 (503 for a ping while Redis is down). Comparison with the plan (M1–M13): §5.4 (a ping publishes no ETA), §8.3 (writers of the channels), §10.1 (exceptions for the latitude), §10.4 (503 for a ping), §12.7, §27 (sweepers are registered again after a reconnect), §13.1 (one Redis transaction, 60 s or more), §13.2 (one script), §23, §25.3 (log lines, smoke check), roadmap row 6; `CLAUDE.md`: last-seen times use the server clock, as §8 says. Left to later sections: how Section 7 asks for more than 50 riders (§12.3), and the data for `RIDER_STATIONARY` in Section 9 (§16.4). Design review (`docs/reviews/section-06/`, 22 findings, all resolved with the owner): §23 (metric for overdue riders). No decision of §26 changed.
@@ -149,6 +150,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 7 design written part by part with the owner (12 tasks, 7 batches) reviewed twice by `design-reviewer` (19 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-07/`.
+  - **Stopped at:** the section file, the reports and the changes of the master plan are not committed; the owner commits them.
+  - **Next:** commit them, `/clear`, then P6 for B1 (tasks 7.1–7.2: queues, choice of the rider).
+  - **To prove in B1:** adding jobs through the shared Redis connection fails at once while Redis is down. So far this comes only from reading the source of BullMQ 6.9.
+  - **Open questions:** none.
 - 2026-12-26: **Section 6 closed.** Drift check: no mismatch with the brief, all 3 items fixed (`docs/reviews/section-06/drift.md`). The owner checked on Railway that a silent rider goes offline.
   - **Stopped at:** B4 and the drift fixes are not committed; the owner commits them. B1 to B3 are live, and the smoke check passes 8 of 8. 725 API unit tests, 493 integration, race and contract tests and 36 script tests pass. No change in Railway is needed.
   - **Next:** commit and push, wait for the deploy, run the smoke check again. Then `/clear` and P2 for Section 7 (Dispatch, Track B, high risk).
