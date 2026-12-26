@@ -594,9 +594,9 @@ Indexes: `(status)`, `(customer_id, created_at desc)`, `(restaurant_id, created_
 | name | text | |
 | unit_price_paise | int, CHECK > 0 | |
 | quantity | int, CHECK > 0 | |
-| position | int | line number within the order, so that the lines keep their order |
+| position | int, CHECK > 0 | line number within the order, from 1, so that the lines keep their order |
 
-Index: `(order_id)`.
+UNIQUE `(order_id, position)`, which is also the index for reading the lines of an order.
 
 **`order_events`** (timeline)
 
@@ -920,7 +920,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 
 JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry by default (`JWT_EXPIRES_IN`).
 
-`user` is `{ id, email, name, role, restaurant_id, created_at }`; a name has 1–100 characters, as everywhere; `restaurant_id` is `null` for other roles. Emails are trimmed and lowercased (D38). A duplicate email gets `409 EMAIL_TAKEN`. In `POST /api/admin/users`, `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2). The first admin is created by the migration command (D37).
+`user` is `{ id, email, name, role, restaurant_id, created_at }`; a name has 1–100 characters, without a zero character or half of a Unicode pair, as everywhere; `restaurant_id` is `null` for other roles. Emails are trimmed and lowercased (D38). A duplicate email gets `409 EMAIL_TAKEN`. In `POST /api/admin/users`, `restaurant` is required for the role `restaurant`; `rider` is optional (capacity 2). The first admin is created by the migration command (D37).
 
 ### 11.2 Restaurants and menu [ours]
 
@@ -961,6 +961,8 @@ The brief does not define the body, so a canonical shape is defined and common v
 | `items` without any `menu_item_id`, at least one of them without a price, and a top-level `total` (or `amount`) | Same as no `items`: one line "Order total" (D17) |
 | `dropoff`, `delivery_location`, `delivery_lat`+`delivery_lng`, or `lat`+`lng` | Mapped to the delivery location |
 | No delivery location, or only an address | Customer's `default_lat/lng` (eval customers always have one); otherwise `400`. The address is kept |
+| A location that is neither an object nor text, such as `"delivery": 5` | `400` |
+| Several addresses | The first one, in the order `delivery`, `dropoff`, `delivery_location`. A second location with coordinates is another place, so its address is not used |
 | No `restaurant_id` | `400` |
 
 **Pricing:** `subtotal = Σ unit_price × quantity`. `delivery_fee = ₹20 + ₹8 × ceil(straight-line km from restaurant to drop-off)`. `total = subtotal + delivery_fee`. Prices for menu items always come from the database, never from the client.

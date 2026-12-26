@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. Next: `/clear`, then prompt P6 for batch B1. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
+- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1 is done. Next: `/clear`, then prompt P6 for batch B2. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 4, batch B1**, approved by the owner: §8.2 (`order_items`: UNIQUE `(order_id, position)` instead of the index `(order_id)`, position above 0), §11.1 (broken Unicode in names gets 400), §11.3 (location of a wrong type, several addresses). No decision of §26 changed.
 - **2026-12-25 — Module rule and ADR list**, approved while designing part 1 of Section 4: §5.5 (`orders` also calls `riders` and the offers service of `dispatch`, because a status change updates them in the same transaction), §19.5 (ADR: order status and idempotency enforced by Postgres). Part 2: §8.2 (three indexes for the order lists). Part 3: §8.2 (`order_items.position`), §9.3 (time read after the lock, `dispatch_status` after a cancellation, requesting PLACED), §10.4 (unavailable menu item), §10.5 (address, notes, cancel reason, `cancelled_by`, status in the timeline). Part 4: §9.5 (length of the key), §10.3, §10.4 (503 when a lock is not free), §11.3, §11.4 (limits). Comparison with the plan (M1–M7): §5.5 (ETA function), §9.3 (lock first, then check), §9.5 (the `INSERT` waits, not the `SELECT`), §12.4 (two parts of the lock helper), §14.3 (no preparation time once READY), §21 (race test 8), §27 (outdated risk removed). No decision of §26 changed.
 - **2026-12-26 — Design review of Section 4** (`docs/reviews/section-04/`), findings resolved with the owner: **D17 extended** (§11.3, §26: a client `total` is also used when items have neither menu ids nor all prices), §5.5 (reading tables of other modules is allowed), §9.5 (key deleted by the cleanup), §10.3, §10.4 (503 also without a free database connection), §11.3 (address without coordinates), §14.3 (unpaid orders can be late).
 - **2026-12-25 — Master plan matched to Section 3** after the drift check (`docs/reviews/section-03/drift.md`): §7 (folders in `common/`), §10.1 (public endpoints), §10.3 (login returns 200), §11.1, §11.2 (limits of names, prices, radius and cursor; order of the menu), §11.1, §11.11, §17.1 (24 h is the default lifetime of a token). No design decision changed.
@@ -135,6 +136,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 4 batch B1 done (tasks 4.1–4.3: migration, transaction helper, 503 for a busy database, prices, distance, first ETA, request body). Review: two minor findings, both fixed with tests. Report: `docs/reviews/section-04/B1-code-review.md`.
+  - **Stopped at:** B1 closed and committed, not pushed. 343 API unit tests, 256 integration tests and 24 script tests pass. The local database has the migration `0005_order_lists`.
+  - **Next:** B1 can be pushed; this deploys it and migrates the live database, where `order_items` must be empty (no endpoint creates orders yet). Then `/clear` and P6 for B2 (tasks 4.4–4.5: create and read orders).
+  - **Remember later:** do not push B2 before B3 is finished. See the B1 notes in the section file.
+  - **Open questions:** none.
 - 2026-12-26: Section 4 plan written, reviewed twice by `design-reviewer` (20 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-04/`.
   - **Next:** `/clear`, then P6 for B1 (tasks 4.1–4.3: migration and transaction helper, prices and ETA, request body).
   - **Remember later:** do not push B2 before B3 is finished, because the live server would ignore the `Idempotency-Key`. Section 5: the webhook does its work after its own commit. Section 7: schedule `cancelUnpaid`, add the after-commit method, load `OrdersModule` in the worker.

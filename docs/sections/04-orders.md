@@ -466,7 +466,7 @@ There are no open questions in part 5.
 
 ## Batches
 
-- [ ] **B1** — 4.1, 4.2, 4.3: the parts that every order needs and that work without an endpoint.
+- [x] **B1** — 4.1, 4.2, 4.3: the parts that every order needs and that work without an endpoint.
 - [ ] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
 - [ ] **B3** — 4.6: idempotency. Separate because it is high risk.
 - [ ] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
@@ -508,3 +508,17 @@ There are no open questions in part 5.
 - K5 (when the response is built): accepted, inside the transaction; one snapshot for reads.
 - K7 (key deleted by the cleanup): accepted.
 - K9 (cursor of a foreign order): accepted.
+
+**B1 (2026-12-26)**
+- ✅ 4.1 Migration `0005_order_lists` (three indexes, `order_items.position`), lock limit of 5 s, `inTransaction()`, 503 for a missing connection or lock. Tests: `transaction.int-spec.ts`, `database-unavailable.spec.ts`, `schema-orders.int-spec.ts`.
+- ✅ 4.2 `priceOrder()`, `priceOfTotal()`, `distanceKm()`, `firstStageEta()`. Tests: `pricing.spec.ts`, `earth.spec.ts`, `eta.spec.ts`.
+- ✅ 4.3 `parseNewOrder()`, `IsText()`. Tests: `new-order.spec.ts`; the name rule also in `auth.int-spec.ts`.
+- Decisions (owner, 2026-12-26): broken Unicode in names is refused by every endpoint; a location of a wrong type gets 400; of several addresses the first one counts; `inTransaction()` takes and returns the connection itself, and `admin` and `eval` use it too.
+- Reason for the last one: when `BEGIN` fails, Drizzle never gives the connection back, and after ten such failures the pool is empty until a restart. Also, Node exits when Postgres closes a connection during a transaction, because `pg-pool` does not listen to connections in use. Both are tested, and the tests fail with Drizzle's own `transaction()`.
+- Deviation: the index tests are here and not in `read-orders.int-spec.ts` (B2).
+- Deviation: no code for "ETA never below 1 minute", because this stage always has at least 7 minutes. Section 8 adds the rule.
+- Deviation: the test of the 8 s query limit in `providers.int-spec.ts` uses a slow query, because the lock limit would stop a blocked one first.
+- Review finding 1 (unreachable other services reported as a busy database): accepted, only errors of our own queries and connection become 503; test added.
+- Review finding 2 (two lines with the same position): accepted, UNIQUE `(order_id, position)` and `CHECK (position > 0)`; tests added. The unique index replaces `order_items_order`.
+- For B2: the controller takes the raw body and calls `parseNewOrder()`. An order has either `items` or `total`; use `priceOfTotal()` for a total. `eta_at` is a `Date`: add the 5 minutes of the promise, and write ISO text. Positions start at 1. The lists also sort by `id`, so their query plan contains an "Incremental Sort"; that is fine.
+- For Sections 5 and 7: always use `inTransaction()`, never `database.transaction()`.
