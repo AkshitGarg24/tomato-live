@@ -1,6 +1,11 @@
 import type { Role } from '../../src/common/auth/auth-user';
 import { OrderStatus } from '../../src/modules/orders/orders.dto';
-import { allowedFrom, checkTransition, mayRequest } from '../../src/modules/orders/transitions';
+import {
+  Actor,
+  allowedFrom,
+  checkTransition,
+  mayRequest,
+} from '../../src/modules/orders/transitions';
 
 const STATUSES: OrderStatus[] = [
   'PLACED',
@@ -77,7 +82,7 @@ it.each(cases)('$role: $from → $to is $expected', ({ role, from, to, expected 
 });
 
 describe('allowedFrom', () => {
-  it.each<[Role, OrderStatus[][]]>([
+  it.each<[Actor, OrderStatus[][]]>([
     // One list per current status, in the order of STATUSES.
     ['customer', [['CANCELLED'], ['CANCELLED'], [], [], [], []]],
     ['restaurant', [['CANCELLED'], ['READY', 'CANCELLED'], [], [], [], []]],
@@ -93,7 +98,8 @@ describe('allowedFrom', () => {
         [],
       ],
     ],
-  ])('lists what a %s can do in each status', (role, expected) => {
-    expect(STATUSES.map((from) => allowedFrom(from, role))).toEqual(expected);
+    ['system', [['ACCEPTED', 'CANCELLED'], [], [], [], [], []]],
+  ])('lists what the %s can do in each status', (actor, expected) => {
+    expect(STATUSES.map((from) => allowedFrom(from, actor))).toEqual(expected);
   });
 });

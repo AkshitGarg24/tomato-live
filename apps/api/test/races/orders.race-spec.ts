@@ -1,17 +1,21 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { Database } from '../../src/database/connect-database';
 import { riders } from '../../src/database/schema/actors';
 import { orderEvents, orders } from '../../src/database/schema/orders';
+import { inTransaction } from '../../src/database/transaction';
 import { TokenService } from '../../src/modules/auth/token.service';
+import { OrderStatusService } from '../../src/modules/orders/order-status.service';
 import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
+import { OrdersService } from '../../src/modules/orders/orders.service';
 import {
   connectTestDatabase,
   createOrder,
   createRestaurant,
   createRider,
+  createUnpaidOrder,
   createUser,
 } from '../integration/setup/test-rows';
 import { admin, customer, rider, staffOf } from '../support/callers';
@@ -176,5 +180,40 @@ it('R6: DELIVERED against a cancellation by an admin has one winner', async () =
     expect(order.status).toBe(codes[0] === 200 ? 'DELIVERED' : 'CANCELLED');
     expect(events).toBe(1);
     expect(await loadOf(riderId)).toBe(1);
+  }
+});
+
+it('R7: a payment against the timeout of an unpaid order has one winner', async () => {
+  const orderStatus = testApp.app.get(OrderStatusService);
+  // As the webhook of Section 5 will do it.
+  const pay = (id: string) =>
+    inTransaction(database, async (tx) => {
+      const locked = await testApp.app.get(OrdersService).lock(tx, id);
+      return locked!.order.status === 'PLACED' ? orderStatus.acceptPaid(tx, locked!) : undefined;
+    });
+
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id } = await createUnpaidOrder(database, 16);
+    // Each side starts first in half of the rounds.
+    const racers = [() => pay(id), () => orderStatus.cancelUnpaid(id)];
+    if (round % 2) racers.reverse();
+    const changes = (await Promise.all(racers.map((race) => race()))).filter(Boolean);
+    const [order] = await database.select().from(orders).where(eq(orders.id, id));
+    const events = await database
+      .select()
+      .from(orderEvents)
+      .where(eq(orderEvents.orderId, id))
+      .orderBy(asc(orderEvents.id));
+
+    const isPaid = order!.status === 'ACCEPTED';
+    expect(order).toMatchObject(
+      isPaid
+        ? { paymentStatus: 'SUCCEEDED', cancelledAt: null }
+        : { status: 'CANCELLED', paymentStatus: 'PENDING', acceptedAt: null },
+    );
+    expect(events.map(({ type }) => type)).toEqual(
+      isPaid ? ['PAYMENT_SUCCEEDED', 'STATUS_CHANGED'] : ['STATUS_CHANGED'],
+    );
+    expect(changes).toMatchObject([{ to: order!.status, eventIds: events.map((e) => e.id) }]);
   }
 });

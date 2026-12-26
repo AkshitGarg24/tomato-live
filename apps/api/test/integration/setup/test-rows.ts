@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { createLogger } from '../../../src/common/logger/logger';
 import { connectDatabase, Database } from '../../../src/database/connect-database';
+import { databaseTime } from '../../../src/database/database-time';
 import { menuItems, restaurants, riders, users } from '../../../src/database/schema/actors';
 import { offers } from '../../../src/database/schema/offers';
 import { orders } from '../../../src/database/schema/orders';
@@ -86,6 +87,12 @@ export async function createOrder(
     })
     .returning();
   return order!;
+}
+
+/** An order that was created this many minutes ago, by the clock of Postgres. */
+export async function createUnpaidOrder(database: Database, minutes: number) {
+  const now = await databaseTime(database);
+  return createOrder(database, { createdAt: new Date(now.getTime() - minutes * 60_000) });
 }
 
 type OfferStatus = (typeof offers.$inferInsert)['status'];

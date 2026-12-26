@@ -10,10 +10,11 @@ interface NewOrderEvent extends Pick<EventRow, 'orderId' | 'type' | 'actorType' 
   createdAt: Date;
 }
 
-/** Adds a row to the timeline, in the transaction of the change that it describes. */
+/** Adds a row to the timeline, in the transaction of the change that it describes. Returns its id. */
 export async function addOrderEvent(
   tx: DatabaseOrTransaction,
   event: NewOrderEvent,
-): Promise<void> {
-  await tx.insert(orderEvents).values(event);
+): Promise<number> {
+  const [row] = await tx.insert(orderEvents).values(event).returning({ id: orderEvents.id });
+  return row!.id;
 }

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1 to B4 are done. Next: commit B4, `/clear`, then prompt P6 for batch B5. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
+- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1 to B5 are done. Next: `/clear`, then prompt P6 for batch B6. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -139,6 +139,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 4 batch B5 done (task 4.9: `acceptPaid`, `cancelUnpaid`, race R7). Review: no findings. Report: `docs/reviews/section-04/B5-code-review.md`.
+  - **Stopped at:** B5 closed and committed, not pushed. 534 API unit tests, 363 integration and race tests and 24 script tests pass.
+  - **Next:** B5 can be pushed; nothing changes for clients. Then `/clear` and P6 for B6 (task 4.10: smoke check, README, live checks, ADR, walkthrough notes).
+  - **Remember later:** see the B5 notes in the section file (Sections 5 and 7).
+  - **Open questions:** none.
 - 2026-12-26: Section 4 batch B4 done (tasks 4.7–4.8: transition table, `POST /api/orders/:id/status`, races R3 to R6). Review: no findings. Report: `docs/reviews/section-04/B4-code-review.md`.
   - **Stopped at:** B4 closed, not committed; the owner commits it. B1 to B3 are pushed. 533 API unit tests, 352 integration and race tests and 24 script tests pass. The built app was also tried by hand on the local database.
   - **Next:** commit B4 (it can be pushed; this deploys it). Then `/clear` and P6 for B5 (task 4.9: `acceptPaid`, `cancelUnpaid`, race R7).

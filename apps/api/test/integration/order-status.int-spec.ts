@@ -7,8 +7,11 @@ import { Database } from '../../src/database/connect-database';
 import { riders } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
+import { inTransaction } from '../../src/database/transaction';
 import { TokenService } from '../../src/modules/auth/token.service';
+import { OrderStatusService } from '../../src/modules/orders/order-status.service';
 import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
+import { OrdersService } from '../../src/modules/orders/orders.service';
 import { admin, customer, rider, staffOf } from '../support/callers';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
@@ -17,6 +20,7 @@ import {
   createOrder,
   createRestaurant,
   createRider,
+  createUnpaidOrder,
   offerOf,
   waitForLocks,
   withOneConnection,
@@ -27,7 +31,9 @@ let database: Database;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
-  testApp = await createTestApp([], {}, { ...fakeStores(), database });
+  // Not the default of 15 minutes, to prove that the setting is used.
+  const env = { UNPAID_ORDER_TIMEOUT_MINUTES: '10' };
+  testApp = await createTestApp([], env, { ...fakeStores(), database });
 });
 // Also closes the database.
 afterAll(() => testApp.app.close());
@@ -45,6 +51,18 @@ async function change(user: AuthUser, id: string, status: OrderStatus, reason?: 
   expect(response.status).toBe(200);
   return response.body as OrderDto;
 }
+
+/** Accepts the order as the webhook of Section 5 will do it: lock, change, then the caller's work. */
+function pay(id: string, after = () => Promise.resolve()) {
+  return inTransaction(database, async (tx) => {
+    const locked = await testApp.app.get(OrdersService).lock(tx, id);
+    const change = await testApp.app.get(OrderStatusService).acceptPaid(tx, locked!);
+    await after();
+    return change;
+  });
+}
+
+const cancelUnpaid = (id: string) => testApp.app.get(OrderStatusService).cancelUnpaid(id);
 
 /** Everything that a status change can write. */
 async function readRows(id: string) {
@@ -164,7 +182,8 @@ describe('POST /api/orders/:id/status', () => {
 
   it('refuses ACCEPTED before the payment, and changes nothing after it', async () => {
     const unpaid = await createOrder(database);
-    const paid = await createOrder(database, { status: 'ACCEPTED', paymentStatus: 'SUCCEEDED' });
+    const paid = await createOrder(database);
+    await pay(paid.id);
     const body = { status: 'ACCEPTED' };
 
     for (const user of [staffOf(unpaid.restaurantId), admin]) {
@@ -387,23 +406,142 @@ describe('the body', () => {
   });
 });
 
-describe('a request that waits for another change of the order', () => {
-  /** Sends the request while the order is locked, then saves the changes and ends the lock. */
-  async function sendDuring(user: AuthUser, id: string, status: OrderStatus, changes: string[]) {
+describe('acceptPaid', () => {
+  it('marks the order as paid and accepts it', async () => {
+    const { id, customerId } = await createOrder(database);
+    const change = await pay(id);
+    const { order, events } = await readRows(id);
+
+    expect(order).toMatchObject({ status: 'ACCEPTED', paymentStatus: 'SUCCEEDED' });
+    expect(order.acceptedAt).toEqual(order.updatedAt);
+    const bySystem = { actorType: 'system', actorId: null, createdAt: order.updatedAt };
+    expect(events).toMatchObject([
+      { type: 'PAYMENT_SUCCEEDED', payload: {}, ...bySystem },
+      { type: 'STATUS_CHANGED', payload: { from: 'PLACED', to: 'ACCEPTED' }, ...bySystem },
+    ]);
+    expect(change).toEqual({
+      order,
+      from: 'PLACED',
+      to: 'ACCEPTED',
+      eventIds: events.map((event) => event.id),
+      releasedRiderId: null,
+    });
+
+    const at = order.updatedAt.toISOString();
+    const response = await testApp.app.get(OrdersService).getVisible(customer(customerId), id);
+    expect(response).toMatchObject({ status: 'ACCEPTED', payment_status: 'SUCCEEDED' });
+    expect(response.timeline).toEqual([
+      { type: 'PAYMENT_SUCCEEDED', at },
+      { type: 'STATUS_CHANGED', status: 'ACCEPTED', at },
+    ]);
+  });
+
+  it.each([
+    { status: 'ACCEPTED', paymentStatus: 'SUCCEEDED' },
+    { status: 'CANCELLED', paymentStatus: 'PENDING' },
+    { status: 'PLACED', paymentStatus: 'SUCCEEDED' },
+  ] as const)('refuses an order that is $status and $paymentStatus', async (state) => {
+    const { id } = await createOrder(database, state);
+    const before = await readRows(id);
+
+    await expect(pay(id)).rejects.toThrow('is not waiting for a payment');
+    expect(await readRows(id)).toEqual(before);
+  });
+
+  it('saves nothing if the transaction of the caller fails', async () => {
+    const { id } = await createOrder(database);
+    const before = await readRows(id);
+
+    await expect(pay(id, () => Promise.reject(new Error('later')))).rejects.toThrow('later');
+    expect(await readRows(id)).toEqual(before);
+  });
+});
+
+describe('cancelUnpaid', () => {
+  it('cancels an order that nobody has paid in time', async () => {
+    const { id } = await createUnpaidOrder(database, 11);
+    const change = await cancelUnpaid(id);
+    const { order, events } = await readRows(id);
+
+    expect(order).toMatchObject({
+      status: 'CANCELLED',
+      paymentStatus: 'PENDING',
+      dispatchStatus: 'NOT_STARTED',
+      cancelReason: 'PAYMENT_TIMEOUT',
+      cancelledBy: 'system',
+    });
+    expect(order.cancelledAt).toEqual(order.updatedAt);
+    expect(events).toMatchObject([
+      {
+        type: 'STATUS_CHANGED',
+        payload: { from: 'PLACED', to: 'CANCELLED', reason: 'PAYMENT_TIMEOUT' },
+        actorType: 'system',
+        actorId: null,
+        createdAt: order.updatedAt,
+      },
+    ]);
+    expect(change).toEqual({
+      order,
+      from: 'PLACED',
+      to: 'CANCELLED',
+      eventIds: [events[0]!.id],
+      releasedRiderId: null,
+    });
+  });
+
+  it('keeps an order that can still be paid', async () => {
+    const { id } = await createUnpaidOrder(database, 9);
+    const before = await readRows(id);
+
+    expect(await cancelUnpaid(id)).toBeUndefined();
+    expect(await readRows(id)).toEqual(before);
+  });
+
+  it('does nothing for a paid, a cancelled and a missing order', async () => {
+    const paid = await createUnpaidOrder(database, 11);
+    await pay(paid.id);
+    const cancelled = await createUnpaidOrder(database, 11);
+    await change(admin, cancelled.id, 'CANCELLED');
+
+    for (const { id } of [paid, cancelled]) {
+      const before = await readRows(id);
+      expect(await cancelUnpaid(id)).toBeUndefined();
+      expect(await readRows(id)).toEqual(before);
+    }
+    expect(await cancelUnpaid(randomUUID())).toBeUndefined();
+  });
+});
+
+describe('a change that waits for another change of the order', () => {
+  /** Starts the work while the order is locked, then saves the changes and ends the lock. */
+  async function runDuring<T>(id: string, work: () => Promise<T>, changes: string[]): Promise<T> {
     const client = await database.$client.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [id]);
-      const response = send(user, id, { status });
+      const result = work();
       await waitForLocks(database, 1);
       for (const statement of changes) await client.query(statement, [id]);
       await client.query('COMMIT');
-      return await response;
+      return await result;
     } finally {
       await client.query('ROLLBACK');
       client.release();
     }
   }
+
+  const sendDuring = (user: AuthUser, id: string, status: OrderStatus, changes: string[]) =>
+    runDuring(id, () => send(user, id, { status }), changes);
+
+  it('does not cancel an order that is paid in the meantime', async () => {
+    const { id } = await createUnpaidOrder(database, 11);
+    const result = await runDuring(id, () => cancelUnpaid(id), [
+      `UPDATE orders SET status = 'ACCEPTED', payment_status = 'SUCCEEDED' WHERE id = $1`,
+    ]);
+
+    expect(result).toBeUndefined();
+    expect((await readRows(id)).order.status).toBe('ACCEPTED');
+  });
 
   it('saves a later time than that change', async () => {
     const { id } = await createOrder(database, { status: 'ACCEPTED' });
@@ -446,5 +584,15 @@ describe('with only one free connection', () => {
     );
 
     expect(response.status).toBe(200);
+  });
+
+  it('accepts a paid order, and cancels an unpaid one', async () => {
+    const paid = await createOrder(database);
+    const unpaid = await createUnpaidOrder(database, 11);
+
+    expect(await withOneConnection(database, () => pay(paid.id))).toMatchObject({ to: 'ACCEPTED' });
+    expect(await withOneConnection(database, () => cancelUnpaid(unpaid.id))).toMatchObject({
+      to: 'CANCELLED',
+    });
   });
 });

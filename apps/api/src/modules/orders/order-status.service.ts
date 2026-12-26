@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import type { AuthUser, Role } from '../../common/auth/auth-user';
+import { AppConfig } from '../../common/config/app-config';
 import { AppException } from '../../common/errors/app.exception';
 import {
   DATABASE,
@@ -14,16 +15,31 @@ import { RidersService } from '../riders/riders.service';
 import { addOrderEvent } from './order-events';
 import { OrderDto, OrderStatus, StatusChangeDto } from './orders.dto';
 import { LockedOrder, OrdersService } from './orders.service';
-import { allowedFrom, checkTransition, mayRequest } from './transitions';
+import { Actor, allowedFrom, checkTransition, mayRequest } from './transitions';
 
 type Order = typeof orders.$inferSelect;
 
-interface Change {
+interface RequestedChange {
   to: OrderStatus;
-  actor: Pick<AuthUser, 'id' | 'role'>;
+  /** The system has no id. */
+  actor: { id: string | null; role: Actor };
   /** Only for CANCELLED. */
   reason: string | null;
 }
+
+/** What a change has saved, for the work after the commit. */
+export interface StatusChange {
+  /** After the change. */
+  order: Order;
+  from: OrderStatus;
+  to: OrderStatus;
+  /** The new events of the timeline, oldest first. */
+  eventIds: number[];
+  /** The rider who carries one order less, if there is one. */
+  releasedRiderId: string | null;
+}
+
+const SYSTEM = { id: null, role: 'system' } as const;
 
 /** Every change of the status of an order (§9.3). */
 @Injectable()
@@ -33,6 +49,7 @@ export class OrderStatusService {
     private readonly orders: OrdersService,
     private readonly offers: OffersService,
     private readonly riders: RidersService,
+    private readonly config: AppConfig,
   ) {}
 
   /** A request for the status that the order already has changes nothing (D11). */
@@ -51,28 +68,60 @@ export class OrderStatusService {
     });
   }
 
+  /**
+   * Marks the order as paid and accepts it, in the transaction that records the payment. The caller
+   * locks the order and handles all orders that are not waiting for a payment itself.
+   */
+  async acceptPaid(tx: DatabaseOrTransaction, locked: LockedOrder): Promise<StatusChange> {
+    const { order, now } = locked;
+    if (!isWaitingForPayment(order, 'ACCEPTED')) {
+      throw new Error(`Order ${order.id} is not waiting for a payment`);
+    }
+    const paymentEventId = await addOrderEvent(tx, {
+      orderId: order.id,
+      type: 'PAYMENT_SUCCEEDED',
+      actorType: SYSTEM.role,
+      actorId: SYSTEM.id,
+      createdAt: now,
+    });
+    const change = await this.apply(tx, locked, { to: 'ACCEPTED', actor: SYSTEM, reason: null });
+    return { ...change, eventIds: [paymentEventId, ...change.eventIds] };
+  }
+
+  /** Cancels the order if nobody has paid it in time (D12). Otherwise returns nothing. */
+  async cancelUnpaid(id: string): Promise<StatusChange | undefined> {
+    return inTransaction(this.database, async (tx) => {
+      // Checked after the lock: while this waits, the order can be paid.
+      const locked = await this.orders.lock(tx, id);
+      if (!locked || !isWaitingForPayment(locked.order, 'CANCELLED')) return undefined;
+
+      const age = locked.now.getTime() - locked.order.createdAt.getTime();
+      if (age < this.config.UNPAID_ORDER_TIMEOUT_MINUTES * 60_000) return undefined;
+      return this.apply(tx, locked, { to: 'CANCELLED', actor: SYSTEM, reason: 'PAYMENT_TIMEOUT' });
+    });
+  }
+
   /** Saves a checked change with its side effects and its event, all with the time of the lock. */
   private async apply(
     tx: DatabaseOrTransaction,
     { order, now }: LockedOrder,
-    { to, actor, reason }: Change,
-  ): Promise<void> {
+    { to, actor, reason }: RequestedChange,
+  ): Promise<StatusChange> {
     const cancelReason = reason ?? `CANCELLED_BY_${actor.role.toUpperCase()}`;
-    const updated = await tx
+    const [updated] = await tx
       .update(orders)
       .set({ status: to, updatedAt: now, ...columnsOf(order, to, now, actor.role, cancelReason) })
       // The lock already protects the status. This also protects it from code without the lock.
       .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
-      .returning({ id: orders.id });
-    if (updated.length === 0) throw new Error(`Order ${order.id} changed although it was locked`);
+      .returning();
+    if (!updated) throw new Error(`Order ${order.id} changed although it was locked`);
 
     // Always the offer before the rider (§12.4).
     if (to === 'CANCELLED') await this.offers.cancelPending(tx, order.id, now);
-    if (order.riderId && (to === 'DELIVERED' || to === 'CANCELLED')) {
-      await this.riders.release(tx, order.riderId);
-    }
+    const releasedRiderId = to === 'DELIVERED' || to === 'CANCELLED' ? order.riderId : null;
+    if (releasedRiderId) await this.riders.release(tx, releasedRiderId);
 
-    await addOrderEvent(tx, {
+    const eventId = await addOrderEvent(tx, {
       orderId: order.id,
       type: 'STATUS_CHANGED',
       payload: { from: order.status, to, ...(to === 'CANCELLED' && { reason: cancelReason }) },
@@ -80,7 +129,13 @@ export class OrderStatusService {
       actorId: actor.id,
       createdAt: now,
     });
+    return { order: updated, from: order.status, to, eventIds: [eventId], releasedRiderId };
   }
+}
+
+/** Whether the order is unpaid, and the system may still give it this status. */
+function isWaitingForPayment({ status, paymentStatus }: Order, to: OrderStatus): boolean {
+  return paymentStatus === 'PENDING' && allowedFrom(status, SYSTEM.role).includes(to);
 }
 
 /** False if the order already has this status. Throws if the change is not allowed. */
@@ -125,7 +180,8 @@ function columnsOf(
     case 'PLACED':
       return {};
     case 'ACCEPTED':
-      return { acceptedAt: now };
+      // Only a payment accepts an order (§9.2).
+      return { acceptedAt: now, paymentStatus: 'SUCCEEDED' };
     case 'READY':
       return { readyAt: now, dispatchStatus: 'SEARCHING' };
     case 'PICKED_UP':

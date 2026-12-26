@@ -471,7 +471,7 @@ There are no open questions in part 5.
 - [x] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
 - [x] **B3** — 4.6: idempotency. Separate because it is high risk.
 - [x] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
-- [ ] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
+- [x] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
 - [ ] **B6** — 4.10: delivery. Separate because it can fail for reasons outside the code.
 
 **Do not push B2 to `main` before B3 is finished.** A push deploys, and the live server would ignore the `Idempotency-Key` without a warning. All other batches can be pushed when they are closed.
@@ -559,3 +559,13 @@ There are no open questions in part 5.
 - Code review: no findings.
 - For B5: `acceptPaid` and `cancelUnpaid` use the private `apply()` of `OrderStatusService`. It must then accept the actor `system` (no id, reason `PAYMENT_TIMEOUT`) and return the *change*; `addOrderEvent()` must return the id of the event. `TRANSITIONS` already contains `system`, but `checkTransition()` takes only roles. `acceptPaid` also sets `payment_status` and writes `PAYMENT_SUCCEEDED`. Repeat "ACCEPTED again → 200" with `acceptPaid`.
 - For Section 7: an order with a rider must never have a PENDING offer, because a rider with an open offer sees the order and could then request PICKED_UP. The accept transaction must keep this rule.
+
+**B5 (2026-12-26)**
+- ✅ 4.9 `OrderStatusService.acceptPaid()` and `cancelUnpaid()`. Both return a `StatusChange`: updated order, `from`, `to`, event ids, released rider. Tests: `order-status.int-spec.ts`, `transitions.spec.ts` (system), race R7 (50 rounds).
+- Decisions (owner, 2026-12-26): `change()` does not return the `StatusChange` yet, Section 7 adds it; `PAYMENT_SUCCEEDED` has an empty payload, because the `payments` row has the details.
+- Deviation: `order-status.int-spec.ts` runs with a limit of 10 minutes and tests 11 and 9 minutes instead of 16 and 14. This also proves that the setting is used. R7 uses the default of 15.
+- Deviation: `transitions.ts`, `order-events.ts` and `test-rows.ts` changed too.
+- Checked by breaking the code: tests fail without the lock in `cancelUnpaid`, with the order checked before the lock, and without the check in `acceptPaid`. In R7, both sides win some rounds.
+- Code review: no findings.
+- For Section 5: `acceptPaid` throws for an order that is not PLACED and unpaid, so handle the other cases of §15.4 first. Use the returned change only after the commit.
+- For Section 7: find the candidates and schedule `cancelUnpaid`. One order that fails, for example because its lock is not free within 5 s, must not stop the others. Pass the `StatusChange` out of the transaction in `change()`.

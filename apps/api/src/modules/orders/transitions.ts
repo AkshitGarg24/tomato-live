@@ -35,10 +35,10 @@ export function mayRequest(role: Role, to: OrderStatus): boolean {
   return Object.values(TRANSITIONS).some((next) => next[to]?.includes(role));
 }
 
-/** What this role can do with an order in this status. */
-export function allowedFrom(from: OrderStatus, role: Role): OrderStatus[] {
+/** What this role, or the system, can do with an order in this status. */
+export function allowedFrom(from: OrderStatus, actor: Actor): OrderStatus[] {
   const next = Object.entries(TRANSITIONS[from]) as [OrderStatus, Actor[]][];
-  return next.filter(([, actors]) => actors.includes(role)).map(([to]) => to);
+  return next.filter(([, actors]) => actors.includes(actor)).map(([to]) => to);
 }
 
 export type TransitionResult =
