@@ -2,11 +2,9 @@ import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsInt, IsObject, Max, Min, ValidateNested } from 'class-validator';
-import { IsLat, IsLng } from '../../common/validation/is-coordinate.decorator';
+import { IsLat, IsLng, MAX_GEO_LAT } from '../../common/validation/is-coordinate.decorator';
 
 const MAX_COUNT = 500;
-// Redis GEO stores no positions beyond about 85.05 degrees, and actors are up to 3 km away.
-const MAX_LAT = 85;
 
 /** Not @IsOptional(): a missing count is 0 through the default value, but null is refused. */
 function IsCount(): PropertyDecorator {
@@ -19,8 +17,9 @@ function IsCount(): PropertyDecorator {
 }
 
 export class NearDto {
-  @ApiProperty({ example: 12.97, minimum: -MAX_LAT, maximum: MAX_LAT })
-  @IsLat(MAX_LAT)
+  // Actors are up to 3 km away, which is still within the range of Redis GEO.
+  @ApiProperty({ example: 12.97, minimum: -MAX_GEO_LAT, maximum: MAX_GEO_LAT })
+  @IsLat(MAX_GEO_LAT)
   lat!: number;
 
   @ApiProperty({ example: 77.59, minimum: -180, maximum: 180 })

@@ -456,7 +456,7 @@ There are no open questions in part 5.
 
 ## Batches
 
-- [ ] **B1** — 6.1, 6.2: the complete ping. The metrics count what the ping stores.
+- [x] **B1** — 6.1, 6.2: the complete ping. The metrics count what the ping stores.
 - [ ] **B2** — 6.3: the search. Separate because it can fail independently, and before B3 because race L1 uses it.
 - [ ] **B3** — 6.4, 6.5: BullMQ and its first job. Without a job, the setup could not be tested.
 - [ ] **B4** — 6.6: delivery. Separate because it can fail for reasons outside the code.
@@ -478,6 +478,24 @@ An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS
 ## Notes and review findings
 
 (One line per completed task and per review finding accepted / rejected, with date.)
+
+**B1 (2026-12-26)** — report: `docs/reviews/section-06/B1-code-review.md`
+
+- 6.1 done: `POST /api/riders/:id/location`, `recordPing()` in one Redis transaction, publishing to the carried orders, 503 or 500, no commands sent again after a reconnect, `putOnline()` as a transaction. Tests: `location.spec.ts`, `location.int-spec.ts`, race L3 in `location.race-spec.ts`, `location.contract-spec.ts`; `public-routes.spec.ts` covers the new route without a change.
+- 6.2 done: `rider_pings_total`, `riders_online` and `riders_overdue` in `location-metrics.ts`. Tests: `location.int-spec.ts`.
+- Differences from this file, approved by the owner with the batch plan (2026-12-26):
+  - 503 or 500 is decided by the first refused command. When Redis refuses a command inside a transaction, `EXEC` itself only says `EXECABORT`; the reason, such as `LOADING` or `OOM`, is in `previousErrors`.
+  - The 503 carries the original error as `cause`, only for the log.
+  - The limit of ±85 is now `MAX_GEO_LAT` in `is-coordinate.decorator.ts`, used by the ping and the eval hook.
+  - New test helper `test/integration/setup/test-redis.ts`; its comment lists which file uses which Redis database number.
+  - "No answer" and "connection cut" are tested through a small TCP proxy instead of a paused container.
+  - Race L3 uses two Redis connections, like two API processes.
+  - The metrics library writes `Nan`, not `NaN`.
+- Finding 1 (no test proved that `putOnline()` is a transaction): accepted, fixed with a test.
+- Proof that the tests find mistakes, then undone: without `autoResendUnfulfilledCommands: false`, the "cut" test fails; with a pipeline instead of `multi()`, the tests of the commands fail, for the ping and for `putOnline()`; without `previousErrors`, the tests for `LOADING` and for a full Redis fail.
+- For B2 and B3: use a new database number for every test file that makes riders old, and add it to the comment in `test-redis.ts`. Wait for a reconnect with `redis.once('ready')`, not with `once()` from `node:events`, which also fails on the errors of each attempt.
+- For B3: `offlineLimit()` is the one definition of offline; a last-seen time up to and including the limit is offline. `OPS_CHANNEL` exists in `redis/channels.ts`. Correct the comment of `createActors()` in `eval.service.ts`, which says that riders can stay online forever.
+- Until B3 is live, `riders_overdue` is above 0, because nothing removes silent riders yet.
 
 **For later sections**
 

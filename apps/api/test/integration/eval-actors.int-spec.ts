@@ -2,15 +2,14 @@ import { inArray } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import request from 'supertest';
 import { EARTH_RADIUS_KM, Position } from '../../src/common/earth';
-import { createLogger } from '../../src/common/logger/logger';
 import { Database } from '../../src/database/connect-database';
 import { restaurants, riders, users } from '../../src/database/schema/actors';
 import { UserResponse } from '../../src/modules/auth/auth.dto';
 import { ActorsResponse } from '../../src/modules/eval/eval.dto';
 import { MenuResponse } from '../../src/modules/restaurants/restaurants.dto';
 import { RestaurantsService } from '../../src/modules/restaurants/restaurants.service';
-import { connectRedis } from '../../src/redis/connect-redis';
 import { createTestApp, TestApp } from '../support/test-app';
+import { connectTestRedis } from './setup/test-redis';
 import { connectTestDatabase } from './setup/test-rows';
 
 const NEAR = { lat: 12.97, lng: 77.59 };
@@ -21,12 +20,6 @@ const TOLERANCE_KM = 0.001;
 let testApp: TestApp;
 let database: Database;
 let redis: Redis;
-
-/** All test files share one Redis. A test that breaks keys uses another database number. */
-function connectTestRedis(databaseNumber = 0): Promise<Redis> {
-  const url = `${process.env.TEST_REDIS_URL}/${databaseNumber}`;
-  return connectRedis(url, createLogger({ write: () => undefined }));
-}
 
 beforeAll(async () => {
   database = await connectTestDatabase();

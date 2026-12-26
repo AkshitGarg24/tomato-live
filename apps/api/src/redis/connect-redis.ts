@@ -25,6 +25,9 @@ export async function connectRedis(url: string, logger: Logger): Promise<Redis> 
       // While Redis is down, commands fail at once. A waiting command would be sent after the
       // reconnect, even if its caller already got a timeout error.
       enableOfflineQueue: false,
+      // The same for a command that was sent but not answered when the connection was lost. Sent
+      // again later, an old position could overwrite a newer one.
+      autoResendUnfulfilledCommands: false,
     });
     redis.on('error', (error) => (lastError = error));
     redis.on('ready', () => (lastError = undefined));
