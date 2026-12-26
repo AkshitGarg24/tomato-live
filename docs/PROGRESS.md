@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 to B3 of 7 batches done. Next: `/clear`, then prompt P6 for batch B4 (task 7.6). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 to B4 of 7 batches done. Next: `/clear`, then prompt P6 for batch B5 (tasks 7.7–7.8). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -153,6 +153,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 7 batch B4 done (task 7.6: decline an offer, expiry after 30 seconds). Review: no findings. Report: `docs/reviews/section-07/B4-code-review.md`.
+  - **Stopped at:** B4 closed and committed, not pushed. 735 API unit tests, 608 integration, race and contract tests and 36 script tests pass. The built app was also tried by hand on the local stores.
+  - **Next:** B4 can be pushed; nothing starts dispatch before B5, so no offer exists on the live server. Then `/clear` and P6 for B5 (tasks 7.7–7.8: matcher, and everything that starts dispatch by itself).
+  - **Remember later:** see the B3 and B4 notes in the section file (B5, B6).
+  - **To check by hand:** in `/docs`, the new endpoint.
+  - **Open questions:** none.
 - 2026-12-27: Section 7 batch B3 done (task 7.5: accept an offer). Review: one minor finding about a test, fixed. Report: `docs/reviews/section-07/B3-code-review.md`.
   - **Stopped at:** B3 closed, not committed; the owner commits it. 735 API unit tests, 582 integration, race and contract tests and 36 script tests pass. The built app was also tried by hand on the local stores.
   - **Next:** commit B3 (it can be pushed; nothing starts dispatch before B5, so no offer exists on the live server). Then `/clear` and P6 for B4 (task 7.6: decline and expiry, high risk).

@@ -20,7 +20,8 @@ export interface OfferedRider {
 export interface DispatchEvent {
   /** The id of the row in the timeline. */
   id: number;
-  type: 'OFFER_CREATED' | 'DISPATCH_NO_RIDER' | 'RIDER_ASSIGNED';
+  type:
+    'OFFER_CREATED' | 'OFFER_DECLINED' | 'OFFER_EXPIRED' | 'DISPATCH_NO_RIDER' | 'RIDER_ASSIGNED';
   orderId: string;
   /** Null if there is no offer. */
   offerId: string | null;
@@ -59,6 +60,27 @@ export class OrderDispatchService {
       dispatchStatus,
       at: now,
     };
+  }
+
+  /** The offer ended without a rider for the order, so the search goes on. */
+  async searching(
+    tx: DatabaseOrTransaction,
+    { order, now }: LockedOrder,
+    { id: offerId, riderId, attemptNo: attempt }: OfferedRider,
+    type: 'OFFER_DECLINED' | 'OFFER_EXPIRED',
+  ): Promise<DispatchEvent> {
+    const dispatchStatus = 'SEARCHING';
+    const isDeclined = type === 'OFFER_DECLINED';
+    await update(tx, order.id, { dispatchStatus, updatedAt: now });
+    const id = await addOrderEvent(tx, {
+      orderId: order.id,
+      type,
+      payload: { offer_id: offerId, rider_id: riderId, attempt, dispatch_status: dispatchStatus },
+      actorType: isDeclined ? 'rider' : 'system',
+      actorId: isDeclined ? riderId : null,
+      createdAt: now,
+    });
+    return { id, type, orderId: order.id, offerId, riderId, attempt, dispatchStatus, at: now };
   }
 
   /** The rider has accepted the offer. Throws if the order already has a rider. */

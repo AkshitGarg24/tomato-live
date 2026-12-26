@@ -658,7 +658,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 - [x] **B1** — 7.1, 7.2: queues and the choice of the rider. Both work without changing an order.
 - [x] **B2** — 7.3, 7.4: an offer is created and can be read.
 - [x] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
-- [ ] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
+- [x] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
 - [ ] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
 - [ ] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
 - [ ] **B7** — 7.11, 7.12: delivery. Separate because it can fail for reasons outside the code.
@@ -736,6 +736,19 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Tried by hand with the built app: offer, accept twice, ping, PICKED_UP, DELIVERED. The order channel got one `assignment` and the position.
 - For B4: `accept()` shows the pattern for decline and expiry. `needsAccept()` has the checks that a decline shares.
 - For B5: `riders.claim()` returns only whether it worked. The matcher job needs to know whether there is room left. Until `removeCarried()` exists, a delivered order stays in `rider:{id}:orders`.
+
+**B4 (2026-12-27)** — report: `docs/reviews/section-07/B4-code-review.md`
+
+- 7.6 done: `OfferResponseService.decline()` and `expire()` end an offer, set the order back to `SEARCHING` in the same transaction, then publish and add a dispatch job. `ExpiryProcessor` takes the delayed jobs. Tests: `rider-offers.int-spec.ts`, `offer-expiry.int-spec.ts` (Redis database number 11), races D3 and D11.
+- Review: no findings.
+- Differences from this file, approved by the owner with the batch plan (2026-12-27):
+  - "The offers alternate" is tested without a worker, and the test moves the saved times 31 s into the past. With a timeout of 2 s, both riders would still be in their pause of 10 s.
+  - D3 has no fixed window of 5 ms. The time that is left is adjusted after each round, like the head start in D9, and the test checks that both sides win. D9 and D11 share the same helper (`Balance`).
+  - The matcher job after a decline and an expiry comes in 7.7.
+- Proof that the races find mistakes, then undone: without both checks of `expires_at` in the accept, D3 fails; with a decline without the lock, the second read and the conditions, D11 fails.
+- Tried by hand with the built app: after a decline, the next rider had the offer after 73 ms. Nobody answered it, `offer.expired` came 30.2 s after the offer, and a late accept got `OFFER_EXPIRED`.
+- For B5: add the matcher job in `searchAgain()`, which decline and expiry share, and in `announceAssignment()` for the accept.
+- For B6: the sweeper for expired offers can call `expire()` for each offer. It does nothing if the offer has already ended.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

@@ -11,6 +11,7 @@ import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
 import { DispatchService } from '../../src/modules/dispatch/dispatch.service';
+import { OfferResponseService } from '../../src/modules/dispatch/offer-response.service';
 import { LocationService } from '../../src/modules/location/location.service';
 import { connectTestRedis } from '../integration/setup/test-redis';
 import {
@@ -116,7 +117,7 @@ it('D14: 20 orders with the same nearest rider get 20 different riders', async (
   }
 });
 
-interface Accept {
+interface Answer {
   riderId: string;
   offerId: string;
 }
@@ -127,15 +128,18 @@ const post = ({ app }: TestApp, user: AuthUser, path: string, body?: object) =>
     .set('Authorization', `Bearer ${app.get(TokenService).issue(user).token}`)
     .send(body);
 
-const accept = ({ riderId, offerId }: Accept, app = testApp) =>
+const accept = ({ riderId, offerId }: Answer, app = testApp) =>
   post(app, rider(riderId), `/api/riders/${riderId}/offers/${offerId}/accept`);
+
+const decline = ({ riderId, offerId }: Answer) =>
+  post(testApp, rider(riderId), `/api/riders/${riderId}/offers/${offerId}/decline`);
 
 /** 200, or the code of the error. */
 const resultOf = ({ status, body }: request.Response) =>
   status === 200 ? 200 : ((body as ErrorResponse).error?.code ?? status);
 
 /** Sends all accepts at the same time. Returns how often each result came. */
-async function acceptTogether(accepts: Accept[], app = testApp) {
+async function acceptTogether(accepts: Answer[], app = testApp) {
   const responses = await Promise.all(accepts.map((one) => accept(one, app)));
   const results = responses.map(resultOf);
   const counts: Record<string, number> = {};
@@ -144,7 +148,7 @@ async function acceptTogether(accepts: Accept[], app = testApp) {
 }
 
 /** Adds an open offer. */
-async function offerTo(riderId: string, orderId: string, target = database): Promise<Accept> {
+async function offerTo(riderId: string, orderId: string, target = database): Promise<Answer> {
   const [row] = await target.insert(offers).values(offerOf(orderId, riderId)).returning();
   return { riderId, offerId: row!.id };
 }
@@ -271,29 +275,135 @@ describe('without the indexes for open offers', () => {
   });
 });
 
+/**
+ * Makes two sides of a race reach the lock at almost the same time. After each round, the accept gets
+ * less advantage if it won and more if it lost. The step grows until the other side wins, also on a
+ * slow computer.
+ */
+class Balance {
+  /** The advantage of the accept. Below 0, the other side has it. */
+  ms = 0;
+  private stepMs = 1;
+  private readonly winners: boolean[] = [];
+
+  add(hasAcceptWon: boolean) {
+    this.stepMs = hasAcceptWon === this.winners.at(-1) ? this.stepMs * 2 : 1;
+    this.ms += hasAcceptWon ? -this.stepMs : this.stepMs;
+    this.winners.push(hasAcceptWon);
+  }
+
+  /** Otherwise the two never really raced. */
+  expectBothWon() {
+    expect(new Set(this.winners).size).toBe(2);
+  }
+
+  /** Starts both sides, one of them later. */
+  start<T, U>(accept: () => PromiseLike<T>, other: () => PromiseLike<U>) {
+    return Promise.all([
+      sleep(Math.max(0, -this.ms)).then(accept),
+      sleep(Math.max(0, this.ms)).then(other),
+    ]);
+  }
+}
+
+async function offerOfId(id: string) {
+  const [row] = await database.select().from(offers).where(eq(offers.id, id));
+  return row!;
+}
+
+it('D3: an accept against the expiry of the offer never leaves both', async () => {
+  const offerResponse = testApp.app.get(OfferResponseService, { strict: false });
+  // Here the advantage is the time that is left when both start.
+  const balance = new Balance();
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id: riderId } = await createRider(database);
+    const { id } = await readyOrder();
+    const [row] = await database
+      .insert(offers)
+      .values({
+        ...offerOf(id, riderId),
+        createdAt: sql`clock_timestamp() - interval '30 seconds'`,
+        expiresAt: sql`clock_timestamp() + ${balance.ms} * interval '1 millisecond'`,
+      })
+      .returning();
+    const offerId = row!.id;
+    const [accepted] = await Promise.all([
+      accept({ riderId, offerId }),
+      offerResponse.expire(offerId),
+    ]);
+
+    const result = resultOf(accepted);
+    expect([200, 'OFFER_EXPIRED']).toContain(result);
+    balance.add(result === 200);
+    if (result !== 200 && (await offerOfId(offerId)).status === 'PENDING') {
+      // The expiry came just too early, and the accept just too late.
+      expect(await stateOf(id)).toMatchObject({ order: { riderId: null }, types: [] });
+      await sleep(2);
+      await offerResponse.expire(offerId);
+    }
+
+    const offer = await offerOfId(offerId);
+    const { order, types } = await stateOf(id);
+    const load = (await loadsOf([riderId])).get(riderId);
+    if (result === 200) {
+      expect(offer.status).toBe('ACCEPTED');
+      expect(offer.respondedAt! < offer.expiresAt).toBe(true);
+      expect(order).toMatchObject({ riderId, dispatchStatus: 'ASSIGNED' });
+      expect(types).toEqual(['RIDER_ASSIGNED']);
+      expect(load).toBe(1);
+    } else {
+      expect(offer.status).toBe('EXPIRED');
+      expect(offer.respondedAt! >= offer.expiresAt).toBe(true);
+      expect(order).toMatchObject({ riderId: null, dispatchStatus: 'SEARCHING' });
+      expect(types).toEqual(['OFFER_EXPIRED']);
+      expect(load).toBe(0);
+    }
+  }
+  balance.expectBothWon();
+});
+
+it('D11: of an accept and a decline of the same offer, the first one counts', async () => {
+  const balance = new Balance();
+  for (let round = 1; round <= ROUNDS; round++) {
+    const { id: riderId } = await createRider(database);
+    const { id } = await readyOrder();
+    const offer = await offerTo(riderId, id);
+    const responses = await balance.start(
+      () => accept(offer),
+      () => decline(offer),
+    );
+
+    const results = responses.map(resultOf);
+    const hasAcceptWon = results[0] === 200;
+    expect(results).toEqual(hasAcceptWon ? [200, 'OFFER_NOT_PENDING'] : ['OFFER_NOT_PENDING', 200]);
+    balance.add(hasAcceptWon);
+    expect((await offerOfId(offer.offerId)).status).toBe(hasAcceptWon ? 'ACCEPTED' : 'DECLINED');
+    expect(await stateOf(id)).toMatchObject({
+      order: hasAcceptWon
+        ? { riderId, dispatchStatus: 'ASSIGNED' }
+        : { riderId: null, dispatchStatus: 'SEARCHING' },
+      types: [hasAcceptWon ? 'RIDER_ASSIGNED' : 'OFFER_DECLINED'],
+    });
+    expect((await loadsOf([riderId])).get(riderId)).toBe(hasAcceptWon ? 1 : 0);
+  }
+  balance.expectBothWon();
+});
+
 it('D9: a cancellation by an admin against an accept always wins and leaves no load', async () => {
-  const results: unknown[] = [];
-  // The accept reads the offer before it locks the order, so it needs a head start. After each round it
-  // gets less if it won and more if it lost: then both reach the lock at almost the same time. Below 0,
-  // the cancellation starts first. The step grows until the other side wins, also on a slow computer.
-  let headStartMs = 0;
-  let stepMs = 1;
+  // The accept reads the offer before it locks the order, so it needs a head start.
+  const balance = new Balance();
   for (let round = 1; round <= ROUNDS; round++) {
     const { id: riderId } = await createRider(database, { activeOrders: 1 });
     const { id } = await readyOrder();
     const offer = await offerTo(riderId, id);
-    const [accepted, cancelled] = await Promise.all([
-      sleep(Math.max(0, -headStartMs)).then(() => accept(offer)),
-      sleep(Math.max(0, headStartMs)).then(() =>
-        post(testApp, admin, `/api/orders/${id}/status`, { status: 'CANCELLED' }),
-      ),
-    ]);
+    const [accepted, cancelled] = await balance.start(
+      () => accept(offer),
+      () => post(testApp, admin, `/api/orders/${id}/status`, { status: 'CANCELLED' }),
+    );
 
     expect(cancelled.status).toBe(200);
     const result = resultOf(accepted);
-    stepMs = result === results.at(-1) ? stepMs * 2 : 1;
-    headStartMs += result === 200 ? -stepMs : stepMs;
-    results.push(result);
+    balance.add(result === 200);
     expect([200, 'OFFER_NOT_PENDING']).toContain(result);
     const { order, types } = await stateOf(id);
     expect(order).toMatchObject({
@@ -305,6 +415,5 @@ it('D9: a cancellation by an admin against an accept always wins and leaves no l
     );
     expect((await loadsOf([riderId])).get(riderId)).toBe(1);
   }
-  // Otherwise the two never really raced.
-  expect(new Set(results).size).toBe(2);
+  balance.expectBothWon();
 });

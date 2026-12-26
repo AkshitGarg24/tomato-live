@@ -13,7 +13,7 @@ import { Roles } from '../auth/roles.decorator';
 import { RidersService } from '../riders/riders.service';
 import { OfferResponseService } from './offer-response.service';
 import { OffersService } from './offers.service';
-import { AcceptedOfferResponse, OffersResponse } from './rider-offers.dto';
+import { AcceptedOfferResponse, DeclinedOfferResponse, OffersResponse } from './rider-offers.dto';
 
 @ApiTags('Riders')
 @ApiNeedsToken()
@@ -86,5 +86,40 @@ export class RiderOffersController {
   ): Promise<AcceptedOfferResponse> {
     if (id !== user.id) throw new AppException('NOT_FOUND', 'Rider not found.');
     return this.offerResponse.accept(id, offerId);
+  }
+
+  @Post(':id/offers/:offerId/decline')
+  @HttpCode(200)
+  @Roles('rider')
+  @ApiOperation({
+    summary: 'Decline an offer (rider)',
+    description:
+      'The order goes to the next rider at once. Declining the same offer again changes nothing. A ' +
+      'body is ignored.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid', description: 'Your own id.' })
+  @ApiParam({ name: 'offerId', format: 'uuid' })
+  @ApiOkResponse({ type: DeclinedOfferResponse })
+  @ApiInvalidInput('offerId', 'must be a UUID')
+  @ApiErrorResponse('NOT_FOUND', 'This is not your own id, or you have no such offer.', {
+    message: 'Offer not found.',
+  })
+  // The first of these two is the example in the documentation.
+  @ApiErrorResponse('OFFER_EXPIRED', 'The 30 seconds are over.', {
+    message: 'The time to answer this offer is over.',
+  })
+  @ApiErrorResponse('OFFER_NOT_PENDING', 'You have accepted the offer, or it was cancelled.', {
+    message: 'You have already accepted this offer.',
+  })
+  @ApiErrorResponse('SERVICE_UNAVAILABLE', 'The database is busy. Nothing was saved.', {
+    message: 'The database is busy or not reachable. Nothing was saved, so you can try again.',
+  })
+  decline(
+    @CurrentUser() user: AuthUser,
+    @IdParam() id: string,
+    @IdParam('offerId') offerId: string,
+  ): Promise<DeclinedOfferResponse> {
+    if (id !== user.id) throw new AppException('NOT_FOUND', 'Rider not found.');
+    return this.offerResponse.decline(id, offerId);
   }
 }

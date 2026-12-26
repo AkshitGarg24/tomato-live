@@ -16,8 +16,10 @@ import { TokenService } from '../../src/modules/auth/token.service';
 import { OffersService } from '../../src/modules/dispatch/offers.service';
 import type {
   AcceptedOfferResponse,
+  DeclinedOfferResponse,
   OffersResponse,
 } from '../../src/modules/dispatch/rider-offers.dto';
+import { OrderDispatchService } from '../../src/modules/orders/order-dispatch.service';
 import type { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
 import { RidersService } from '../../src/modules/riders/riders.service';
 import { connectRedis } from '../../src/redis/connect-redis';
@@ -76,15 +78,23 @@ const http = () => request(testApp.app.getHttpServer());
 const tokenOf = (user: AuthUser) => `Bearer ${testApp.app.get(TokenService).issue(user).token}`;
 const listAs = (user: AuthUser, id: string) =>
   http().get(`/api/riders/${id}/offers`).set('Authorization', tokenOf(user));
-const acceptAs = (user: AuthUser, id: string, offerId: string, body?: object) =>
-  http()
-    .post(`/api/riders/${id}/offers/${offerId}/accept`)
-    .set('Authorization', tokenOf(user))
-    .send(body);
+const answerAs =
+  (answer: 'accept' | 'decline') => (user: AuthUser, id: string, offerId: string, body?: object) =>
+    http()
+      .post(`/api/riders/${id}/offers/${offerId}/${answer}`)
+      .set('Authorization', tokenOf(user))
+      .send(body);
+const acceptAs = answerAs('accept');
+const declineAs = answerAs('decline');
 
 async function accept(offerId: string) {
   const response = await acceptAs(rider(riderId), riderId, offerId).expect(200);
   return response.body as AcceptedOfferResponse;
+}
+
+async function decline(offerId: string) {
+  const response = await declineAs(rider(riderId), riderId, offerId).expect(200);
+  return response.body as DeclinedOfferResponse;
 }
 
 async function changeStatus(user: AuthUser, orderId: string, status: OrderStatus) {
@@ -196,7 +206,7 @@ describe('GET /api/riders/:id/offers', () => {
   });
 });
 
-/** Everything that an accept can write to Postgres. */
+/** Everything that an answer can write to Postgres. */
 async function saved(orderId: string) {
   const [order] = await database.select().from(orders).where(eq(orders.id, orderId));
   const [row] = await database.select().from(riders).where(eq(riders.id, riderId));
@@ -513,6 +523,238 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
       expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
       await waitUntil(() => failures().list.length === 1 && failures().messages.length === 1);
+    });
+  });
+});
+
+describe('POST /api/riders/:id/offers/:offerId/decline', () => {
+  beforeEach(() => redis.flushdb());
+
+  const dispatchJobs = async () => {
+    const ids = await redis.lrange('bull:dispatch:wait', 0, -1);
+    const jobs = await Promise.all(ids.map((id) => redis.hget(`bull:dispatch:${id}`, 'data')));
+    return jobs.map((data) => JSON.parse(data!) as unknown);
+  };
+
+  it('saves everything with one time, announces it, and starts the next search', async () => {
+    const { id, orderId } = await offer({ attemptNo: 3 });
+    await setLoad(1);
+    await database.update(orders).set({ dispatchAttempts: 3 }).where(eq(orders.id, orderId));
+    expect(await decline(id)).toEqual({ offer_id: id, order_id: orderId, status: 'DECLINED' });
+    await waitUntil(() => messagesAbout(orderId).length === 2);
+    const { order, load, offers: rows, events } = await saved(orderId);
+
+    const now = order.updatedAt;
+    expect(order).toMatchObject({
+      status: 'READY',
+      riderId: null,
+      dispatchStatus: 'SEARCHING',
+      dispatchAttempts: 3,
+      assignedAt: null,
+    });
+    expect(rows).toMatchObject([{ id, status: 'DECLINED', respondedAt: now }]);
+    expect(load).toBe(1);
+    expect(events).toEqual([
+      {
+        id: expect.any(Number) as number,
+        orderId,
+        type: 'OFFER_DECLINED',
+        payload: { offer_id: id, rider_id: riderId, attempt: 3, dispatch_status: 'SEARCHING' },
+        actorType: 'rider',
+        actorId: riderId,
+        createdAt: now,
+      },
+    ]);
+
+    const at = now.toISOString();
+    expect(messagesAbout(orderId)).toEqual([
+      {
+        channel: `chan:order:${orderId}`,
+        message: {
+          type: 'dispatch',
+          event_id: events[0]!.id,
+          dispatch_status: 'SEARCHING',
+          attempt: 3,
+          at,
+        },
+      },
+      {
+        channel: 'chan:ops',
+        message: {
+          type: 'OFFER_DECLINED',
+          order_id: orderId,
+          offer_id: id,
+          rider_id: riderId,
+          attempt: 3,
+          at,
+        },
+      },
+    ]);
+    expect(await dispatchJobs()).toEqual([{ order_id: orderId }]);
+    expect(await offersOf()).toEqual([]);
+  });
+
+  it('changes nothing when it is repeated, also after a cancellation', async () => {
+    const { id, orderId } = await offer();
+    const first = await decline(id);
+    await waitUntil(() => messagesAbout(orderId).length === 2);
+    // While the first job waits, a second one would be ignored, and the test would not see it.
+    await redis.flushdb();
+    const declined = await saved(orderId);
+    expect(await decline(id)).toEqual(first);
+    expect(await saved(orderId)).toEqual(declined);
+
+    await changeStatus(admin, orderId, 'CANCELLED');
+    const cancelled = await saved(orderId);
+    expect(await decline(id)).toEqual(first);
+    expect(await saved(orderId)).toEqual(cancelled);
+
+    await sleep(100);
+    expect(messagesAbout(orderId)).toHaveLength(2);
+    expect(await dispatchJobs()).toEqual([]);
+  });
+
+  it.each<[string, string, Parameters<typeof offer>[0]]>([
+    ['over, but not marked yet', 'OFFER_EXPIRED', endingIn(-0.1)],
+    ['expired', 'OFFER_EXPIRED', { ...endingIn(-5), status: 'EXPIRED' }],
+    ['accepted', 'OFFER_NOT_PENDING', { status: 'ACCEPTED' }],
+    ['cancelled', 'OFFER_NOT_PENDING', { ...endingIn(-5), status: 'CANCELLED' }],
+  ])('refuses an offer that is %s with %s', async (_name, code, changes) => {
+    const { id, orderId } = await offer(changes);
+    const before = await saved(orderId);
+    const response = await declineAs(rider(riderId), riderId, id).expect(409);
+
+    expect((response.body as ErrorResponse).error.code).toBe(code);
+    expect(await saved(orderId)).toEqual(before);
+    expect(await dispatchJobs()).toEqual([]);
+    expect(messagesAbout(orderId)).toEqual([]);
+  });
+
+  it('is final: the first answer counts', async () => {
+    const declined = await offer();
+    await decline(declined.id);
+    const tooLate = await acceptAs(rider(riderId), riderId, declined.id).expect(409);
+    const accepted = await offer();
+    await accept(accepted.id);
+    const alsoTooLate = await declineAs(rider(riderId), riderId, accepted.id).expect(409);
+
+    expect(tooLate.body).toMatchObject({ error: { code: 'OFFER_NOT_PENDING' } });
+    expect(alsoTooLate.body).toMatchObject({
+      error: { code: 'OFFER_NOT_PENDING', message: 'You have already accepted this offer.' },
+    });
+    expect(await saved(declined.orderId)).toMatchObject({ order: { riderId: null }, load: 1 });
+    expect(await saved(accepted.orderId)).toMatchObject({ order: { riderId } });
+  });
+
+  it('works for a rider who is full', async () => {
+    await setLoad(2);
+    const { id, orderId } = await offer();
+    await decline(id);
+
+    expect(await saved(orderId)).toMatchObject({ load: 2, offers: [{ status: 'DECLINED' }] });
+  });
+
+  it('ignores the body, and works for ids in capital letters and riders who are offline', async () => {
+    const { id, orderId } = await offer();
+    expect(await redis.zscore('riders:last_seen', riderId)).toBeNull();
+    const response = await declineAs(rider(riderId), riderId.toUpperCase(), id.toUpperCase(), {
+      status: 'ACCEPTED',
+      order_id: 5,
+    }).expect(200);
+
+    expect(response.body).toEqual({ offer_id: id, order_id: orderId, status: 'DECLINED' });
+  });
+
+  it('refuses everybody else', async () => {
+    const { id, orderId } = await offer();
+    const { id: other } = await createRider(database);
+    const before = await saved(orderId);
+
+    for (const [ownId, path, offerId, message] of [
+      [other, riderId, id, 'Rider not found.'],
+      [other, other, id, 'Offer not found.'],
+      [riderId, riderId, randomUUID(), 'Offer not found.'],
+    ] as const) {
+      const response = await declineAs(rider(ownId), path, offerId).expect(404);
+      expect(response.body).toMatchObject({ error: { code: 'NOT_FOUND', message } });
+    }
+    for (const user of [customer(riderId), staffOf(riderId), admin]) {
+      await declineAs(user, riderId, id).expect(403);
+    }
+    await http().post(`/api/riders/${riderId}/offers/${id}/decline`).expect(401);
+    for (const [path, offerId, field] of [
+      ['me', id, 'id'],
+      [riderId, '1', 'offerId'],
+    ] as const) {
+      const response = await declineAs(rider(riderId), path, offerId).expect(400);
+      expect(response.body).toMatchObject({ error: { details: { fields: [{ field }] } } });
+    }
+    expect(await saved(orderId)).toEqual(before);
+  });
+
+  it('works although only one database connection is free', async () => {
+    const { id } = await offer();
+
+    await withOneConnection(database, () => decline(id));
+  });
+
+  it('saves nothing when the change of the offer or of the order fails', async () => {
+    const { id, orderId } = await offer();
+    const before = await saved(orderId);
+    const end = jest
+      .spyOn(testApp.app.get(OffersService, { strict: false }), 'end')
+      .mockResolvedValue(false);
+    await declineAs(rider(riderId), riderId, id).expect(500);
+    end.mockRestore();
+    jest
+      .spyOn(testApp.app.get(OrderDispatchService, { strict: false }), 'searching')
+      .mockRejectedValue(new Error('Test failure'));
+    await declineAs(rider(riderId), riderId, id).expect(500);
+
+    expect(await saved(orderId)).toEqual(before);
+    expect(await dispatchJobs()).toEqual([]);
+  });
+
+  describe('without Redis', () => {
+    const failures = () => ({
+      jobs: logsOf('job.add_failed'),
+      messages: logsOf('dispatch.publish_failed'),
+    });
+
+    it('succeeds at once if the connection is lost', async () => {
+      const { id, orderId } = await offer();
+      appRedis.disconnect();
+      const startedAt = performance.now();
+      try {
+        await decline(id);
+        expect(performance.now() - startedAt).toBeLessThan(900);
+      } finally {
+        await appRedis.connect();
+      }
+
+      expect(await saved(orderId)).toMatchObject({ offers: [{ status: 'DECLINED' }] });
+      expect(failures()).toMatchObject({
+        jobs: [{ level: 'warn', queue: 'dispatch', order_id: orderId }],
+        messages: [{ level: 'warn', order_id: orderId, type: 'OFFER_DECLINED' }],
+      });
+    });
+
+    it('succeeds after 1 second if Redis does not answer', async () => {
+      const { id, orderId } = await offer();
+      const held = proxy.hold();
+      const startedAt = performance.now();
+      try {
+        await decline(id);
+        expect(performance.now() - startedAt).toBeLessThan(2_000);
+        await held;
+      } finally {
+        const isBack = once(appRedis, 'ready');
+        proxy.cut();
+        await isBack;
+      }
+
+      expect(await saved(orderId)).toMatchObject({ offers: [{ status: 'DECLINED' }] });
+      await waitUntil(() => failures().jobs.length === 1 && failures().messages.length === 1);
     });
   });
 });

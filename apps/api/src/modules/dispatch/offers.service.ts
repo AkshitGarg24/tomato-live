@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, lte, sql } from 'drizzle-orm';
 import { AppConfig } from '../../common/config/app-config';
 import {
   DATABASE,
@@ -72,20 +72,28 @@ export class OffersService {
     return offer;
   }
 
+  /** For background jobs. Requests use find(), which checks whose offer it is. */
+  async findById(database: DatabaseOrTransaction, id: string): Promise<Offer | undefined> {
+    const [offer] = await database.select().from(offers).where(eq(offers.id, id));
+    return offer;
+  }
+
   /**
-   * Ends an open offer whose time is not over at `now`. Returns whether it did. The caller locks the
-   * order and checks the offer. The conditions also protect it from code without the lock.
+   * Ends an open offer. Its time must be over at `now` for EXPIRED, and must not be over for an answer
+   * of the rider. Returns whether it did. The caller locks the order. The conditions also protect the
+   * offer from code without the lock.
    */
   async end(
     tx: DatabaseOrTransaction,
     id: string,
-    status: 'ACCEPTED',
+    status: 'ACCEPTED' | 'DECLINED' | 'EXPIRED',
     now: Date,
   ): Promise<boolean> {
+    const isInTime = status === 'EXPIRED' ? lte(offers.expiresAt, now) : gt(offers.expiresAt, now);
     const ended = await tx
       .update(offers)
       .set({ status, respondedAt: now })
-      .where(and(eq(offers.id, id), eq(offers.status, 'PENDING'), gt(offers.expiresAt, now)))
+      .where(and(eq(offers.id, id), eq(offers.status, 'PENDING'), isInTime))
       .returning({ id: offers.id });
     return ended.length > 0;
   }

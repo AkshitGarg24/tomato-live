@@ -67,3 +67,15 @@ export class AcceptedOfferResponse {
   @ApiProperty({ description: 'The order as it is now.' })
   order!: OrderDto;
 }
+
+/** The answer to a decline (§11.9). */
+export class DeclinedOfferResponse {
+  @ApiProperty({ format: 'uuid' })
+  offer_id!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  order_id!: string;
+
+  @ApiProperty({ enum: ['DECLINED'] })
+  status!: 'DECLINED';
+}
