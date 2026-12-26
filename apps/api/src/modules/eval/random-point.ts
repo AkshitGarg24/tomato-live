@@ -1,4 +1,4 @@
-import { EARTH_RADIUS_KM, Position } from '../../common/earth';
+import { EARTH_RADIUS_KM, Position, toRadians } from '../../common/earth';
 
 /** A random place at most this far from the centre. Every place in the circle is equally likely. */
 export function randomPointWithin(centre: Position, radiusKm: number): Position {
@@ -18,7 +18,6 @@ export function randomPointWithin(centre: Position, radiusKm: number): Position 
   return { lat: toDegrees(newLat), lng: wrapLng(centre.lng + toDegrees(lngChange)) };
 }
 
-const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 const toDegrees = (radians: number) => (radians * 180) / Math.PI;
 
 /** East of 180 degrees, the longitude continues at -180. */

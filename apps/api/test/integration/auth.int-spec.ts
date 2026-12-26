@@ -147,6 +147,7 @@ describe('POST /api/auth/register', () => {
     { field: 'name', value: '   ' },
     { field: 'name', value: 'A'.repeat(101) },
     { field: 'name', value: 'As\0ha' },
+    { field: 'name', value: 'Asha\ud800' },
     { field: 'name', value: { first: 'Asha' } },
   ])('refuses $field = $value', async ({ field, value }) => {
     const valid = { email: newEmail(), password: PASSWORD, name: 'Asha' };
