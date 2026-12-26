@@ -294,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print eight lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one order in the live database, at latitude 0 and longitude 0. The order is paid and then cancelled, so it waits for its refund. Then check by hand:
+It must print nine lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and two orders in the live database, at a random place in an empty part of the Atlantic. One order is delivered. The other is paid and then cancelled, and the worker refunds it within an hour. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -310,6 +310,9 @@ It must print eight lines that start with `ok`. Each run leaves a rider, a resta
 | [ ] `npm run sign-webhook` exits without `FAILED` for an unpaid order, without an option and with `--forge`, `--stale` and `--replay`. Cancel the order afterwards | Terminal; the [README](../README.md#try-the-api) shows how to create an order |
 | [ ] A customer pays their own order with `POST /api/mock-provider/pay`: 200 with `"result": "processed"`, and a second click gets `409 DUPLICATE_EVENT`. Cancel the order afterwards | Chrome: `<live URL>/docs`, with the token of the customer |
 | [ ] A rider goes offline: create a rider with `POST /api/eval/actors` and send one location with `POST /api/riders/{id}/location` (202). 60 to about 65 s later, the line `riders.offline` has the id of this rider. Not right after the command for 220 actors, because the line names at most 20 riders | Chrome: `<live URL>/docs`, with the token of the rider. Then the deploy log of `worker` |
+| [ ] An offer moves to the next rider: create two riders, a restaurant and a customer with `POST /api/eval/actors`, and bring a paid order to READY, as in the [README](../README.md#try-the-api). Send a location of both riders first. One of them has the offer in `GET /api/riders/{id}/offers`. Do not answer it. About 15 s after READY, send the location of the other rider again, because riders go offline 60 s after their last location. After 30 s the other one has the offer, and an accept of the first one gets `409 OFFER_EXPIRED`. Accept as the second rider, then PICKED_UP and DELIVERED | Terminal or Chrome: `<live URL>/docs` |
+| [ ] The same check left the lines `offer.created` (twice) and `offer.expired`, and there is no line `job.failed` | Deploy log of `worker` |
+| [ ] `dispatch_time_to_assign_seconds_count` is above 0, and `dispatch_offers` and `queue_jobs` show numbers, not `NaN`. The first one starts at 0 with every deploy | `<live URL>/metrics` |
 | [ ] `riders_overdue` is 0: the worker takes silent riders offline | `<live URL>/metrics` |
 | [ ] No line `job.register_failed` | Deploy log of `worker` |
 | [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
@@ -356,6 +359,8 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | The deploy is waiting or was skipped | The tests on GitHub are still running or have failed |
 | Smoke check: `Send a forged webhook` fails with `SIGNATURE_EXPIRED` | The clock of your computer or of the server is wrong by more than 5 minutes |
 | Smoke check: `Pay the order` fails with `INVALID_SIGNATURE` | The secrets differ. `WEBHOOK_SECRET` of `api` must be the value of step 8. If your own shell sets `WEBHOOK_SECRET`, the smoke check uses that value |
+| Smoke check: `Wait for the offer` fails with `no offer within 10 s` | Usually `worker` is not running, or it cannot reach Redis. Look for `job.failed` in its log. If `queue_jobs{queue="dispatch",state="waiting"}` in `/metrics` stays above 0, nobody takes the jobs. The order of the check is cancelled after 30 minutes, once a worker runs |
+| `dispatch_offers` or `queue_jobs` is `NaN` | Postgres (`dispatch_offers`) or Redis (`queue_jobs`) did not answer within 5 s. Check `/health/ready` |
 | Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |
 
 ## Later

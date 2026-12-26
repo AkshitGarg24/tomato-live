@@ -1,20 +1,30 @@
 // Checks a running deployment from the outside, after every deploy. Each run leaves three test users
-// (a rider, a restaurant owner and a customer) and one cancelled order, which waits for its refund, in
-// its database.
+// (a rider, a restaurant owner and a customer), one delivered order, and one cancelled order, which waits
+// for its refund, in its database.
 // Usage: npm run smoke -- https://<live URL>
 // The secret of the webhook is WEBHOOK_SECRET from the environment, or the public value of the brief.
 import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const REQUEST_LIMIT_MS = 10_000;
-// In the ocean, so that no real order is ever offered to a rider that a check left online.
-const TEST_PLACE = { lat: 0, lng: 0 };
+// The worker needs less than a second. The sweeper repairs a missed job within 10.
+const OFFER_LIMIT_MS = 10_000;
+const OFFER_INTERVAL_MS = 500;
+// In an empty part of the Atlantic, so that no real order is ever offered to a rider of a check. Another
+// place in every run: the rider of the last run can still be online, and would get the order.
+const TEST_PLACE = { lat: randomBetween(-10, 0), lng: randomBetween(-30, -20) };
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'whsec_aiopen_r2_test';
 
 const baseUrl = parseBaseUrl(process.argv[2]);
 if (!baseUrl) {
   console.error('Usage: npm run smoke -- <URL>, such as https://example.com');
   process.exit(1);
+}
+
+/** With 6 decimals, which is about 10 cm. */
+function randomBetween(from, to) {
+  return Number((from + Math.random() * (to - from)).toFixed(6));
 }
 
 /** Only the origin is used, so a final slash in the argument does not matter. */
@@ -99,6 +109,67 @@ async function checkToken(role, { id, token }) {
 
 // One rider, restaurant and customer with working tokens, once the check of the eval hook has passed.
 let actors;
+
+/** The request for an order of two items, with the price of one. */
+async function newOrder(idempotencyKey) {
+  const { restaurant, customer } = actors;
+  const { token } = customer;
+  const item = await step('Read the menu', async () => {
+    const { json } = await sendForJson(`/api/restaurants/${restaurant.id}/menu`, 200, { token });
+    assert.ok(json?.items?.length > 0, 'the menu is empty');
+    return json.items[0];
+  });
+  const json = {
+    restaurant_id: restaurant.id,
+    items: [{ menu_item_id: item.id, quantity: 2 }],
+    delivery: TEST_PLACE,
+  };
+  return { request: { token, idempotencyKey, json }, price: item.price };
+}
+
+function createOrder({ request, price }) {
+  return step('Create an order', async () => {
+    const { json } = await sendForJson('/api/orders', 201, request);
+    assert.ok(json?.id, 'the order has no id');
+    assert.equal(json.status, 'PLACED', 'wrong status');
+    assert.ok(typeof json.total === 'number' && json.total > 0, 'wrong total');
+    assert.equal(json.pricing?.subtotal, 2 * price, 'the subtotal does not match the menu');
+    return json;
+  });
+}
+
+const paymentOf = (order) => ({
+  id: `evt_smoke_${randomUUID()}`,
+  type: 'payment.succeeded',
+  data: { order_id: order.id, amount: order.total },
+});
+
+/** Sends the signed webhook of the payment, and returns it. */
+async function pay(payment) {
+  const webhook = { json: payment, signature: signatureOf(payment, WEBHOOK_SECRET) };
+  await step('Pay the order', async () => {
+    const { json } = await sendForJson('/api/payments/webhook', 200, webhook);
+    assert.deepEqual(json, { received: true, result: 'processed' });
+  });
+  return webhook;
+}
+
+/** Asks for the offers of the rider until the order is among them. Returns the id of the offer. */
+async function waitForOffer(rider, orderId) {
+  const deadline = Date.now() + OFFER_LIMIT_MS;
+  while (Date.now() < deadline) {
+    const { json } = await sendForJson(`/api/riders/${rider.id}/offers`, 200, {
+      token: rider.token,
+    });
+    const offer = json?.offers?.find(({ order_id }) => order_id === orderId);
+    if (offer) {
+      assert.ok(offer.offer_id, 'the offer has no offer_id');
+      return offer.offer_id;
+    }
+    await sleep(OFFER_INTERVAL_MS);
+  }
+  throw new Error(`no offer within ${OFFER_LIMIT_MS / 1000} s. Is the worker running?`);
+}
 
 const checks = {
   '/health/live: the process is running': async () => {
@@ -197,34 +268,13 @@ const checks = {
     const { restaurant, customer } = actors;
     const { token } = customer;
 
-    const item = await step('Read the menu', async () => {
-      const { json } = await sendForJson(`/api/restaurants/${restaurant.id}/menu`, 200, { token });
-      assert.ok(json?.items?.length > 0, 'the menu is empty');
-      return json.items[0];
-    });
-
-    const newOrder = {
-      token,
-      // Always the same: the customer is new in every run, and each customer has their own keys.
-      idempotencyKey: 'smoke-1',
-      json: {
-        restaurant_id: restaurant.id,
-        items: [{ menu_item_id: item.id, quantity: 2 }],
-        delivery: TEST_PLACE,
-      },
-    };
-    const order = await step('Create an order', async () => {
-      const { json } = await sendForJson('/api/orders', 201, newOrder);
-      assert.ok(json?.id, 'the order has no id');
-      assert.equal(json.status, 'PLACED', 'wrong status');
-      assert.ok(typeof json.total === 'number' && json.total > 0, 'wrong total');
-      assert.equal(json.pricing?.subtotal, 2 * item.price, 'the subtotal does not match the menu');
-      return json;
-    });
+    // Always the same key: the customer is new in every run, and each customer has their own keys.
+    const wanted = await newOrder('smoke-1');
+    const order = await createOrder(wanted);
     const path = `/api/orders/${order.id}`;
 
     await step('Repeat with the same key', async () => {
-      const { headers, json } = await sendForJson('/api/orders', 201, newOrder);
+      const { headers, json } = await sendForJson('/api/orders', 201, wanted.request);
       assert.equal(json?.id, order.id, 'a second order was created');
       assert.equal(headers.get('Idempotent-Replayed'), 'true', 'wrong Idempotent-Replayed header');
     });
@@ -246,11 +296,7 @@ const checks = {
       assert.equal(json?.error?.code, 'PAYMENT_REQUIRED');
     });
 
-    const payment = {
-      id: `evt_smoke_${randomUUID()}`,
-      type: 'payment.succeeded',
-      data: { order_id: order.id, amount: order.total },
-    };
+    const payment = paymentOf(order);
     // The same event as the payment below, which would fail if this one were saved.
     await step('Send a forged webhook', async () => {
       const { json } = await sendForJson('/api/payments/webhook', 400, {
@@ -260,11 +306,7 @@ const checks = {
       assert.equal(json?.error?.code, 'INVALID_SIGNATURE');
     });
 
-    const webhook = { json: payment, signature: signatureOf(payment, WEBHOOK_SECRET) };
-    await step('Pay the order', async () => {
-      const { json } = await sendForJson('/api/payments/webhook', 200, webhook);
-      assert.deepEqual(json, { received: true, result: 'processed' });
-    });
+    const webhook = await pay(payment);
 
     await step('Read the paid order', async () => {
       const { json } = await sendForJson(path, 200, { token });
@@ -286,6 +328,51 @@ const checks = {
       assert.equal(json.cancelled_by, 'customer', 'wrong cancelled_by');
       assert.equal(json.payment_status, 'REFUND_PENDING', 'wrong payment_status');
     });
+  },
+
+  '/api/riders/:id/offers: a rider gets an order and delivers it': async () => {
+    assert.ok(actors, 'No rider to deliver an order, because the check of the eval hook failed');
+    const { rider, restaurant, customer } = actors;
+    const order = await createOrder(await newOrder('smoke-2'));
+    await pay(paymentOf(order));
+
+    const setStatus = (status, { token }) =>
+      step(`Change the status to ${status}`, async () => {
+        const { json } = await sendForJson(`/api/orders/${order.id}/status`, 200, {
+          token,
+          json: { status },
+        });
+        assert.equal(json?.status, status, 'wrong status');
+      });
+
+    // The last location can be too old if the server was slow.
+    await step('Send a location before the order is READY', () =>
+      send(`/api/riders/${rider.id}/location`, 202, { token: rider.token, json: TEST_PLACE }),
+    );
+    await setStatus('READY', restaurant);
+    const offerId = await step('Wait for the offer', () => waitForOffer(rider, order.id));
+
+    for (const name of ['Accept the offer', 'Accept the offer again']) {
+      await step(name, async () => {
+        const path = `/api/riders/${rider.id}/offers/${offerId}/accept`;
+        // The endpoint ignores the body.
+        const { json } = await sendForJson(path, 200, { token: rider.token, json: {} });
+        assert.equal(json?.order_id, order.id, 'wrong order_id');
+        assert.equal(json.status, 'ACCEPTED', 'wrong status');
+      });
+    }
+
+    const readOrder = (name, status) =>
+      step(name, async () => {
+        const { token } = customer;
+        const { json } = await sendForJson(`/api/orders/${order.id}`, 200, { token });
+        assert.equal(json?.status, status, 'wrong status');
+        assert.equal(json.rider?.id, rider.id, 'wrong rider');
+      });
+    await readOrder('Read the assigned order', 'READY');
+    await setStatus('PICKED_UP', rider);
+    await setStatus('DELIVERED', rider);
+    await readOrder('Read the delivered order', 'DELIVERED');
   },
 };
 

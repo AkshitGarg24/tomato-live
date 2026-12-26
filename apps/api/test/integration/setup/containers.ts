@@ -56,7 +56,7 @@ export function startPostgres(hostPort?: number): Promise<StartedTestContainer> 
 
 export function startRedis(hostPort?: number): Promise<StartedTestContainer> {
   return new GenericContainer('redis:7-bookworm')
-    .withCommand(['redis-server', '--maxmemory-policy', 'noeviction'])
+    .withCommand(['redis-server', '--maxmemory-policy', 'noeviction', '--databases', '32'])
     .withExposedPorts(hostPort ? { container: 6379, host: hostPort } : 6379)
     .withWaitStrategy(
       Wait.forAll([Wait.forListeningPorts(), Wait.forLogMessage(/Ready to accept connections/)]),

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 to B6 of 7 batches done. Next: `/clear`, then prompt P6 for batch B7 (tasks 7.11–7.12). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). All 7 batches done; the section is being closed. Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -155,6 +155,9 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 7 batch B7 done (tasks 7.11–7.12: metrics, contract test, smoke check until DELIVERED, ADR 0003, walkthrough answers). Review: two minor findings in the documentation, both fixed. Report: `docs/reviews/section-07/B7-code-review.md`.
+  - **Stopped at:** B7 closed and committed, not pushed. 735 API unit tests, 676 integration, race and contract tests and 37 script tests pass. On the live server (B6), the smoke check passes 9 of 9, and an offer moved to the next rider.
+- 2026-12-27: Section 7 batch B6 done (tasks 7.9–7.10: time limits and sweepers). Review: no findings. Report: `docs/reviews/section-07/B6-code-review.md`. (Note added later, with B7.)
 - 2026-12-27: Section 7 batch B5 done (tasks 7.7–7.8: matcher, and everything that starts dispatch by itself). Review: two minor findings, one fixed in the documentation, one accepted as a limit. Report: `docs/reviews/section-07/B5-code-review.md`.
   - **Stopped at:** B5 closed and committed, not pushed. 735 API unit tests, 646 integration, race and contract tests and 36 script tests pass. The built app was also tried by hand on the local stores.
   - **Next:** `/clear` and P6 for B6 (tasks 7.9–7.10: time limits and sweepers). Pushing B5 starts dispatch on the live server; until B6, missed jobs are not repaired there.

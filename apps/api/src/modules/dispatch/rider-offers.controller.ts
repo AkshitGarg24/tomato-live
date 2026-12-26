@@ -11,6 +11,7 @@ import { IdParam } from '../../common/pipes/id-param.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { RidersService } from '../riders/riders.service';
+import { DispatchMetrics } from './dispatch-metrics';
 import { OfferResponseService } from './offer-response.service';
 import { OffersService } from './offers.service';
 import { AcceptedOfferResponse, DeclinedOfferResponse, OffersResponse } from './rider-offers.dto';
@@ -23,6 +24,7 @@ export class RiderOffersController {
     private readonly offers: OffersService,
     private readonly offerResponse: OfferResponseService,
     private readonly riders: RidersService,
+    private readonly metrics: DispatchMetrics,
   ) {}
 
   @Get(':id/offers')
@@ -79,13 +81,15 @@ export class RiderOffersController {
   @ApiErrorResponse('SERVICE_UNAVAILABLE', 'The database is busy. Nothing was saved.', {
     message: 'The database is busy or not reachable. Nothing was saved, so you can try again.',
   })
-  accept(
+  async accept(
     @CurrentUser() user: AuthUser,
     @IdParam() id: string,
     @IdParam('offerId') offerId: string,
   ): Promise<AcceptedOfferResponse> {
     if (id !== user.id) throw new AppException('NOT_FOUND', 'Rider not found.');
-    return this.offerResponse.accept(id, offerId);
+    const { response, secondsToAssign } = await this.offerResponse.accept(id, offerId);
+    if (typeof secondsToAssign === 'number') this.metrics.countAssignment(secondsToAssign);
+    return response;
   }
 
   @Post(':id/offers/:offerId/decline')

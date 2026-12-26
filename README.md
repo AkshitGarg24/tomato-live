@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, and rider locations are done. Dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, rider locations, and dispatch are done. Live tracking and AI support follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -77,7 +77,52 @@ npm run sign-webhook -- http://localhost:3000 --order $ORDER_ID --amount $TOTAL 
 
 Without a terminal, use `POST /api/mock-provider/pay` in `/docs` with the token of the customer: it signs a payment for the order and sends it to the same webhook. It works only while `EVAL_HOOKS_ENABLED` is `true`.
 
-`GET /api/orders/{id}` now shows the status `ACCEPTED`. Then cancel the order. Because it is paid, its `payment_status` becomes `REFUND_PENDING`:
+`GET /api/orders/{id}` now shows the status `ACCEPTED`. The next steps bring the order to the customer. Copy the `token` of the restaurant, and the `id` and the `token` of the rider, from the first response:
+
+```bash
+RESTAURANT_TOKEN='<token of the restaurant>'
+RIDER_ID='<id of the rider>'
+RIDER_TOKEN='<token of the rider>'
+```
+
+A rider sends their location every 5 seconds. Only riders whose last location is less than 60 seconds old get offers, so send one location, and mark the order as READY right after it:
+
+```bash
+curl -X POST http://localhost:3000/api/riders/$RIDER_ID/location \
+  -H "Authorization: Bearer $RIDER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"lat": 12.971, "lng": 77.591}'
+curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
+  -H "Authorization: Bearer $RESTAURANT_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"status": "READY"}'
+```
+
+The worker now offers the order to the nearest free rider. Read the offers of the rider, and accept the offer within 30 seconds:
+
+```bash
+curl http://localhost:3000/api/riders/$RIDER_ID/offers -H "Authorization: Bearer $RIDER_TOKEN"
+OFFER_ID='<offer_id from the response>'
+curl -X POST http://localhost:3000/api/riders/$RIDER_ID/offers/$OFFER_ID/accept \
+  -H "Authorization: Bearer $RIDER_TOKEN"
+```
+
+After 30 seconds, the accept gets `409 OFFER_EXPIRED`, and the order goes to the next rider. If there is no other rider, the same one gets a new offer after about 10 to 20 seconds, as long as they are online: send another location, and read the offers again.
+
+The rider picks up the order and delivers it:
+
+```bash
+for STATUS in PICKED_UP DELIVERED; do
+  curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
+    -H "Authorization: Bearer $RIDER_TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"status\": \"$STATUS\"}"
+done
+```
+
+<http://localhost:3000/metrics> shows the time from READY to the accept (`dispatch_time_to_assign_seconds`), the offers by status (`dispatch_offers`), the waiting jobs (`queue_jobs`) and the riders who are online (`riders_online`). If the rider sends no more locations, they go offline after 60 seconds: the log of `npm run dev` shows `riders.offline` with their id. The next location brings them back.
+
+A customer can cancel an order until it is READY. To try it, create another order with a new `Idempotency-Key`, copy its `id` to `ORDER_ID`, and cancel it. If you pay it first, its `payment_status` becomes `REFUND_PENDING`, and the worker marks it as `REFUNDED` within an hour:
 
 ```bash
 curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
@@ -85,19 +130,6 @@ curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
   -H 'Content-Type: application/json' \
   -d '{"status": "CANCELLED"}'
 ```
-
-A rider sends their location every 5 seconds. Copy the `id` and the `token` of the rider from the first response:
-
-```bash
-RIDER_ID='<id of the rider>'
-RIDER_TOKEN='<token of the rider>'
-curl -X POST http://localhost:3000/api/riders/$RIDER_ID/location \
-  -H "Authorization: Bearer $RIDER_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"lat": 12.971, "lng": 77.591}'
-```
-
-`riders_online` in <http://localhost:3000/metrics> now counts this rider. If you send no more locations, the rider goes offline after 60 seconds: the log of `npm run dev` shows `riders.offline` with their id. The next location brings them back.
 
 Other ways to get a token:
 
@@ -116,7 +148,7 @@ Other ways to get a token:
 | `npm run db:generate -- --name <name>`                         | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                                                                                       |
 | `npm run check:migrations`                                     | Checks that no migration is missing                                                                                                                                                          |
 | `npm run image:build`, then `npm run check:image`              | Builds the Docker image and checks it                                                                                                                                                        |
-| `npm run smoke -- <URL>`                                       | Checks a running deployment. Each run leaves three test users and one cancelled order that waits for its refund                                                                              |
+| `npm run smoke -- <URL>`                                       | Checks a running deployment. Each run leaves three test users, one delivered order and one cancelled order                                                                                   |
 | `npm run sign-webhook -- <URL> --order <id> --amount <rupees>` | Pays an order with a signed webhook. `--forge`, `--stale` and `--replay` show what the server rejects. The secret is `WEBHOOK_SECRET` from the environment, or the public value of the brief |
 
 ## Setup by system
@@ -165,7 +197,7 @@ Nothing in the repository depends on this folder.
 - [Competition brief](docs/BRIEF.md)
 - [Design](docs/TOMATO_LIVE_MASTER_PLAN.md): architecture, data model, API, dispatch algorithm and decisions
 - [Walkthrough notes](docs/walkthrough.md): answers to likely questions, with links to code and tests
-- Decision records: [order status and idempotency in Postgres](docs/adr/0001-order-state-in-postgres.md), [duplicate webhooks](docs/adr/0002-webhook-duplicates.md)
+- Decision records: [order status and idempotency in Postgres](docs/adr/0001-order-state-in-postgres.md), [duplicate webhooks](docs/adr/0002-webhook-duplicates.md), [dispatch safety in Postgres](docs/adr/0003-dispatch-safety-in-postgres.md)
 - [Deployment](docs/deployment.md)
 - [Roadmap and progress](docs/PROGRESS.md)
 - [How each section is built and reviewed](docs/WORKFLOW.md)

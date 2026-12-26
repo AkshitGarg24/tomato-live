@@ -9,6 +9,15 @@ import { REDIS } from '../redis/connect-redis';
 export const DISPATCH_QUEUE = 'dispatch';
 export const MATCH_RIDER_QUEUE = 'match-rider';
 export const EXPIRE_OFFER_QUEUE = 'expire-offer';
+export const JOBS_QUEUES = [DISPATCH_QUEUE, MATCH_RIDER_QUEUE, EXPIRE_OFFER_QUEUE] as const;
+
+/** The states of a job that is not finished. */
+export const JOB_STATES = ['waiting', 'active', 'delayed'] as const;
+
+export type JobCounts = Record<
+  (typeof JOBS_QUEUES)[number],
+  Record<(typeof JOB_STATES)[number], number>
+>;
 
 export interface DispatchJob {
   order_id: string;
@@ -80,6 +89,15 @@ export class JobsService {
         delay: this.config.OFFER_TIMEOUT_SECONDS * 1000 + EXPIRY_MARGIN_MS,
       },
     );
+  }
+
+  /** For the metrics. Throws when Redis fails. */
+  async countJobs(): Promise<JobCounts> {
+    const queues = [this.dispatchQueue, this.matchRiderQueue, this.expireOfferQueue];
+    const counts = await Promise.all(
+      queues.map(async (queue) => [queue.name, await queue.getJobCounts(...JOB_STATES)] as const),
+    );
+    return Object.fromEntries(counts) as JobCounts;
   }
 
   /**

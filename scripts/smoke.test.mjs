@@ -16,6 +16,9 @@ let users;
 // The order flow of the fake server: its orders, and what a test can break.
 let orders;
 let orderBug;
+// The offers of the fake server with their orders, and what a test can break.
+let offers;
+let offerBug;
 // The secret of the fake server, the webhooks that it received, and the ids of the saved events.
 let webhookSecret;
 let webhooks;
@@ -23,6 +26,8 @@ let savedEvents;
 // The locations that the fake server stored, and what a test can break.
 let locations;
 let locationBug;
+// Where the check creates its actors and wants its orders.
+let places;
 
 beforeEach(async () => {
   // Each token with the user that it belongs to.
@@ -51,6 +56,9 @@ beforeEach(async () => {
   };
   orders = [];
   orderBug = {};
+  offers = [];
+  offerBug = {};
+  places = [];
   webhookSecret = PUBLIC_SECRET;
   webhooks = [];
   savedEvents = new Set();
@@ -77,12 +85,40 @@ function answer(req) {
     return { status: 200, body: { items: [{ id: 'item-id', price: 99 }] } };
   }
   if (/^\/api\/riders\/[^/]+\/location$/.test(req.url)) return storeLocation(req);
+  if (/^\/api\/riders\/[^/]+\/offers/.test(req.url)) return offerFlow(req);
+  if (req.url === '/api/eval/actors') return createActors(req);
   if (req.url.startsWith('/api/orders')) return orderFlow(req);
   if (req.url === '/api/payments/webhook') return payOrder(req);
   return responses[req.url] ?? responses.unknown;
 }
 
 const userOf = (req) => users[req.headers.authorization?.replace('Bearer ', '')];
+
+async function createActors(req) {
+  places.push((await readJson(req)).near);
+  return responses[req.url];
+}
+
+/** Lists and accepts offers like the real server, unless a test sets `offerBug`. */
+async function offerFlow(req) {
+  assert.equal(userOf(req)?.id, 'rider-id');
+  const [, , , riderId, , offerId, action] = req.url.split('/');
+  assert.equal(riderId, 'rider-id');
+  if (!offerId) {
+    // The first request always comes before the worker has made the offer.
+    const isMade = ++offers.requests > 1;
+    const open = isMade ? offers.filter(({ isAccepted }) => !isAccepted) : [];
+    const list = open.map(({ offer_id, order_id }) => ({ offer_id, order_id, ...offerBug.list }));
+    return { status: 200, body: { offers: list } };
+  }
+  assert.equal(action, 'accept');
+  const offer = offers.find(({ offer_id }) => offer_id === offerId);
+  const bug = offer.isAccepted ? offerBug.repeated : offerBug.accepted;
+  offer.isAccepted = true;
+  const order = orders.find(({ id }) => id === offer.order_id);
+  order.rider = { id: 'rider-id' };
+  return bug ?? { status: 200, body: { ...offer, status: 'ACCEPTED', order } };
+}
 
 /** Checks and stores a location like the real server, unless a test sets `locationBug`. */
 async function storeLocation(req) {
@@ -107,7 +143,8 @@ async function orderFlow(req) {
     assert.equal(role, 'customer');
     const key = req.headers['idempotency-key'];
     assert.ok(key);
-    const { items } = await readJson(req);
+    const { items, delivery } = await readJson(req);
+    places.push(delivery);
     const known = orders.find((order) => order.key === key);
     if (known && !orderBug.ignoresKey) {
       const headers = orderBug.hidesReplay ? {} : { 'Idempotent-Replayed': 'true' };
@@ -128,17 +165,40 @@ async function orderFlow(req) {
 
   const order = orders.find(({ id }) => id === req.url.split('/')[3]);
   if (req.method === 'GET') {
-    const bug = order.status === 'PLACED' ? orderBug.read : orderBug.readPaid;
-    return { status: 200, body: { ...order, ...bug } };
+    const bugs = {
+      PLACED: orderBug.read,
+      ACCEPTED: orderBug.readPaid,
+      READY: offerBug.readAssigned,
+      DELIVERED: offerBug.readDelivered,
+    };
+    return { status: 200, body: { ...order, ...bugs[order.status] } };
   }
   const { status } = await readJson(req);
   if (status === 'ACCEPTED') {
     assert.equal(role, 'restaurant');
     return orderBug.accept ?? { status: 409, body: { error: { code: 'PAYMENT_REQUIRED' } } };
   }
+  if (status !== 'CANCELLED') return deliveryStep(order, status, role);
   assert.equal(role, 'customer');
   if (!orderBug.staysPlaced) Object.assign(order, { status, cancelled_by: role });
   if (!orderBug.keepsMoney) order.payment_status = 'REFUND_PENDING';
+  return { status: 200, body: order };
+}
+
+/** READY by the restaurant, PICKED_UP and DELIVERED by the rider. */
+function deliveryStep(order, status, role) {
+  const [from, by] = {
+    READY: ['ACCEPTED', 'restaurant'],
+    PICKED_UP: ['READY', 'rider'],
+    DELIVERED: ['PICKED_UP', 'rider'],
+  }[status];
+  assert.deepEqual([order.status, role], [from, by]);
+  if (offerBug.refused === status) return refusal(409, 'INVALID_TRANSITION');
+  if (offerBug.ignored !== status) order.status = status;
+  if (status === 'READY') {
+    offers.push({ offer_id: `offer-of-${order.id}`, order_id: order.id });
+    offers.requests = 0;
+  }
   return { status: 200, body: order };
 }
 
@@ -208,25 +268,38 @@ function smokeWithSecret(secret, ...args) {
 }
 
 test('passes for a healthy deployment, also with a final slash in the URL', async () => {
+  const usedPlaces = [];
   for (const argument of [url, `${url}/`]) {
     orders = [];
+    offers = [];
+    places = [];
     locations = [];
     const result = await smoke(argument);
     assert.equal(result.status, 0, result.output);
-    assert.equal(result.ok, 8);
-    assert.deepEqual(locations, [{ id: 'rider-id', lat: 0, lng: 0 }]);
+    assert.equal(result.ok, 9);
+    // One place for everything: the actors, both locations and all orders, one of them repeated.
+    const [{ lat, lng }] = places;
+    assert.deepEqual(places, Array(4).fill({ lat, lng }));
+    assert.deepEqual(locations, Array(2).fill({ id: 'rider-id', lat, lng }));
+    assert.ok(lat >= -10 && lat <= 0 && lng >= -30 && lng <= -20, `wrong place ${lat}, ${lng}`);
+    usedPlaces.push(`${lat}, ${lng}`);
     assert.deepEqual(
       orders.map(({ status, payment_status }) => [status, payment_status]),
-      [['CANCELLED', 'REFUND_PENDING']],
+      [
+        ['CANCELLED', 'REFUND_PENDING'],
+        ['DELIVERED', 'SUCCEEDED'],
+      ],
     );
   }
+  assert.notEqual(usedPlaces[0], usedPlaces[1]);
 });
 
 test('sends a forged webhook, then the same event as a payment twice', async () => {
   const result = await smoke(url);
   assert.equal(result.status, 0, result.output);
   const [forged, paid, repeated] = webhooks;
-  assert.equal(webhooks.length, 3);
+  // The last one pays the order that is delivered.
+  assert.equal(webhooks.length, 4);
   assert.equal(forged.text, paid.text);
   assert.notEqual(forged.header, paid.header);
   assert.deepEqual(repeated, paid);
@@ -264,7 +337,7 @@ test('fails when a store is down, and still runs the other checks', async () => 
   assert.equal(result.status, 1);
   assert.match(result.output, /FAILED {2}\/health\/ready/);
   assert.match(result.output, /got 503: .*SERVICE_UNAVAILABLE/);
-  assert.equal(result.ok, 7);
+  assert.equal(result.ok, 8);
 });
 
 test('fails when an unknown route does not return JSON', async () => {
@@ -295,6 +368,7 @@ test('fails when the eval hook is off, and still runs the other checks', async (
   assert.match(result.output, /got 404: .*EVAL_DISABLED/);
   assert.match(result.output, /No rider to send a location/);
   assert.match(result.output, /No actors to order with/);
+  assert.match(result.output, /No rider to deliver an order/);
   assert.equal(result.ok, 5);
 });
 
@@ -337,8 +411,9 @@ test('fails when a token belongs to another user or role', async () => {
 
 test('fails when a part of the order flow is wrong, and names the part', async () => {
   const error = { code: 'INVALID_TRANSITION' };
-  for (const [bug, problem] of [
-    [{ price: 98 }, /Create an order: the subtotal does not match the menu/],
+  // The delivery also creates and pays an order, so two of the mistakes break both checks.
+  for (const [bug, problem, ok = 8] of [
+    [{ price: 98 }, /Create an order: the subtotal does not match the menu/, 7],
     [{ ignoresKey: true }, /Repeat with the same key: a second order was created/],
     [{ hidesReplay: true }, /Repeat with the same key: wrong Idempotent-Replayed header/],
     [{ read: { id: 'another-id' } }, /Read the order: .*another-id/s],
@@ -348,7 +423,7 @@ test('fails when a part of the order flow is wrong, and names the part', async (
     [{ forged: { status: 200, body: {} } }, /Send a forged webhook: .*got 200/],
     [{ forged: refusal(400, 'SIGNATURE_EXPIRED') }, /Send a forged webhook: .*SIGNATURE_EXP/s],
     [{ savesForged: true }, /Pay the order: .*got 409: .*DUPLICATE_EVENT/],
-    [{ payment: { result: 'ignored' } }, /Pay the order: .*ignored/s],
+    [{ payment: { result: 'ignored' } }, /Pay the order: .*ignored/s, 7],
     [{ readPaid: { status: 'PLACED' } }, /Read the paid order: wrong status/],
     [{ readPaid: { payment_status: 'PENDING' } }, /Read the paid order: wrong payment_status/],
     [{ repeated: { status: 200, body: {} } }, /Repeat the webhook: .*got 200/],
@@ -361,15 +436,52 @@ test('fails when a part of the order flow is wrong, and names the part', async (
     const result = await smoke(url);
     assert.equal(result.status, 1);
     assert.match(result.output, problem);
-    assert.equal(result.ok, 7);
+    assert.equal(result.ok, ok);
+  }
+});
+
+test('fails when a part of the delivery is wrong, and names the part', async () => {
+  const accepted = (changes) => ({
+    status: 200,
+    body: { order_id: 'order-2', status: 'ACCEPTED', ...changes },
+  });
+  for (const [bug, problem] of [
+    [{ refused: 'READY' }, /Change the status to READY: .*got 409/],
+    [{ ignored: 'READY' }, /Change the status to READY: wrong status/],
+    // This one takes the full 10 seconds.
+    [{ list: { order_id: 'another-order' } }, /Wait for the offer: no offer within 10 s/],
+    [{ list: { offer_id: undefined } }, /Wait for the offer: the offer has no offer_id/],
+    [{ accepted: refusal(409, 'OFFER_EXPIRED') }, /Accept the offer: .*OFFER_EXPIRED/s],
+    [{ accepted: accepted({ order_id: 'order-1' }) }, /Accept the offer: wrong order_id/],
+    [{ accepted: accepted({ status: 'PENDING' }) }, /Accept the offer: wrong status/],
+    [{ repeated: refusal(409, 'OFFER_NOT_PENDING') }, /offer again: .*OFFER_NOT_PENDING/s],
+    [{ repeated: accepted({ order_id: 'order-1' }) }, /offer again: wrong order_id/],
+    [{ readAssigned: { status: 'ACCEPTED' } }, /Read the assigned order: wrong status/],
+    [{ readAssigned: { rider: null } }, /Read the assigned order: wrong rider/],
+    [{ readAssigned: { rider: { id: 'another-id' } } }, /Read the assigned order: wrong rider/],
+    [{ refused: 'PICKED_UP' }, /Change the status to PICKED_UP: .*got 409/],
+    [{ ignored: 'PICKED_UP' }, /Change the status to PICKED_UP: wrong status/],
+    [{ refused: 'DELIVERED' }, /Change the status to DELIVERED: .*got 409/],
+    [{ ignored: 'DELIVERED' }, /Change the status to DELIVERED: wrong status/],
+    [{ readDelivered: { status: 'PICKED_UP' } }, /Read the delivered order: wrong status/],
+    [{ readDelivered: { rider: null } }, /Read the delivered order: wrong rider/],
+  ]) {
+    orders = [];
+    offers = [];
+    offerBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+    assert.equal(result.ok, 8);
   }
 });
 
 test('fails when a part of the location check is wrong, and names the part', async () => {
   const accepted = { status: 202, body: { accepted: true, online: true } };
   const unnamed = { code: 'VALIDATION_FAILED', details: { fields: [{ field: 'lng' }] } };
-  for (const [bug, problem] of [
-    [{ status: 200 }, /Send a location: .*got 200/],
+  // The delivery also sends a location, so the first mistake breaks both checks.
+  for (const [bug, problem, ok = 8] of [
+    [{ status: 200 }, /Send a location: .*got 200/, 7],
     [{ stored: { accepted: false } }, /Send a location: wrong accepted/],
     [{ stored: { online: false } }, /Send a location: wrong online/],
     [{ stored: { server_time: undefined } }, /Send a location: server_time is not a time/],
@@ -387,7 +499,7 @@ test('fails when a part of the location check is wrong, and names the part', asy
     const result = await smoke(url);
     assert.equal(result.status, 1);
     assert.match(result.output, problem);
-    assert.equal(result.ok, 7);
+    assert.equal(result.ok, ok);
   }
 });
 
@@ -409,7 +521,7 @@ test('fails with the reason when nothing answers', async () => {
   await stopServer();
   const result = await smoke(url);
   assert.equal(result.status, 1);
-  assert.equal(result.failed, 8);
+  assert.equal(result.failed, 9);
   assert.match(result.output, /No answer: ECONNREFUSED/);
 });
 

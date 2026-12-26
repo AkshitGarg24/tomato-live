@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, count, eq, gt, lt, lte, sql } from 'drizzle-orm';
 import { AppConfig } from '../../common/config/app-config';
 import {
   DATABASE,
@@ -7,11 +7,13 @@ import {
   type DatabaseOrTransaction,
 } from '../../database/connect-database';
 import { restaurants, riders } from '../../database/schema/actors';
-import { offers } from '../../database/schema/offers';
+import { offers, offerStatus } from '../../database/schema/offers';
 import { orders } from '../../database/schema/orders';
 import type { OfferDto } from './rider-offers.dto';
 
 export type Offer = typeof offers.$inferSelect;
+
+export type OfferCounts = Record<Offer['status'], number>;
 
 type OfferToCreate = Pick<
   typeof offers.$inferInsert,
@@ -144,6 +146,17 @@ export class OffersService {
       dropoff: { lat: order.dropoffLat, lng: order.dropoffLng },
       distance_to_pickup_m: offer.distanceM,
     }));
+  }
+
+  /** For the metrics. Reads the whole table. */
+  async countByStatus(): Promise<OfferCounts> {
+    const rows = await this.database
+      .select({ status: offers.status, count: count() })
+      .from(offers)
+      .groupBy(offers.status);
+    const none = Object.fromEntries(offerStatus.enumValues.map((status) => [status, 0]));
+    const found = Object.fromEntries(rows.map(({ status, count }) => [status, count]));
+    return { ...none, ...found } as OfferCounts;
   }
 
   /** Also when its time is over: until it is EXPIRED, Postgres refuses another one. */

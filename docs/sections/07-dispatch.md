@@ -662,20 +662,20 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 - [x] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
 - [x] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
 - [x] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
-- [ ] **B7** — 7.11, 7.12: delivery. Separate because it can fail for reasons outside the code.
+- [x] **B7** — 7.11, 7.12: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed. Nothing starts dispatch on the live server before B5, so no offer exists there before accept, decline and expiry work. After B5 and before B6, a missed job is not repaired, and a READY order from before B5 stays waiting unless a rider near it becomes free.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
-- [ ] Coverage of `src/modules/dispatch/` and `src/queue/` at least 85 % (statements)
-- [ ] Code review report saved in `docs/reviews/section-07/` and resolved for every batch
+- [x] All batch tests green, full suite green; race tests pass 50 times each
+- [x] Coverage of `src/modules/dispatch/` and `src/queue/` at least 85 % (statements)
+- [x] Code review report saved in `docs/reviews/section-07/` and resolved for every batch
 - [ ] Deployed; live check passed, including an offer that moves to the next rider
 - [ ] Drift check run and resolved
 - [ ] PROGRESS.md updated
 - [ ] Owner given explanation + judge questions
-- [ ] ADR `docs/adr/0003-dispatch-safety-in-postgres.md` and walkthrough notes written
+- [x] ADR `docs/adr/0003-dispatch-safety-in-postgres.md` and walkthrough notes written
 
 ## Notes and review findings
 
@@ -785,6 +785,24 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Proof that the tests find mistakes, then undone: without the lock and the check of the rider, D13 fails; with the old `isWaitingForPayment()`, with a `forEach()` that stops at a failure, and with a `stuck-orders` that ignores the age, the matching tests fail.
 - Tried by hand with the built app: a READY order without a job had an offer after 5 s, and an order of 31 minutes was cancelled 44 s after it was added.
 - For B7: the test Redis has no free database number left, so start it with more (`--databases`) for the contract test with a worker. After the first deploy with B6, the worker cancels and refunds old waiting orders on the live database.
+
+**B7 (2026-12-27)** — report: `docs/reviews/section-07/B7-code-review.md`
+
+- 7.11 done: `DispatchMetrics` reports the time to assign, the offers by status and the jobs by queue and state. The controller of the accept records the time, once per order. Tests: `dispatch-metrics.int-spec.ts` (Redis database number 17).
+- 7.12 done: contract test with a separate worker (`dispatch.contract-spec.ts`, number 16), ninth smoke check from READY to DELIVERED (`smoke.test.mjs`; each new step is broken at least once), ADR 0003, walkthrough answers on dispatch, README and deployment guide.
+- Finding 1 (in the live check with two riders, the second one can go offline before the offer moves): accepted, the guide says to send the location again.
+- Finding 2 (the walkthrough left out that the cool-down lasts 2 minutes): accepted, corrected.
+- Answers of the owner with the batch plan (2026-12-27): the smoke check uses a random place in the Atlantic in every run, because the rider of the last run can still be online; buckets of the time to assign from 0.5 s to 30 minutes.
+- Differences from this file, approved by the owner with the batch plan:
+  - The cancelled order of the smoke check stays as it was, and a second order is delivered, as §25.3 says.
+  - More files: `common/metrics/value-or-nothing.ts`, shared with the metrics of the location, and a test file for the metrics.
+  - `accept()` returns the finished duration instead of both times and a flag.
+  - Each read for `/metrics` has a limit of 5 s.
+- The test Redis now has 32 databases. Numbers from 18 are free.
+- Proof that the tests find mistakes, then undone: a repeated accept that is recorded and counts that are not kept each fail their test; without the limit of 5 s, the test run hangs. The contract test does **not** notice a missing dispatch job after an expiry, because the matcher job for the first rider finds the order too. Without both jobs it fails.
+- Coverage (statements), measured with the integration, race and contract tests: `src/modules/dispatch/` and `src/queue/` together 99.7 %.
+- Tried by hand with the built app: the smoke check twice in a row, and all commands of the README.
+- Live, on commit `1912d40` (B1 to B6): smoke check 9 of 9. With two riders, the second one had the offer 30.7 s after READY, and the late accept got `OFFER_EXPIRED` (order `99bbd04f-e553-43c5-a440-b0d81e49292e`).
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

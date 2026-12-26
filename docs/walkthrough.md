@@ -1,6 +1,6 @@
 # Walkthrough notes
 
-Answers to likely questions, with links to the code and tests. Each section adds its part when it is built. The answers on double assignment and late accepts follow with Section 7; their short versions are in the [master plan, §28](TOMATO_LIVE_MASTER_PLAN.md#28-walkthrough-preparation).
+Answers to likely questions, with links to the code and tests. Each section adds its part when it is built. The three questions that the brief announces are answered under [double assignment](#how-is-double-assignment-prevented), [late accepts](#what-happens-when-a-rider-accepts-after-the-timeout) and [location writes](#how-do-location-writes-scale).
 
 ## Orders and state machine (Section 4)
 
@@ -50,7 +50,7 @@ The first one locks the order row. The second one waits, then sees the new statu
 
 ### What if the server crashes in the middle?
 
-Before the commit, nothing is saved: no order, no event, no key, no change of the rider. After the commit, everything is saved. Work that follows the commit, such as starting dispatch, can be missed; the sweepers of Section 7 will find such orders.
+Before the commit, nothing is saved: no order, no event, no key, no change of the rider. After the commit, everything is saved. Work that follows the commit, such as starting dispatch, can be missed; [sweepers](#what-if-the-server-crashes-between-the-commit-and-the-job) find such orders.
 
 ### What if the database is busy?
 
@@ -151,3 +151,74 @@ With separate commands, the job could read that a rider is silent, then the ping
 - **Data lost:** the repeating job was stored in Redis too, and is gone. The worker therefore registers it at the start and after every reconnect: [`repeating-job.ts`](../apps/api/src/queue/repeating-job.ts). Orders and payments are in Postgres and are not affected.
 
 **Test:** "after Redis lost its data" in `offline-sweeper.int-spec.ts`, and "with a Redis of its own" in `location.int-spec.ts`.
+
+## Dispatch (Section 7)
+
+Background: [ADR 0003](adr/0003-dispatch-safety-in-postgres.md).
+
+### How is double assignment prevented?
+
+An accept is one Postgres transaction: `accept()` in [`offer-response.service.ts`](../apps/api/src/modules/dispatch/offer-response.service.ts).
+
+1. It locks the order row. Every other change of this order waits here.
+2. It reads the offer and checks: the offer is still open, its time is not over, and the order has no rider.
+3. It changes three rows: the offer becomes ACCEPTED, the order gets the rider, and the number of orders of the rider goes up by 1. Each `UPDATE` repeats its condition, such as `rider_id IS NULL`.
+4. If one of them changes no row, everything is undone.
+
+Below that, Postgres has its own rules, which also stop code with a mistake: one open and one accepted offer per order, and one open offer per rider (unique indexes).
+
+Redis takes no part in this decision. It only suggests which riders are near.
+
+**Test:** races D1a, D1b and D1c in [`dispatch.race-spec.ts`](../apps/api/test/races/dispatch.race-spec.ts), 50 times each. In D1c, 50 riders each have an offer for the same order, and exactly one gets it. The unique indexes would refuse these offers, so this test removes them first. We removed the lock and the checks as a trial, and D1c failed.
+
+### How do you prevent that a rider gets too many orders?
+
+The accept raises the counter only with `WHERE active_orders < capacity`. If no row changes, the rider gets `409 RIDER_AT_CAPACITY`, and nothing is saved. The rule `CHECK (active_orders <= capacity)` in the table is the second protection. Delivering or cancelling an order lowers the counter in the same transaction as the new status.
+
+A full rider also gets no offers: the capacity is checked when we search, and again after the offer was inserted.
+
+**Test:** race D2. A rider with room for 2 orders accepts 5 offers at once, and gets exactly 2.
+
+### What happens when a rider accepts after the timeout?
+
+They get `409 OFFER_EXPIRED`, and nothing changes. The accept compares `expires_at` with the time of the database, read after the lock. It does not need the job that marks the offer as EXPIRED, so a late accept fails even if the worker is down.
+
+That job runs 30.2 s after the offer was created: `expire()` in the same file. It locks the order too, so an accept and the expiry at the same moment run one after the other. At most one of them succeeds. After an expiry, the order goes to the next rider at once. For 2 minutes, the rider who did not answer gets this order again only if nobody else is available, and never within the first 10 seconds.
+
+**Test:** race D3 starts both at the end of the 30 s, 50 times. The [contract test](../apps/api/test/contract/dispatch.contract-spec.ts) lets a rider wait too long, with a real worker: the next rider gets the offer, and the late accept is refused.
+
+### How is the rider chosen?
+
+[`candidates.ts`](../apps/api/src/modules/dispatch/candidates.ts) searches within 2 km, then 4 km, then 7 km. Redis returns the online riders, nearest first. One query in Postgres removes those who are full, have an open offer, or have just declined this order. Among the rest, the nearest one wins. A rider who already carries an order counts as 1.5 km further away: [`score.ts`](../apps/api/src/modules/dispatch/score.ts).
+
+One search looks at 50 riders. If none of them is free, it looks at more, so 60 busy riders near the restaurant do not hide a free one behind them (race D10).
+
+### What if 300 orders are READY at the same time?
+
+Each order becomes a job in a queue. A worker runs up to 20 of these jobs at once, and more workers can be added. No request waits for the search.
+
+- **Two orders with the same nearest rider:** the unique index lets only one offer in. The other order takes its next candidate, without an error, because the `INSERT` uses `ON CONFLICT DO NOTHING`.
+- **Two jobs for the same order:** the queue ignores the second one while the first one waits, and starts it afterwards if the first one is running. If both ran at once, the order lock would let only one create an offer.
+- **More orders than free riders:** the order waits as `NO_RIDER_AVAILABLE`. When a rider becomes free, a job looks for a waiting order for them: [`matcher.service.ts`](../apps/api/src/modules/dispatch/matcher.service.ts).
+
+**Test:** race D5. 100 orders are READY at once for 10 riders with room for 2, with a real worker. 20 orders are assigned, 80 wait, and nobody has too many. The judges' scenario with 100 riders and 300 orders follows with the load test of Section 10.
+
+### What if the server crashes between the commit and the job?
+
+The change is saved, but the job is missing. Jobs that run again and again, the sweepers, find such work in Postgres: orders without a rider and without an offer every 10 s (every 60 s if they are READY for 2 minutes or longer), and offers whose time is over every 10 s. Running a job twice is always safe, because every step checks the current state after the lock.
+
+**Test:** "brings orders to a rider although no job was ever added" in [`dispatch-sweepers.int-spec.ts`](../apps/api/test/integration/dispatch-sweepers.int-spec.ts).
+
+### What if Redis is down?
+
+Accept, decline and status changes still work, because they need only Postgres. The work after the commit gets at most 1 s, then the request is answered. New offers wait until Redis is back, and then the sweepers start them. An outage never counts as "no rider nearby": the search throws an error.
+
+**Test:** "without Redis" in [`rider-offers.int-spec.ts`](../apps/api/test/integration/rider-offers.int-spec.ts).
+
+### Does an order wait forever?
+
+No. If it has no rider 30 minutes after READY, the system cancels it with the reason `NO_RIDER_AVAILABLE` and refunds it. An order that nobody pays is cancelled after 15 minutes.
+
+### How do you see that dispatch works?
+
+`/metrics` shows the time from READY to the accept, the offers by status and the waiting jobs: [`dispatch-metrics.ts`](../apps/api/src/modules/dispatch/dispatch-metrics.ts). The worker has no port, so the API reports them, and reads them from Postgres and Redis. The offers are counted at most once in 10 s, so many requests of `/metrics` cannot slow down the database.

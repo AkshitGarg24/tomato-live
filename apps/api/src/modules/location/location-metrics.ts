@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Counter, Gauge } from '@prometheus-io/client';
 import { HttpMetrics } from '../../common/metrics/http-metrics';
+import { valueOrNothing } from '../../common/metrics/value-or-nothing';
 import { LocationService } from './location.service';
 
 /**
@@ -23,7 +24,7 @@ export class LocationMetrics {
       help: 'Riders whose last ping is recent enough',
       registers,
       async collect() {
-        this.set(await valueOrNaN(() => location.countOnline()));
+        this.set((await valueOrNothing(() => location.countOnline())) ?? NaN);
       },
     });
     new Gauge({
@@ -31,21 +32,12 @@ export class LocationMetrics {
       help: 'Riders whom the offline sweeper should have removed. Above 0: it has stopped',
       registers,
       async collect() {
-        this.set(await valueOrNaN(() => location.countOverdue()));
+        this.set((await valueOrNothing(() => location.countOverdue())) ?? NaN);
       },
     });
   }
 
   countPing(): void {
     this.pings.inc();
-  }
-}
-
-/** Without Redis the number is unknown, but all other metrics must still be returned. */
-async function valueOrNaN(read: () => Promise<number>): Promise<number> {
-  try {
-    return await read();
-  } catch {
-    return NaN;
   }
 }

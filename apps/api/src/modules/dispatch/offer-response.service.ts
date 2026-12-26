@@ -23,6 +23,12 @@ interface Assignment {
   hasRoom: boolean;
 }
 
+interface Accepted {
+  response: AcceptedOfferResponse;
+  /** Since the order was READY. Missing if the rider had already accepted the offer, null if unknown. */
+  secondsToAssign?: number | null;
+}
+
 /** The transactions that end an offer (master plan §12.4, §12.5). */
 @Injectable()
 export class OfferResponseService {
@@ -43,18 +49,22 @@ export class OfferResponseService {
    * Gives the order to the rider, or changes nothing. This is what prevents double assignment. The
    * same rider can repeat it, and gets the order as it is now.
    */
-  async accept(riderId: string, offerId: string): Promise<AcceptedOfferResponse> {
+  async accept(riderId: string, offerId: string): Promise<Accepted> {
     const orderId = await this.orderOf(riderId, offerId);
-    const { assignment, order } = await inTransaction(this.database, async (tx) => {
+    const { assignment, order, readyAt } = await inTransaction(this.database, async (tx) => {
       const { locked, offer } = await this.lock(tx, orderId, riderId, offerId);
       const assignment = needsAccept(offer, locked)
         ? await this.assign(tx, locked, offer)
         : undefined;
-      return { assignment, order: await this.orders.read(tx, orderId, locked.now) };
+      const order = await this.orders.read(tx, orderId, locked.now);
+      return { assignment, order, readyAt: locked.order.readyAt };
     });
 
-    if (assignment) await this.announceAssignment(assignment, offerId, riderId, order);
-    return { offer_id: offerId, order_id: orderId, status: 'ACCEPTED', order };
+    const response = { offer_id: offerId, order_id: orderId, status: 'ACCEPTED' as const, order };
+    if (!assignment) return { response };
+    await this.announceAssignment(assignment, offerId, riderId, order);
+    // The accept is saved, so a missing time must not make it fail.
+    return { response, secondsToAssign: readyAt && secondsBetween(readyAt, assignment.event.at) };
   }
 
   /** The order goes to the next rider. The same rider can repeat it, which changes nothing. */
@@ -174,6 +184,8 @@ export class OfferResponseService {
     ]);
   }
 }
+
+const secondsBetween = (from: Date, to: Date) => (to.getTime() - from.getTime()) / 1000;
 
 /** False if the rider has already accepted this offer. Throws if they cannot accept it any more. */
 function needsAccept(offer: Offer, { order, now }: LockedOrder): boolean {
