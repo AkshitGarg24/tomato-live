@@ -103,9 +103,9 @@ describe('with a worker', () => {
   ): Promise<{ jobs: JobsService; worker: TestingModule; shared: Redis }> {
     const shared = await connect(url);
     const stores = { ...fakeStores(), redis: shared };
-    const worker = await createTestWorker({ REDIS_URL: url, ...env }, stores, [
-      TestProcessorsModule,
-    ]);
+    const worker = await createTestWorker({ REDIS_URL: url, ...env }, stores, {
+      modules: [TestProcessorsModule],
+    });
     await worker.init();
     workers.push(worker);
     return { jobs: worker.get(JobsService, { strict: false }), worker, shared };

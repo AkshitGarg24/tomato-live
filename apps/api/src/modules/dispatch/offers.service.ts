@@ -1,11 +1,96 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gt, sql } from 'drizzle-orm';
-import type { DatabaseOrTransaction } from '../../database/connect-database';
+import { AppConfig } from '../../common/config/app-config';
+import {
+  DATABASE,
+  type Database,
+  type DatabaseOrTransaction,
+} from '../../database/connect-database';
+import { restaurants, riders } from '../../database/schema/actors';
 import { offers } from '../../database/schema/offers';
+import { orders } from '../../database/schema/orders';
+import type { OfferDto } from './rider-offers.dto';
+
+type OfferToCreate = Pick<
+  typeof offers.$inferInsert,
+  'orderId' | 'riderId' | 'attemptNo' | 'distanceM'
+>;
 
 /** Must not call another module, because the orders module uses it. */
 @Injectable()
 export class OffersService {
+  constructor(
+    @Inject(DATABASE) private readonly database: Database,
+    private readonly config: AppConfig,
+  ) {}
+
+  /**
+   * Returns the id of the new offer, or nothing if the rider is full, or if the rider or the order
+   * already has an open offer. The caller locks the order.
+   */
+  async create(
+    tx: DatabaseOrTransaction,
+    { orderId, riderId, attemptNo, distanceM }: OfferToCreate,
+  ): Promise<string | undefined> {
+    // The time is read once, so that the offer lasts exactly as long as configured. A plain INSERT
+    // would fail on a conflict, and Postgres would then undo the whole transaction.
+    const { rows } = await tx.execute<{ id: string }>(sql`
+      INSERT INTO offers
+        (order_id, rider_id, status, attempt_no, distance_m, created_at, expires_at)
+      SELECT ${orderId}::uuid, ${riderId}::uuid, 'PENDING', ${attemptNo}::int, ${distanceM}::int,
+        t.now, t.now + ${this.config.OFFER_TIMEOUT_SECONDS}::int * interval '1 second'
+      FROM (SELECT clock_timestamp() AS now) t
+      ON CONFLICT DO NOTHING
+      RETURNING id`);
+    const id = rows[0]?.id;
+    if (!id) return undefined;
+
+    // A new query, because the INSERT may have waited for an accept of this rider, and only a query
+    // that starts later sees their new load. From now on it cannot rise: this offer takes the rider's
+    // only place for an open offer.
+    const [rider] = await tx
+      .select({ hasRoom: sql<boolean>`${riders.activeOrders} < ${riders.capacity}` })
+      .from(riders)
+      .where(eq(riders.id, riderId));
+    if (rider!.hasRoom) return id;
+    await tx.delete(offers).where(eq(offers.id, id));
+    return undefined;
+  }
+
+  /** The offers that the rider can still accept. At most one, because of a unique index (D5). */
+  async listOpen(riderId: string): Promise<OfferDto[]> {
+    // At least 1: the time can end between the condition and this calculation.
+    const secondsLeft = sql<number>`greatest(1,
+      ceil(extract(epoch FROM ${offers.expiresAt} - clock_timestamp())))::int`;
+    const rows = await this.database
+      .select({ offer: offers, order: orders, restaurantName: restaurants.name, secondsLeft })
+      .from(offers)
+      .innerJoin(orders, eq(orders.id, offers.orderId))
+      .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
+      .where(
+        and(
+          eq(offers.riderId, riderId),
+          eq(offers.status, 'PENDING'),
+          gt(offers.expiresAt, sql`clock_timestamp()`),
+        ),
+      );
+    return rows.map(({ offer, order, restaurantName, secondsLeft }) => ({
+      offer_id: offer.id,
+      order_id: order.id,
+      expires_at: offer.expiresAt.toISOString(),
+      expires_in_seconds: secondsLeft,
+      pickup: { lat: order.pickupLat, lng: order.pickupLng, restaurant_name: restaurantName },
+      dropoff: { lat: order.dropoffLat, lng: order.dropoffLng },
+      distance_to_pickup_m: offer.distanceM,
+    }));
+  }
+
+  /** Also when its time is over: until it is EXPIRED, Postgres refuses another one. */
+  async hasPending(database: DatabaseOrTransaction, orderId: string): Promise<boolean> {
+    const isPending = and(eq(offers.orderId, orderId), eq(offers.status, 'PENDING'));
+    return (await database.$count(offers, isPending)) > 0;
+  }
+
   /** Whether the rider can still accept this order. */
   async hasOpenOffer(
     database: DatabaseOrTransaction,

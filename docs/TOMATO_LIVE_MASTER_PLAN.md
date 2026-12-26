@@ -1182,7 +1182,8 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
          -- full → DELETE the new offer, try the next one
      first success: dispatch_status = 'OFFERED', dispatch_attempts + 1, OFFER_CREATED event
    COMMIT.
-   All candidates were taken meanwhile → again from step 2, at most 3 times, then step 6.
+   All candidates were taken meanwhile → again from step 2, at most 3 times
+   (4 searches in total), then step 6.
 5. After commit: delayed job expire-<offer_id> at +30.2 s (0.2 s for differences between the clocks); publish dispatch event to the order and ops channels.
 6. No candidate in any ring: in the same locked transaction set dispatch_status = 'NO_RIDER_AVAILABLE'
    and, only if it was not already NO_RIDER_AVAILABLE, write a DISPATCH_NO_RIDER event (so sweeper

@@ -268,13 +268,13 @@ Nobody in any ring → the cooling riders of the last search whose answer is at 
    d. No candidates at all: dispatch_status = NO_RIDER_AVAILABLE and event DISPATCH_NO_RIDER,
       only if it was not already so.
    e. There were candidates, but all got another offer meanwhile: change nothing.
-4. After 3e: again from step 2, at most 3 times. Then as 3d.
+4. After 3e: again from step 2, at most 3 times, so 4 searches in total. The last one ends as 3d.
 5. After the commit: expiry job, messages, log line offer.created.
 ```
 
 **A rider who fills up at the same moment:** the `INSERT` can wait until an accept of the same rider commits, and then succeeds although the rider is now full. The capacity is therefore checked after the `INSERT`, in a new statement, which sees the committed load. From then on it cannot rise, because the new offer takes the rider's only place for an open offer.
 
-**No deadlock:** in step 3b, an `INSERT` can wait for another transaction that is creating an offer for the same rider. A transaction commits right after its first success, so it never waits while it holds an offer.
+**Deadlocks:** in step 3b, an `INSERT` can wait for another transaction that is creating an offer for the same rider. A transaction commits right after its first success, so it never waits while it holds an open offer. One rare case is left: until the commit, a transaction also holds the offer that it deleted because the rider was full. Two transactions that each did this can wait for each other. Postgres then ends one of them after about 1 s, and `inTransaction()` repeats it.
 
 ### Matching a rider
 
@@ -372,7 +372,7 @@ If one order or offer fails, it is logged, and the run continues with the next. 
 |---|---|
 | `chan:order:{id}` | `{ "type": "dispatch", "event_id", "dispatch_status", "attempt", "at" }` after `OFFER_CREATED`, `OFFER_DECLINED`, `OFFER_EXPIRED` and `DISPATCH_NO_RIDER`. Never names the rider (§14.2) |
 | `chan:order:{id}` | `{ "type": "assignment", "event_id", "rider": { "id", "name", "vehicle" }, "at" }` after `RIDER_ASSIGNED`, instead of a `dispatch` message |
-| `chan:ops` | `{ "type": "OFFER_CREATED" \| "OFFER_DECLINED" \| "OFFER_EXPIRED" \| "RIDER_ASSIGNED" \| "DISPATCH_NO_RIDER", "order_id", "offer_id", "rider_id", "attempt", "at" }` |
+| `chan:ops` | `{ "type": "OFFER_CREATED" \| "OFFER_DECLINED" \| "OFFER_EXPIRED" \| "RIDER_ASSIGNED" \| "DISPATCH_NO_RIDER", "order_id", "offer_id", "rider_id", "attempt", "at" }`. `offer_id` and `rider_id` are `null` for `DISPATCH_NO_RIDER` |
 
 `event_id` is the id of the row in `order_events`, which Section 8 needs as the SSE id. If publishing fails, one line `dispatch.publish_failed` is logged.
 
@@ -656,7 +656,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 ## Batches
 
 - [x] **B1** — 7.1, 7.2: queues and the choice of the rider. Both work without changing an order.
-- [ ] **B2** — 7.3, 7.4: an offer is created and can be read.
+- [x] **B2** — 7.3, 7.4: an offer is created and can be read.
 - [ ] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
 - [ ] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
 - [ ] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
@@ -698,6 +698,24 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Tried by hand with the built app: a rider went offline 60.8 s after the only ping, and Ctrl+C ended the app with code 0.
 - For B2: load `JobsModule` and `Candidates` in `DispatchModule`. Processors use `@JobProcessor()` and extend `QueueProcessor`; do not override `onFailed()` or `onConnectionError()`, because BullMQ finds them by their decorator.
 - For the first batch in which the API loads `JobsModule` (B3 at the latest): `fakeStores()` has a Redis that BullMQ does not recognise. BullMQ would then connect to `localhost:6379` in the unit tests.
+
+**B2 (2026-12-26)** — report: `docs/reviews/section-07/B2-code-review.md`
+
+- 7.3 done: `DispatchService.dispatch()` offers an order to the best rider in one transaction, `OrderDispatchService` changes the order, `afterCommit()` limits the work after the commit to 1 s, `DispatchProcessor` takes the jobs. Tests: `dispatch.int-spec.ts` (Redis database number 8), `after-commit.spec.ts`, races D4, D10 and D14 (number 9).
+- 7.4 done: `GET /api/riders/:id/offers`. Tests: `rider-offers.int-spec.ts`, `public-routes.spec.ts` (unchanged).
+- Finding 1 (a failing test leaves its worker open): accepted, fixed with `finally`.
+- Finding 2 (no test for the rare deadlock of two dispatches): accepted, test added. It checks that Postgres reported `40P01`.
+- Answers of the owner with the batch plan (2026-12-26): the deadlock is repeated, without savepoints; 4 searches in total; `offer_id` and `rider_id` are `null` in the ops message `DISPATCH_NO_RIDER`. Part 3 is updated.
+- Differences from this file, approved by the owner with the batch plan:
+  - The API does not load `DispatchModule` yet, only `OffersModule` and `RidersModule`.
+  - More files: `queue/after-commit.ts`, `RidersService.exists()` for the 404 of an admin.
+  - The shutdown limit of 12 s in `process-role.int-spec.ts` moved here from B6.
+  - Rings, cool-down and busy riders are tested only in `candidates.int-spec.ts`.
+- Changed while building: workers in tests take no dispatch jobs unless they ask for it (`dispatches: true`), because the real processor would take the jobs of `jobs.int-spec.ts`. `createTestModule()` loads one module to call its services directly.
+- Proof that the tests find mistakes, then undone: without the lock, the second check and `ON CONFLICT`, D4 and D14 fail; with a search that stops at 50 riders, D10 fails; without the capacity check after the `INSERT`, two tests fail; without the repetition after a deadlock, its test fails.
+- Tried by hand with the built app: the nearer of two eval riders got the offer after a job was added.
+- For B3: the API then needs `DispatchModule`, so solve the fake Redis of the unit tests first (note of B1). `DispatchEvent` in `order-dispatch.service.ts` has only the two types of B2; `RIDER_ASSIGNED` needs another message for the order channel.
+- For B4: add the expiry processor to `DispatchWorkerModule`. Until then, an offer stays PENDING when its time is over.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

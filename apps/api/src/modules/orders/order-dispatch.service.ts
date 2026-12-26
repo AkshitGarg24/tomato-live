@@ -1,0 +1,105 @@
+import { Injectable } from '@nestjs/common';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { DatabaseOrTransaction } from '../../database/connect-database';
+import { orders } from '../../database/schema/orders';
+import { addOrderEvent } from './order-events';
+import type { LockedOrder } from './orders.service';
+
+type DispatchStatus = (typeof orders.$inferSelect)['dispatchStatus'];
+
+export interface NewOffer {
+  id: string;
+  riderId: string;
+  /** 1 for the first rider who gets the order, then 2, 3, … */
+  attemptNo: number;
+}
+
+/** What a dispatch step has saved, for the messages after the commit. */
+export interface DispatchEvent {
+  /** The id of the row in the timeline. */
+  id: number;
+  type: 'OFFER_CREATED' | 'DISPATCH_NO_RIDER';
+  orderId: string;
+  /** Null if there is no offer. */
+  offerId: string | null;
+  riderId: string | null;
+  /** The number of offers so far, with this one. */
+  attempt: number;
+  dispatchStatus: DispatchStatus;
+  at: Date;
+}
+
+/** Every change that dispatch makes to an order. The caller locks the order and checks it. */
+@Injectable()
+export class OrderDispatchService {
+  async offered(
+    tx: DatabaseOrTransaction,
+    { order, now }: LockedOrder,
+    { id: offerId, riderId, attemptNo: attempt }: NewOffer,
+  ): Promise<DispatchEvent> {
+    const dispatchStatus = 'OFFERED';
+    await update(tx, order.id, { dispatchStatus, dispatchAttempts: attempt, updatedAt: now });
+    const id = await addOrderEvent(tx, {
+      orderId: order.id,
+      type: 'OFFER_CREATED',
+      payload: { offer_id: offerId, rider_id: riderId, attempt, dispatch_status: dispatchStatus },
+      actorType: 'system',
+      actorId: null,
+      createdAt: now,
+    });
+    return {
+      id,
+      type: 'OFFER_CREATED',
+      orderId: order.id,
+      offerId,
+      riderId,
+      attempt,
+      dispatchStatus,
+      at: now,
+    };
+  }
+
+  /** Changes nothing if it is already known, so that repeated searches do not fill the timeline. */
+  async noRider(
+    tx: DatabaseOrTransaction,
+    { order, now }: LockedOrder,
+  ): Promise<DispatchEvent | undefined> {
+    const dispatchStatus = 'NO_RIDER_AVAILABLE';
+    if (order.dispatchStatus === dispatchStatus) return undefined;
+
+    const attempt = order.dispatchAttempts;
+    await update(tx, order.id, { dispatchStatus, updatedAt: now });
+    const id = await addOrderEvent(tx, {
+      orderId: order.id,
+      type: 'DISPATCH_NO_RIDER',
+      payload: { attempt, dispatch_status: dispatchStatus },
+      actorType: 'system',
+      actorId: null,
+      createdAt: now,
+    });
+    return {
+      id,
+      type: 'DISPATCH_NO_RIDER',
+      orderId: order.id,
+      offerId: null,
+      riderId: null,
+      attempt,
+      dispatchStatus,
+      at: now,
+    };
+  }
+}
+
+async function update(
+  tx: DatabaseOrTransaction,
+  id: string,
+  changes: Partial<typeof orders.$inferInsert>,
+): Promise<void> {
+  const [updated] = await tx
+    .update(orders)
+    .set(changes)
+    // The lock already protects the order. This also protects it from code without the lock.
+    .where(and(eq(orders.id, id), eq(orders.status, 'READY'), isNull(orders.riderId)))
+    .returning({ id: orders.id });
+  if (!updated) throw new Error(`Order ${id} is not waiting for a rider`);
+}

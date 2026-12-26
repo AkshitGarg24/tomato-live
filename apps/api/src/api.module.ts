@@ -3,6 +3,7 @@ import { MetricsModule } from './common/metrics/metrics.module';
 import { HealthModule } from './health/health.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { DispatchApiModule } from './modules/dispatch/dispatch-api.module';
 import { EvalModule } from './modules/eval/eval.module';
 import { LocationApiModule } from './modules/location/location-api.module';
 import { OrdersModule } from './modules/orders/orders.module';
@@ -14,6 +15,7 @@ import { RestaurantsModule } from './modules/restaurants/restaurants.module';
   imports: [
     AdminModule,
     AuthModule,
+    DispatchApiModule,
     EvalModule,
     HealthModule,
     LocationApiModule,

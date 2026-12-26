@@ -161,7 +161,8 @@ describe('shutdown', () => {
     app.child.kill('SIGTERM');
 
     expect(await app.exitCode).toBe(0);
-    expect(performance.now() - startedAt).toBeLessThan(10_000);
+    // Up to 5 s for the location module, then up to 5 s for dispatch.
+    expect(performance.now() - startedAt).toBeLessThan(12_000);
   });
 
   it('finishes an open request before it closes the stores', async () => {
