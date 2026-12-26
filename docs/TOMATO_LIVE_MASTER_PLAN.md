@@ -1162,7 +1162,8 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
      GEOSEARCH geo:riders FROMLONLAT <restaurant> BYRADIUS <r> km ASC COUNT 50 WITHDIST
      Drop riders whose last-seen is older than 60 s.
      One Postgres query keeps riders with spare capacity, no pending offer, not in cool-down.
-     Nobody left, but there may be more riders in this ring → the same ring with 4 × COUNT.
+     Nobody left, or only busy riders, but there may be more riders in this ring → the same ring
+     with 4 × COUNT.
      Nobody in any ring → riders in cool-down whose answer is at least 10 s old.
 3. Score: distance, plus the busy-rider penalty. Sort ascending.
 4. In ONE transaction:
@@ -1753,7 +1754,7 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `job.failed` when a background job failed, `job.register_failed` when a repeating job could not be registered (it is tried again), `job.add_failed` when a job could not be added (a sweeper finds the work), `dispatch.publish_failed` when a dispatch message could not be published |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `job.retried` when a background job failed and is repeated, `job.failed` when it failed for the last time, `job.register_failed` when a repeating job could not be registered (it is tried again), `job.add_failed` when a job could not be added (a sweeper finds the work), `dispatch.publish_failed` when a dispatch message could not be published |
 | Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth. The API reports all of them, because the worker has no port: offers are counted in Postgres, jobs in Redis |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |

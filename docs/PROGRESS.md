@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). Plan approved, no code yet. Next: `/clear`, then prompt P6 for batch B1. Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). B1 of 7 batches done. Next: `/clear`, then prompt P6 for batch B2 (tasks 7.3–7.4). Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 7, batch B1**, approved by the owner: §12.3 (the search also goes on while all available riders are busy), §23 (log line `job.retried`). No decision of §26 changed.
 - **2026-12-26 — Section 7 design**, approved by the owner part by part. Part 1: §9.1, §9.3, §9.4, §12.7, §12.8 (the system cancels and refunds an order that is READY without a rider for 30 minutes), §23 (the API reports the metrics of the worker). Part 2: §5.5, §7 (`queue/jobs.service`; `orders` calls `location`). Part 3: §10.4, §11.9 (a late accept always gets `OFFER_EXPIRED`), §12.2 (10 s pause before the same rider gets the same order again; the rest of D6 stays), §12.5 (matcher after an accept, order of the waiting orders). Part 4: §12.5 (the eval hook starts no matcher job, which replaces the note of Section 3; order of the waiting orders, changed again by the design review). Part 5: §21 (race test 2 without the PENDING indexes). Comparison with the plan (M1–M12): §5.4, §8.2, §11.9 (answer and errors of decline), §12.3 (deduplication instead of a job id, more than 50 riders, search again), §12.4, §12.5 (time read once after the lock, `SEARCHING` after a decline or expiry), §19.3, §21 (race test 1), §23, §25.3, §28. Left to Section 10: how the target "READY to assignment" (§1.4) counts orders that wait for a free rider. Design review (`docs/reviews/section-07/`, 19 findings, all resolved with the owner): §5.4, §12.5, §12.7 (fresh orders first, older ones retried every 60 s; the matcher runs the normal dispatch, so that the nearest rider wins), §12.3 (capacity checked again after the `INSERT`). **D31 extended** (§26, §27): missed jobs of orders that are READY for 2 minutes or longer are repaired within 60 s. No other decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 6** after the drift check (`docs/reviews/section-06/drift.md`), approved by the owner: §7 (content of `queue/`), §25.3 (running jobs get at most 5 s at shutdown). No design decision changed.
 - **2026-12-26 — Section 6, batch B3**, approved by the owner: §23 (log lines `job.failed` and `job.register_failed`). No decision of §26 changed.
@@ -150,6 +151,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 7 batch B1 done (tasks 7.1–7.2: queues, choice of the rider). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-07/B1-code-review.md`.
+  - **Stopped at:** B1 closed, not committed; the owner commits it. 732 API unit tests, 526 integration, race and contract tests and 36 script tests pass. The built app was also tried by hand on the local stores.
+  - **Next:** commit B1 (it can be pushed; nothing changes for clients, because nothing uses the new services yet). Then `/clear` and P6 for B2 (tasks 7.3–7.4: create an offer, read the offers).
+  - **Remember later:** see the B1 notes in the section file (B2, B3).
+  - **Open questions:** none.
 - 2026-12-26: Section 7 design written part by part with the owner (12 tasks, 7 batches) reviewed twice by `design-reviewer` (19 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-07/`.
   - **Stopped at:** the section file, the reports and the changes of the master plan are not committed; the owner commits them.
   - **Next:** commit them, `/clear`, then P6 for B1 (tasks 7.1–7.2: queues, choice of the rider).

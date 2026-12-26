@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { AddressInfo, connect, createServer, Server, Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Redis } from 'ioredis';
 import request from 'supertest';
@@ -14,6 +12,7 @@ import { admin, customer, rider, staffOf } from '../support/callers';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
 import { freePort, redisUrl, startRedis } from './setup/containers';
+import { RedisProxy } from './setup/redis-proxy';
 import { connectTestRedis, testRedisUrl } from './setup/test-redis';
 
 const DATABASE_NUMBER = 2;
@@ -336,65 +335,14 @@ const expectUnavailable = ({ status, body }: request.Response) => {
   });
 };
 
-/** Stands between the app and Redis, so that a test decides when a request arrives. */
-class RedisProxy {
-  private readonly server: Server;
-  private readonly sockets = new Set<Socket>();
-  private onHeld?: () => void;
-
-  constructor(url: URL) {
-    this.server = createServer((client) => {
-      const upstream = connect(Number(url.port), url.hostname);
-      for (const [from, to] of [
-        [client, upstream],
-        [upstream, client],
-      ] as const) {
-        this.sockets.add(from);
-        from.on('error', () => undefined);
-        from.on('close', () => {
-          this.sockets.delete(from);
-          to.destroy();
-        });
-      }
-      client.on('data', (data) => (this.onHeld ? this.onHeld() : upstream.write(data)));
-      upstream.on('data', (data) => client.write(data));
-    });
-  }
-
-  async listen(): Promise<number> {
-    this.server.listen(0, '127.0.0.1');
-    await once(this.server, 'listening');
-    return (this.server.address() as AddressInfo).port;
-  }
-
-  /** From now on nothing reaches Redis. Resolves when the first request was held back. */
-  hold(): Promise<void> {
-    return new Promise((resolve) => (this.onHeld = resolve));
-  }
-
-  /** Cuts all connections. New ones work again. */
-  cut(): void {
-    this.onHeld = undefined;
-    for (const socket of this.sockets) socket.destroy();
-  }
-
-  close(): void {
-    this.cut();
-    this.server.close();
-  }
-}
-
 describe('when Redis does not answer', () => {
   let proxy: RedisProxy;
   let proxied: Redis;
   let proxiedApp: TestApp;
 
   beforeAll(async () => {
-    const url = new URL(testRedisUrl(DATABASE_NUMBER));
-    proxy = new RedisProxy(new URL(url));
-    url.hostname = '127.0.0.1';
-    url.port = String(await proxy.listen());
-    proxied = await connectRedis(url.toString(), createLogger({ write: () => undefined }));
+    proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
+    proxied = await connectRedis(await proxy.listen(), createLogger({ write: () => undefined }));
     proxiedApp = await startApp(proxied);
   });
   afterAll(async () => {

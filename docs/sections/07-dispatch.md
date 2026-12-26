@@ -245,13 +245,13 @@ for each ring (2, 4, 7 km), with count = 50:
   1. location.findNearby(restaurant, ring, count) → online riders, nearest first
   2. One query in Postgres keeps those with active_orders < capacity and without a PENDING offer,
      and tells who declined this order or let it expire in the last 2 minutes
-  3. Anybody not cooling → score them, done
-  4. Remember the cooling ones
-  5. isComplete is false → count × 4, same ring again. Otherwise → next ring
-Nobody → the cooling riders whose answer is at least 10 s old
+  3. An idle rider who is not cooling → score all who are not cooling, done
+  4. isComplete is false → count × 4, same ring again
+  5. Only busy riders who are not cooling → score them, done. Nobody → next ring
+Nobody in any ring → the cooling riders of the last search whose answer is at least 10 s old
 ```
 
-- **More than 50 busy riders:** step 5 looks further until the ring is complete (race test 10). In the usual case there is one search.
+- **More than 50 unavailable riders:** step 4 looks further until the ring is complete (race test 10). It also does so if all available riders are busy, because an idle one behind them can be better (D21). In the usual case there is one search.
 - **Score** = distance in metres, plus 1,500 for a rider who carries an order. The lowest score wins; with equal scores, the nearer rider.
 - **Cool-down:** for 10 s after their answer, a rider never gets the same order. Until 2 minutes, only if there is nobody else (D6). Without the 10 s, a lone rider who declines would get the same order again within milliseconds, again and again.
 
@@ -655,7 +655,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 
 ## Batches
 
-- [ ] **B1** — 7.1, 7.2: queues and the choice of the rider. Both work without changing an order.
+- [x] **B1** — 7.1, 7.2: queues and the choice of the rider. Both work without changing an order.
 - [ ] **B2** — 7.3, 7.4: an offer is created and can be read.
 - [ ] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
 - [ ] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
@@ -679,6 +679,25 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 ## Notes and review findings
 
 (One line per completed task and per review finding accepted / rejected, with date.)
+
+**B1 (2026-12-26)** — report: `docs/reviews/section-07/B1-code-review.md`
+
+- 7.1 done: `JobsService` adds the three kinds of jobs, `QueueProcessor` with `@JobProcessor()` is the base of all processors and of `RepeatingJob`, `publish()` and `runCommands()` moved out of `LocationService`. Tests: `jobs.int-spec.ts` (Redis database number 6); the existing tests of the location and the offline sweeper pass with the same expectations.
+- 7.2 done: `Candidates.find()` searches the rings, filters in Postgres and applies the cool-down; `byScore()` sorts. Tests: `score.spec.ts`, `candidates.int-spec.ts` (Redis database number 7).
+- Proven: adding a job through the shared Redis connection fails at once while Redis is down, and works again without a restart.
+- Finding 1 (with more than 50 riders nearby, a busy rider could go before an idle one): accepted, fixed with a test. The search goes on while all available riders are busy; steps in part 3 and master plan §12.3 updated.
+- Differences from this file, approved by the owner with the batch plan (2026-12-26):
+  - Two more files: `queue/queue-processor.ts` and `redis/run-commands.ts`.
+  - The queue depth is built with its metric in 7.11, not in 7.1.
+  - The helper for the shared limit of 1 s for all work after a commit is built in 7.3, its first use.
+  - Cooling riders come from the last search, which is the largest one.
+  - A failure that is repeated is logged as `job.retried` (warn), and only the last one as `job.failed` (§23).
+- Changed while building: the crash of a worker is tested by holding back its connection to Redis, not by cutting it for good. With a permanent cut, BullMQ never stopped trying, and the test run did not end.
+- Measured: another worker takes over the job of a crashed one after 10.0 to 15.0 s (five runs).
+- Proof that the tests find mistakes, then undone: with a job id instead of deduplication, without the limit of 1 s, without the larger search, and without the pause of 10 s, the matching tests fail.
+- Tried by hand with the built app: a rider went offline 60.8 s after the only ping, and Ctrl+C ended the app with code 0.
+- For B2: load `JobsModule` and `Candidates` in `DispatchModule`. Processors use `@JobProcessor()` and extend `QueueProcessor`; do not override `onFailed()` or `onConnectionError()`, because BullMQ finds them by their decorator.
+- For the first batch in which the API loads `JobsModule` (B3 at the latest): `fakeStores()` has a Redis that BullMQ does not recognise. BullMQ would then connect to `localhost:6379` in the unit tests.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

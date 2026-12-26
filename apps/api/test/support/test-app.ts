@@ -56,14 +56,15 @@ export async function createTestApp(
 export const workerLogLines: string[] = [];
 const workerLogger = createLogger({ write: (line) => void workerLogLines.push(line) });
 
-/** The role "worker", which has no HTTP server. The caller starts it with init(). */
+/** The role "worker", which has no HTTP server, plus test-only modules. The caller starts it with init(). */
 export async function createTestWorker(
   env: NodeJS.ProcessEnv,
   stores: Stores,
+  modules: Type[] = [],
 ): Promise<TestingModule> {
   const config = testConfig({ PROCESS_ROLE: 'worker', ...env });
   const root = AppModule.forRoot(config, workerLogger, stores);
-  const worker = await Test.createTestingModule({ imports: [root] }).compile();
+  const worker = await Test.createTestingModule({ imports: [root, ...modules] }).compile();
   worker.useLogger(worker.get(NestLogger));
   return worker;
 }

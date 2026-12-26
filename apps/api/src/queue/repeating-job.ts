@@ -1,42 +1,33 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { OnWorkerEvent, WorkerHost } from '@nestjs/bullmq';
-import { Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
-import type { Job, Queue } from 'bullmq';
+import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { describeError, StartupError } from '../common/errors/startup-error';
 import { withTimeout } from '../common/with-timeout';
+import { KEPT_FAILED_JOBS } from './jobs.service';
+import { QueueProcessor } from './queue-processor';
 
 const START_LIMIT_MS = 10_000;
 const RETRY_MS = 5_000;
-// Shorter than the limit for the whole shutdown (15 s).
-const CLOSE_LIMIT_MS = 5_000;
-const KEPT_FAILED_JOBS = 100;
 
 /**
  * A job that runs again and again, once per interval across all workers. The subclass has
  * @Processor() with the name of the queue, and process() with the work.
  */
-export abstract class RepeatingJob
-  extends WorkerHost
-  implements OnApplicationBootstrap, OnModuleDestroy
-{
-  protected readonly logger = new Logger(this.constructor.name);
+export abstract class RepeatingJob extends QueueProcessor {
   private readonly onReady = () => void this.register();
   private isRegistering = false;
-  private isClosing = false;
-  private lastError: unknown;
 
   constructor(
     private readonly queue: Queue,
-    /** The shared connection. It must still be open while process() runs. */
-    private readonly redis: Redis,
+    redis: Redis,
     private readonly intervalMs: number,
   ) {
-    super();
+    super(queue.name, redis);
     queue.on('error', (error) => this.onConnectionError(error));
   }
 
-  async onApplicationBootstrap(): Promise<void> {
+  override async onApplicationBootstrap(): Promise<void> {
+    await super.onApplicationBootstrap();
     // The job is stored in Redis. A Redis that restarted without its data has lost it, and the worker
     // does not notice.
     this.redis.on('ready', this.onReady);
@@ -48,35 +39,10 @@ export abstract class RepeatingJob
     }
   }
 
-  /** Here and not later, because the shared connection closes in onApplicationShutdown(). */
-  async onModuleDestroy(): Promise<void> {
-    this.isClosing = true;
+  override async onModuleDestroy(): Promise<void> {
     this.redis.off('ready', this.onReady);
-    try {
-      // Lets the current run finish. While Redis is down, this would wait forever.
-      await withTimeout(this.worker.pause(), CLOSE_LIMIT_MS);
-    } catch (error) {
-      this.logger.warn(
-        { queue: this.queue.name, reason: describeError(error) },
-        'BullMQ is closed before it has finished',
-      );
-    }
-    // Not worker.close() before this: a close that hangs cannot be forced afterwards.
-    await Promise.all([this.worker.close(true), this.queue.getBackend().close(true)]);
-  }
-
-  @OnWorkerEvent('failed')
-  protected onFailed(_job: Job | undefined, error: Error): void {
-    this.logger.error({ err: error, queue: this.queue.name }, 'job.failed');
-  }
-
-  /** Without a listener, BullMQ would print these errors itself. */
-  @OnWorkerEvent('error')
-  protected onConnectionError(error: Error): void {
-    this.lastError = error;
-    // During an outage, every attempt to reconnect fails, and connect-redis.ts has already logged it.
-    if (this.isClosing || this.redis.status !== 'ready') return;
-    this.logger.warn({ queue: this.queue.name, reason: describeError(error) }, 'BullMQ error');
+    await super.onModuleDestroy();
+    await this.queue.getBackend().close(true);
   }
 
   /** Tries until it works. Registering a job that exists changes nothing. */

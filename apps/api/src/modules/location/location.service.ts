@@ -1,10 +1,12 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { type ChainableCommander, type Redis, ReplyError } from 'ioredis';
+import { type Redis, ReplyError } from 'ioredis';
 import { AppConfig } from '../../common/config/app-config';
 import { Position } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
 import { OPS_CHANNEL, orderChannel } from '../../redis/channels';
 import { REDIS } from '../../redis/connect-redis';
+import { type Message, publish } from '../../redis/publish';
+import { runCommands } from '../../redis/run-commands';
 
 export interface RiderPosition extends Position {
   id: string;
@@ -29,8 +31,6 @@ export interface NearbyRiders {
   /** False when there may be more riders within the radius. A larger count finds them. */
   isComplete: boolean;
 }
-
-type Message = [channel: string, content: object];
 
 // Redis answers with an error when a search starts further north or south (85.0511).
 const MAX_SEARCH_LAT = 85.05;
@@ -85,7 +85,7 @@ export class LocationService {
     for (const { id, lat, lng } of riders) {
       transaction.hset(latestPosition(id), { lat, lng, ts: now });
     }
-    await run(transaction);
+    await runCommands(transaction);
   }
 
   /**
@@ -116,7 +116,7 @@ export class LocationService {
 
     let results: unknown[];
     try {
-      results = await run(transaction);
+      results = await runCommands(transaction);
     } catch (error) {
       throw isUnavailable(error) ? unavailable(error) : error;
     }
@@ -221,34 +221,11 @@ export class LocationService {
     return offlineLimit(now, this.config.RIDER_OFFLINE_SECONDS);
   }
 
-  /** Never throws: what the messages tell is already stored. */
   private async publish(messages: Message[], logFields: object): Promise<void> {
-    if (messages.length === 0) return;
-    try {
-      const pipeline = this.redis.pipeline();
-      for (const [channel, content] of messages) pipeline.publish(channel, JSON.stringify(content));
-      await run(pipeline);
-    } catch (error) {
-      this.logger.warn({ err: error, ...logFields }, 'location.publish_failed');
-    }
+    await publish(this.redis, messages, (error) =>
+      this.logger.warn({ err: error, ...logFields }, 'location.publish_failed'),
+    );
   }
-}
-
-/** Sends the commands in one round trip and returns their results. Throws if one of them failed. */
-async function run(commands: ChainableCommander): Promise<unknown[]> {
-  let results: [error: Error | null, result?: unknown][];
-  try {
-    results = (await commands.exec()) ?? [];
-  } catch (error) {
-    // Redis discards a transaction when it refuses one of its commands. Only the error of that
-    // command has the reason.
-    const { previousErrors = [] } = error as { previousErrors?: Error[] };
-    throw previousErrors[0] ?? error;
-  }
-  // exec() does not throw when a command fails while it runs: it returns the error of each command.
-  const failure = results.find(([error]) => error)?.[0];
-  if (failure) throw failure;
-  return results.map(([, result]) => result);
 }
 
 /** True when Redis gave no answer, or is still reading its data after a restart. */
