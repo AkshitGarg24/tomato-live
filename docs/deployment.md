@@ -294,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print seven lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one cancelled order in the live database, at latitude 0 and longitude 0. Then check by hand:
+It must print seven lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one order in the live database, at latitude 0 and longitude 0. The order is paid and then cancelled, so it waits for its refund. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -307,6 +307,8 @@ It must print seven lines that start with `ok`. Each run leaves a rider, a resta
 | [ ] `/docs` opens | Chrome: `<live URL>/docs` |
 | [ ] The admin can log in: `POST /api/auth/login` returns 200. Then click **Authorize**, paste the `token` from the response, and `GET /api/auth/me` shows the role `admin` | Chrome: `<live URL>/docs` |
 | [ ] The eval hook creates 220 actors at once: status 201 | The command below |
+| [ ] `npm run sign-webhook` exits without `FAILED` for an unpaid order, without an option and with `--forge`, `--stale` and `--replay`. Cancel the order afterwards | Terminal; the [README](../README.md#try-the-api) shows how to create an order |
+| [ ] A customer pays their own order with `POST /api/mock-provider/pay`: 200 with `"result": "processed"`, and a second click gets `409 DUPLICATE_EVENT`. Cancel the order afterwards | Chrome: `<live URL>/docs`, with the token of the customer |
 | [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
 
@@ -347,6 +349,8 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | The browser shows an error page from Railway | The domain uses another port. Set it to `3000` (step 6e) |
 | A change has no effect | It is still staged. Click **Deploy** in the banner |
 | The deploy is waiting or was skipped | The tests on GitHub are still running or have failed |
+| Smoke check: `Send a forged webhook` fails with `SIGNATURE_EXPIRED` | The clock of your computer or of the server is wrong by more than 5 minutes |
+| Smoke check: `Pay the order` fails with `INVALID_SIGNATURE` | The secrets differ. `WEBHOOK_SECRET` of `api` must be the value of step 8. If your own shell sets `WEBHOOK_SECRET`, the smoke check uses that value |
 | Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |
 
 ## Later

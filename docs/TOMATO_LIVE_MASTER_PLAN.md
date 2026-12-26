@@ -220,6 +220,7 @@ The scoring table is in `docs/BRIEF.md`. The largest item is **dispatch under co
 | Action | customer | restaurant | rider | admin |
 |---|---|---|---|---|
 | Create order | ✅ | ❌ | ❌ | ❌ |
+| Pay with the mock provider (eval mode only, §15.5) | 🔒 own | ❌ | ❌ | ❌ |
 | Read / track order | 🔒 own | 🔒 own restaurant's | 🔒 assigned, or has a pending offer for it | ✅ |
 | Status → ACCEPTED (no-op after payment, §9) / READY | ❌ | 🔒 | ❌ | ✅ |
 | Status → PICKED_UP / DELIVERED | ❌ | ❌ | 🔒 assigned rider | ✅ |
@@ -438,7 +439,7 @@ tomato-live/
 │   │   │   ├── worker.module.ts
 │   │   │   ├── bootstrap.ts         # everything that applies to all HTTP requests
 │   │   │   ├── swagger.ts           # /docs and /docs-json
-│   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation
+│   │   │   ├── common/              # auth (@Public), config, errors, filters, logger, metrics, pagination, pipes, request id, shutdown, validation, small shared helpers (money, distance, fields)
 │   │   │   ├── database/            # Drizzle schema, migrations, db provider, transaction helper
 │   │   │   ├── redis/               # redis clients (commands, subscriber)
 │   │   │   ├── modules/
@@ -1460,7 +1461,7 @@ The event record and its effects commit together, so a crash cannot leave one wi
 ### 15.5 Mock provider and signing script
 
 - `POST /api/mock-provider/pay { order_id }` (eval mode only, customer's own order) builds the event, signs it exactly as above and calls our webhook, so the frontend demo goes through the real verification code. The event id is always `evt_mock_<order id>`, so paying the same order twice gets `409 DUPLICATE_EVENT`.
-- `scripts/sign-webhook.ts` does the same from the command line, with `--forge` (wrong signature), `--stale` (old timestamp) and `--replay` (same event twice) to demonstrate each rejection.
+- `scripts/sign-webhook.ts` does the same from the command line, with `--forge` (wrong signature), `--stale` (old timestamp) and `--replay` (same event twice) to demonstrate each rejection. It needs no user token and no eval mode. Every run has a new event id, so paying the same order in two runs records a `DUPLICATE_PAYMENT` (§15.4).
 
 ---
 

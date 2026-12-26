@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** high
 **Master plan sections:** §15, §11.10, §11.14 (mock provider) (plus §8.2 for the tables, §9.2–9.3 for the change to ACCEPTED, §10.6 for the amount, §12.4 for the lock order, §17.2 for the body limit, §23 for logs and metrics)
-**Status:** in progress
+**Status:** done
 
 ## Goal
 
@@ -475,20 +475,20 @@ There are no open questions in part 5.
 - [x] **B1** — 5.1, 5.2: the parts without a database or an endpoint.
 - [x] **B2** — 5.3, 5.4, 5.5: the complete webhook. The high-risk task 5.4 is not separate, because an endpoint that handles only some cases must not go live, and the contract test proves the result before the push.
 - [x] **B3** — 5.6, 5.7: both ways to send a webhook without a real provider. Both use `sign()`, and both need the finished webhook.
-- [ ] **B4** — 5.8: delivery. Separate because it can fail for reasons outside the code.
+- [x] **B4** — 5.8: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
-- [ ] Coverage of `src/modules/payments/` at least 85 %
-- [ ] Code review report saved in `docs/reviews/section-05/` and resolved for every batch
-- [ ] Deployed; live check passed
-- [ ] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
-- [ ] ADR `docs/adr/0002-webhook-duplicates.md` and walkthrough notes written
+- [x] All batch tests green, full suite green; race tests pass 50 times each
+- [x] Coverage of `src/modules/payments/` at least 85 % (statements)
+- [x] Code review report saved in `docs/reviews/section-05/` and resolved for every batch
+- [x] Deployed; live check passed
+- [x] Drift check run and resolved
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
+- [x] ADR `docs/adr/0002-webhook-duplicates.md` and walkthrough notes written
 
 ## Notes and review findings
 
@@ -525,6 +525,19 @@ Every batch can be pushed when it is closed.
 - Finding 1 (the script hid the reason of a connection error without a code): accepted, fixed with a test.
 - For B4 (5.8): add `npm run sign-webhook` and the mock provider to the README, and the command to `CLAUDE.md`.
 - For Section 10: new scripts in `scripts/*.ts` are type-checked automatically. They must not use syntax such as `enum`; the type check reports it.
+
+**B4 (2026-12-26)** — report: `docs/reviews/section-05/B4-code-review.md`
+
+- 5.8 done: the smoke check sends a forged webhook, pays its order and repeats the webhook; "Try the API" with a payment in the README, deployment guide, `CLAUDE.md` commands, ADR 0002, walkthrough notes. Tests: `smoke.test.mjs`; each new step is broken at least once, and the check must name it.
+- Additions, approved with the batch plan: two rows in "Problems" of the deployment guide; the forged webhook has the same event id as the payment, so that a saved forged event would be found.
+- Live, on commit `753b894` (B1 to B3): smoke check 7 of 7; `sign-webhook` without an option and with `--forge`, `--stale` and `--replay` as expected; the owner paid an order with `mock-provider/pay` in `/docs`, got 409 for the second click, and cancelled it (`REFUND_PENDING`).
+- Coverage of `src/modules/payments/`: 99.2 % of statements, 82.3 % of branches, from the integration, race and contract tests alone. Decision (owner, 2026-12-26): the goal of 85 % means statements.
+- Finding 1 (deployment guide: a wrong clock already stops the smoke check at the forged webhook): accepted, step name corrected.
+
+**Section closed (2026-12-26)**
+
+- Drift check (`docs/reviews/section-05/drift.md`): no mismatch with the brief. All 6 items accepted and fixed. No endpoint behaves differently: only documents and the descriptions in `/docs` changed.
+- Live: smoke check 7 of 7 on `753b894` (B1 to B3). The new texts in `/docs` become visible with the next push; run the smoke check again after it.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-05/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief or a decision of §26.
 

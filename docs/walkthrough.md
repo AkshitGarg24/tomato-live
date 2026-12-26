@@ -20,7 +20,7 @@ All legal changes, and who may make them, are in one table: [`transitions.ts`](.
 
 ### How does an order become ACCEPTED?
 
-Only through a successful payment. Before it, a restaurant that requests ACCEPTED gets `409 PAYMENT_REQUIRED`. The method [`acceptPaid()`](../apps/api/src/modules/orders/order-status.service.ts) exists; the webhook of Section 5 will call it.
+Only through a successful payment. Before it, a restaurant that requests ACCEPTED gets `409 PAYMENT_REQUIRED`. The [payment webhook](#payments-section-5) calls the method [`acceptPaid()`](../apps/api/src/modules/orders/order-status.service.ts), the only code that sets ACCEPTED.
 
 ### How are duplicate orders prevented?
 
@@ -57,3 +57,56 @@ Before the commit, nothing is saved: no order, no event, no key, no change of th
 A request waits at most 5 s for a lock or a connection and then gets `503`. A deadlock is repeated up to 3 times before that: [`transaction.ts`](../apps/api/src/database/transaction.ts). A `503` means that nothing was saved.
 
 **Test:** [`transaction.int-spec.ts`](../apps/api/test/integration/transaction.int-spec.ts).
+
+## Payments (Section 5)
+
+Background: [ADR 0002](adr/0002-webhook-duplicates.md).
+
+### How are forged webhooks rejected?
+
+The provider signs the text `<t>.<body>` with a shared secret (HMAC-SHA256), and sends `t` and the signature in the header `X-Signature`. We calculate the signature ourselves and compare: `verify()` in [`signature.ts`](../apps/api/src/modules/payments/signature.ts).
+
+- A missing, malformed or wrong signature gets `400 INVALID_SIGNATURE`. So does a changed body or a changed `t`, because both are part of the signed text.
+- The time is checked before the signature. If `t` is more than 300 s away from our time, the answer is therefore `400 SIGNATURE_EXPIRED`, also for a forged webhook.
+- The comparison uses `timingSafeEqual`. Its duration does not depend on how many characters are right, so an attacker cannot guess the signature step by step.
+- All this happens before the JSON is parsed and before the first query. A forged request costs no database connection.
+
+**Test:** [`signature.spec.ts`](../apps/api/test/unit/signature.spec.ts) uses examples calculated with `openssl`. The [contract test](../apps/api/test/contract/payments.contract-spec.ts) repeats the flow of the brief with its real secret.
+
+### Why does the webhook read the raw bytes?
+
+The signature belongs to the exact bytes that were sent. If we parsed the JSON and wrote it again, spaces or the form of numbers could change, and a valid signature would no longer match. The path of the webhook therefore has its own body parser in [`bootstrap.ts`](../apps/api/src/bootstrap.ts), which keeps the bytes. All other endpoints use the normal JSON parser.
+
+### How are repeated webhooks rejected?
+
+Two checks work together:
+
+1. **Time window:** if `t` differs from our time by more than 300 s, the answer is `400 SIGNATURE_EXPIRED`. An old captured webhook is useless.
+2. **Event id:** it is the primary key of `webhook_events`. An event that was already saved gets `409 DUPLICATE_EVENT`, also if it is signed again days later.
+
+### What if the same webhook arrives 20 times at once?
+
+One request gets `200`, the other 19 get `409`. The first statement of the transaction inserts the event id. Requests with the same id wait at this `INSERT` until the first transaction ends: `process()` in [`webhook.service.ts`](../apps/api/src/modules/payments/webhook.service.ts). A check with `SELECT` before the `INSERT` would not be enough, because several requests could all see that the event does not exist yet.
+
+**Test:** race P1 in [`payments.race-spec.ts`](../apps/api/test/races/payments.race-spec.ts), 50 times. We replaced the `INSERT … ON CONFLICT` with `SELECT` and `INSERT` as a trial, and P1 failed.
+
+### What if the server crashes while it processes a payment?
+
+The event, the payment, the order and its timeline are saved in one transaction. Before the commit, nothing is saved, also not the event id. The provider can send the same event again, and it is processed normally. After the commit, everything is saved, and a repetition gets `409`.
+
+### What if the customer cancels at the same moment?
+
+Both changes lock the order, so one waits for the other. The result is the same in either order: the order is CANCELLED, the payment is recorded, and `payment_status` is `REFUND_PENDING`. The money is never lost. The same is true for a payment that arrives long after the cancellation.
+
+**Test:** races P3 (customer) and P4 (timeout of an unpaid order).
+
+### What if the amount is wrong, or an order is paid twice?
+
+- **Another amount:** the order is paid, and the payment is marked with `amount_mismatch`. The customer has paid, so rejecting the webhook would only hide the money.
+- **An amount that is not possible,** such as 0 or a text: `400 VALIDATION_FAILED`, and nothing is stored.
+- **Second payment with a new event id:** `200`, recorded as `DUPLICATE_PAYMENT`. The order does not change.
+- **Unknown order:** `200 ignored`. The log line `webhook.ignored` has the event id, the order id and the amount.
+
+### The secret is public. Is that a problem?
+
+On the judged server, yes: the brief publishes the secret, so anybody who knows an order id can pay that order. This is a rule of the competition. The secret is an environment variable, so a real server uses a private one, and all checks work without a change of the code.

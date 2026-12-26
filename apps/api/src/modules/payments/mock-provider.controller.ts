@@ -28,7 +28,8 @@ export class MockProviderController {
     summary: 'Pay your own order without a real provider (customer, only in eval mode)',
     description:
       'Sends a signed event to POST /api/payments/webhook, and returns the status and the body of ' +
-      'its answer. Each order can be paid once in this way.',
+      'its answer. Each order can be paid once in this way. The result "processed" does not always ' +
+      'mean ACCEPTED: see the webhook for cancelled and already paid orders.',
   })
   @ApiOkResponse({ type: WebhookResponse })
   @ApiInvalidInput('order_id', 'must be a UUID')

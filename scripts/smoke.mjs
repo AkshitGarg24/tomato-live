@@ -1,11 +1,15 @@
 // Checks a running deployment from the outside, after every deploy. Each run leaves three test users
-// (a rider, a restaurant owner and a customer) and one cancelled order in its database.
+// (a rider, a restaurant owner and a customer) and one cancelled order, which waits for its refund, in
+// its database.
 // Usage: npm run smoke -- https://<live URL>
+// The secret of the webhook is WEBHOOK_SECRET from the environment, or the public value of the brief.
 import assert from 'node:assert/strict';
+import { createHmac, randomUUID } from 'node:crypto';
 
 const REQUEST_LIMIT_MS = 10_000;
 // In the ocean, so that no real order is ever offered to a rider that a check left online.
 const TEST_PLACE = { lat: 0, lng: 0 };
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'whsec_aiopen_r2_test';
 
 const baseUrl = parseBaseUrl(process.argv[2]);
 if (!baseUrl) {
@@ -20,7 +24,7 @@ function parseBaseUrl(text) {
 }
 
 /** Sends a GET request, or a POST request if there is a body to send. */
-async function send(path, expectedStatus, { json, token, idempotencyKey } = {}) {
+async function send(path, expectedStatus, { json, token, idempotencyKey, signature } = {}) {
   let response;
   try {
     response = await fetch(baseUrl + path, {
@@ -29,6 +33,7 @@ async function send(path, expectedStatus, { json, token, idempotencyKey } = {}) 
         ...(json && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
         ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
+        ...(signature && { 'X-Signature': signature }),
       },
       body: json && JSON.stringify(json),
       // A redirect would mean that something else answers at this address.
@@ -60,6 +65,18 @@ async function sendForJson(path, expectedStatus, options) {
   } catch {
     throw new Error(`The response is not JSON: ${excerpt(body)}`);
   }
+}
+
+/**
+ * The X-Signature header for this body, as docs/BRIEF.md describes it. Not with sign() of the API: a
+ * mistake there would be on both sides and stay hidden.
+ */
+function signatureOf(json, secret) {
+  const t = Math.floor(Date.now() / 1000);
+  const v1 = createHmac('sha256', secret)
+    .update(`${t}.${JSON.stringify(json)}`)
+    .digest('hex');
+  return `t=${t},v1=${v1}`;
 }
 
 /** Runs one part of a check. Its name is added to the error if it fails. */
@@ -136,7 +153,7 @@ const checks = {
     actors = { restaurant: json.restaurants[0], customer: json.customers[0] };
   },
 
-  '/api/orders: creates, repeats, reads and cancels an order': async () => {
+  '/api/orders: creates, pays and cancels an order': async () => {
     assert.ok(actors, 'No actors to order with, because the check of the eval hook failed');
     const { restaurant, customer } = actors;
     const { token } = customer;
@@ -190,6 +207,37 @@ const checks = {
       assert.equal(json?.error?.code, 'PAYMENT_REQUIRED');
     });
 
+    const payment = {
+      id: `evt_smoke_${randomUUID()}`,
+      type: 'payment.succeeded',
+      data: { order_id: order.id, amount: order.total },
+    };
+    // The same event as the payment below, which would fail if this one were saved.
+    await step('Send a forged webhook', async () => {
+      const { json } = await sendForJson('/api/payments/webhook', 400, {
+        json: payment,
+        signature: signatureOf(payment, `not ${WEBHOOK_SECRET}`),
+      });
+      assert.equal(json?.error?.code, 'INVALID_SIGNATURE');
+    });
+
+    const webhook = { json: payment, signature: signatureOf(payment, WEBHOOK_SECRET) };
+    await step('Pay the order', async () => {
+      const { json } = await sendForJson('/api/payments/webhook', 200, webhook);
+      assert.deepEqual(json, { received: true, result: 'processed' });
+    });
+
+    await step('Read the paid order', async () => {
+      const { json } = await sendForJson(path, 200, { token });
+      assert.equal(json?.status, 'ACCEPTED', 'wrong status');
+      assert.equal(json.payment_status, 'SUCCEEDED', 'wrong payment_status');
+    });
+
+    await step('Repeat the webhook', async () => {
+      const { json } = await sendForJson('/api/payments/webhook', 409, webhook);
+      assert.equal(json?.error?.code, 'DUPLICATE_EVENT');
+    });
+
     await step('Cancel the order', async () => {
       const { json } = await sendForJson(`${path}/status`, 200, {
         token,
@@ -197,6 +245,7 @@ const checks = {
       });
       assert.equal(json?.status, 'CANCELLED', 'wrong status');
       assert.equal(json.cancelled_by, 'customer', 'wrong cancelled_by');
+      assert.equal(json.payment_status, 'REFUND_PENDING', 'wrong payment_status');
     });
   },
 };

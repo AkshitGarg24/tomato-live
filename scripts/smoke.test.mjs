@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./smoke.mjs', import.meta.url));
 const REQUEST_ID = 'test-request-id';
+const PUBLIC_SECRET = 'whsec_aiopen_r2_test';
 
 let server;
 let url;
@@ -14,6 +16,10 @@ let users;
 // The order flow of the fake server: its orders, and what a test can break.
 let orders;
 let orderBug;
+// The secret of the fake server, the webhooks that it received, and the ids of the saved events.
+let webhookSecret;
+let webhooks;
+let savedEvents;
 
 beforeEach(async () => {
   // Each token with the user that it belongs to.
@@ -42,6 +48,9 @@ beforeEach(async () => {
   };
   orders = [];
   orderBug = {};
+  webhookSecret = PUBLIC_SECRET;
+  webhooks = [];
+  savedEvents = new Set();
   server = createServer(async (req, res) => {
     const { status, body, headers } = await answer(req);
     res.writeHead(status, { 'X-Request-Id': REQUEST_ID, ...headers });
@@ -63,6 +72,7 @@ function answer(req) {
     return { status: 200, body: { items: [{ id: 'item-id', price: 99 }] } };
   }
   if (req.url.startsWith('/api/orders')) return orderFlow(req);
+  if (req.url === '/api/payments/webhook') return payOrder(req);
   return responses[req.url] ?? responses.unknown;
 }
 
@@ -85,6 +95,7 @@ async function orderFlow(req) {
     const order = {
       id: `order-${orders.length + 1}`,
       status: 'PLACED',
+      payment_status: 'PENDING',
       total: subtotal + 28,
       pricing: { subtotal },
       key,
@@ -94,7 +105,10 @@ async function orderFlow(req) {
   }
 
   const order = orders.find(({ id }) => id === req.url.split('/')[3]);
-  if (req.method === 'GET') return { status: 200, body: { ...order, ...orderBug.read } };
+  if (req.method === 'GET') {
+    const bug = order.status === 'PLACED' ? orderBug.read : orderBug.readPaid;
+    return { status: 200, body: { ...order, ...bug } };
+  }
   const { status } = await readJson(req);
   if (status === 'ACCEPTED') {
     assert.equal(role, 'restaurant');
@@ -102,14 +116,38 @@ async function orderFlow(req) {
   }
   assert.equal(role, 'customer');
   if (!orderBug.staysPlaced) Object.assign(order, { status, cancelled_by: role });
+  if (!orderBug.keepsMoney) order.payment_status = 'REFUND_PENDING';
   return { status: 200, body: order };
 }
 
-async function readJson(req) {
+const refusal = (status, code) => ({ status, body: { error: { code } } });
+
+/** Checks and processes a webhook like the real server, unless a test sets `orderBug`. */
+async function payOrder(req) {
+  const header = req.headers['x-signature'];
+  const text = await readText(req);
+  webhooks.push({ header, text });
+  const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header);
+  assert.ok(Math.abs(Date.now() / 1000 - Number(t)) < 30);
+  const { id, data } = JSON.parse(text);
+  if (v1 !== createHmac('sha256', webhookSecret).update(`${t}.${text}`).digest('hex')) {
+    if (orderBug.savesForged) savedEvents.add(id);
+    return orderBug.forged ?? refusal(400, 'INVALID_SIGNATURE');
+  }
+  if (savedEvents.has(id)) return orderBug.repeated ?? refusal(409, 'DUPLICATE_EVENT');
+  savedEvents.add(id);
+  const order = orders.find((candidate) => candidate.id === data.order_id);
+  Object.assign(order, { status: 'ACCEPTED', payment_status: 'SUCCEEDED' });
+  return { status: 200, body: { received: true, result: 'processed', ...orderBug.payment } };
+}
+
+async function readText(req) {
   let text = '';
   for await (const chunk of req) text += chunk;
-  return JSON.parse(text);
+  return text;
 }
+
+const readJson = async (req) => JSON.parse(await readText(req));
 
 function me(req) {
   const user = userOf(req);
@@ -128,10 +166,14 @@ function notFoundError() {
   };
 }
 
+const smoke = (...args) => smokeWithSecret(undefined, ...args);
+
 /** Not spawnSync: it would block this process, and the server above could not answer. */
-function smoke(...args) {
+function smokeWithSecret(secret, ...args) {
+  const env = { ...process.env, WEBHOOK_SECRET: secret };
+  if (secret === undefined) delete env.WEBHOOK_SECRET;
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script, ...args]);
+    const child = spawn(process.execPath, [script, ...args], { env });
     let output = '';
     child.stdout.on('data', (data) => (output += data));
     child.stderr.on('data', (data) => (output += data));
@@ -150,9 +192,45 @@ test('passes for a healthy deployment, also with a final slash in the URL', asyn
     assert.equal(result.status, 0, result.output);
     assert.equal(result.ok, 7);
     assert.deepEqual(
-      orders.map(({ status }) => status),
-      ['CANCELLED'],
+      orders.map(({ status, payment_status }) => [status, payment_status]),
+      [['CANCELLED', 'REFUND_PENDING']],
     );
+  }
+});
+
+test('sends a forged webhook, then the same event as a payment twice', async () => {
+  const result = await smoke(url);
+  assert.equal(result.status, 0, result.output);
+  const [forged, paid, repeated] = webhooks;
+  assert.equal(webhooks.length, 3);
+  assert.equal(forged.text, paid.text);
+  assert.notEqual(forged.header, paid.header);
+  assert.deepEqual(repeated, paid);
+
+  const { id, ...event } = JSON.parse(paid.text);
+  assert.match(id, /^evt_smoke_[0-9a-f-]{36}$/);
+  assert.deepEqual(event, {
+    type: 'payment.succeeded',
+    data: { order_id: orders[0].id, amount: orders[0].total },
+  });
+});
+
+test('uses WEBHOOK_SECRET unless it is empty, and never prints it', async () => {
+  for (const [secret, used] of [
+    ['private-secret', 'private-secret'],
+    ['', PUBLIC_SECRET],
+  ]) {
+    orders = [];
+    webhookSecret = used;
+    const right = await smokeWithSecret(secret, url);
+    assert.equal(right.status, 0, right.output);
+
+    orders = [];
+    webhookSecret = 'another-secret';
+    const wrong = await smokeWithSecret(secret, url);
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.output, /Pay the order: .*got 400: .*INVALID_SIGNATURE/);
+    assert.ok(!(right.output + wrong.output).includes(used));
   }
 });
 
@@ -242,7 +320,16 @@ test('fails when a part of the order flow is wrong, and names the part', async (
     [{ read: { status: 'ACCEPTED' } }, /Read the order: .*ACCEPTED/s],
     [{ accept: { status: 200, body: {} } }, /Accept without a payment: .*got 200/],
     [{ accept: { status: 409, body: { error } } }, /Accept without a payment: .*INVALID_TRANS/s],
+    [{ forged: { status: 200, body: {} } }, /Send a forged webhook: .*got 200/],
+    [{ forged: refusal(400, 'SIGNATURE_EXPIRED') }, /Send a forged webhook: .*SIGNATURE_EXP/s],
+    [{ savesForged: true }, /Pay the order: .*got 409: .*DUPLICATE_EVENT/],
+    [{ payment: { result: 'ignored' } }, /Pay the order: .*ignored/s],
+    [{ readPaid: { status: 'PLACED' } }, /Read the paid order: wrong status/],
+    [{ readPaid: { payment_status: 'PENDING' } }, /Read the paid order: wrong payment_status/],
+    [{ repeated: { status: 200, body: {} } }, /Repeat the webhook: .*got 200/],
+    [{ repeated: refusal(409, 'INVALID_TRANSITION') }, /Repeat the webhook: .*INVALID_TRANS/s],
     [{ staysPlaced: true }, /Cancel the order: wrong status/],
+    [{ keepsMoney: true }, /Cancel the order: wrong payment_status/],
   ]) {
     orders = [];
     orderBug = bug;

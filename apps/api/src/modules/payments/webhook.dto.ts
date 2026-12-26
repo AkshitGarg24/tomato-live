@@ -58,7 +58,10 @@ export class WebhookEventDto {
 }
 
 export class PaymentDataDto {
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({
+    format: 'uuid',
+    description: 'A text that is not a UUID is treated like the id of an unknown order.',
+  })
   @IsString()
   @IsNotBlank()
   @IsStorable()
@@ -68,7 +71,8 @@ export class PaymentDataDto {
     example: 426,
     minimum: 0.01,
     maximum: toRupees(MAX_AMOUNT_PAISE),
-    description: 'In rupees, like the "total" of the order.',
+    description:
+      'In rupees, like the "total" of the order. Rounded to whole paise before the limits are checked.',
   })
   @IsPaidAmount()
   amount!: number;

@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, and orders with their status changes are done. Until payments are built, an order can only be created and cancelled, because only a payment accepts it. Payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, and payments through a signed webhook are done. Dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -63,10 +63,23 @@ curl -i -X POST http://localhost:3000/api/orders \
   -d "{\"restaurant_id\": \"$RESTAURANT_ID\", \"items\": [{\"menu_item_id\": \"$ITEM_ID\", \"quantity\": 2}]}"
 ```
 
-Without a `delivery` position, the order goes to the default position of the customer. Send the same request again: the response has the same order and the header `Idempotent-Replayed: true`. Then cancel the order:
+Without a `delivery` position, the order goes to the default position of the customer. Send the same request again: the response has the same order and the header `Idempotent-Replayed: true`.
+
+Only a payment accepts the order. The payment provider reports it with a signed webhook, and `npm run sign-webhook` plays the provider. First send two webhooks that the server must reject, one with a wrong signature and one that is 10 minutes old. Then send a valid one twice: the first pays the order, the second gets `409 DUPLICATE_EVENT`.
 
 ```bash
 ORDER_ID='<id of the order>'
+TOTAL='<total of the order>'
+npm run sign-webhook -- http://localhost:3000 --order $ORDER_ID --amount $TOTAL --forge
+npm run sign-webhook -- http://localhost:3000 --order $ORDER_ID --amount $TOTAL --stale
+npm run sign-webhook -- http://localhost:3000 --order $ORDER_ID --amount $TOTAL --replay
+```
+
+Without a terminal, use `POST /api/mock-provider/pay` in `/docs` with the token of the customer: it signs a payment for the order and sends it to the same webhook. It works only while `EVAL_HOOKS_ENABLED` is `true`.
+
+`GET /api/orders/{id}` now shows the status `ACCEPTED`. Then cancel the order. Because it is paid, its `payment_status` becomes `REFUND_PENDING`:
+
+```bash
 curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -80,17 +93,18 @@ Other ways to get a token:
 
 ## Commands
 
-| Command                                               | Does                                                                                                                   |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `npm run dev`                                         | Starts the app for development                                                                                         |
-| `npm run lint`, `npm run format`, `npm run typecheck` | Checks or formats the code                                                                                             |
-| `npm test`                                            | Unit tests, without Docker                                                                                             |
-| `npm run test:integration`                            | Tests with real Postgres and Redis containers. Not while `npm run dev` is running: both write to the same build folder |
-| `npm run db:migrate`                                  | Creates or updates the tables of the local database. Not while `npm run dev` is running                                |
-| `npm run db:generate -- --name <name>`                | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                 |
-| `npm run check:migrations`                            | Checks that no migration is missing                                                                                    |
-| `npm run image:build`, then `npm run check:image`     | Builds the Docker image and checks it                                                                                  |
-| `npm run smoke -- <URL>`                              | Checks a running deployment. Each run leaves three test users and one cancelled order in its database                  |
+| Command                                                        | Does                                                                                                                                                                                         |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                                  | Starts the app for development                                                                                                                                                               |
+| `npm run lint`, `npm run format`, `npm run typecheck`          | Checks or formats the code                                                                                                                                                                   |
+| `npm test`                                                     | Unit tests, without Docker                                                                                                                                                                   |
+| `npm run test:integration`                                     | Tests with real Postgres and Redis containers. Not while `npm run dev` is running: both write to the same build folder                                                                       |
+| `npm run db:migrate`                                           | Creates or updates the tables of the local database. Not while `npm run dev` is running                                                                                                      |
+| `npm run db:generate -- --name <name>`                         | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                                                                                       |
+| `npm run check:migrations`                                     | Checks that no migration is missing                                                                                                                                                          |
+| `npm run image:build`, then `npm run check:image`              | Builds the Docker image and checks it                                                                                                                                                        |
+| `npm run smoke -- <URL>`                                       | Checks a running deployment. Each run leaves three test users and one cancelled order that waits for its refund                                                                              |
+| `npm run sign-webhook -- <URL> --order <id> --amount <rupees>` | Pays an order with a signed webhook. `--forge`, `--stale` and `--replay` show what the server rejects. The secret is `WEBHOOK_SECRET` from the environment, or the public value of the brief |
 
 ## Setup by system
 
@@ -138,7 +152,7 @@ Nothing in the repository depends on this folder.
 - [Competition brief](docs/BRIEF.md)
 - [Design](docs/TOMATO_LIVE_MASTER_PLAN.md): architecture, data model, API, dispatch algorithm and decisions
 - [Walkthrough notes](docs/walkthrough.md): answers to likely questions, with links to code and tests
-- Decision records: [order status and idempotency in Postgres](docs/adr/0001-order-state-in-postgres.md)
+- Decision records: [order status and idempotency in Postgres](docs/adr/0001-order-state-in-postgres.md), [duplicate webhooks](docs/adr/0002-webhook-duplicates.md)
 - [Deployment](docs/deployment.md)
 - [Roadmap and progress](docs/PROGRESS.md)
 - [How each section is built and reviewed](docs/WORKFLOW.md)

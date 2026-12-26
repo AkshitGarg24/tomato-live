@@ -121,4 +121,5 @@ npm run check:migrations    # no migration is missing
 npm run check:registry      # all packages are public
 npm run image:build         # then: npm run check:image
 npm run smoke -- <url>      # checks a running deployment
+npm run sign-webhook -- <url> --order <id> --amount <rupees>  # pays an order; or --forge, --stale, --replay
 ```

@@ -23,8 +23,10 @@ export class WebhookController {
   @ApiOperation({
     summary: 'Receive an event of the payment provider',
     description:
-      'A successful payment moves the order to ACCEPTED. Every event id is processed once. Events ' +
-      'of an unknown type or for an unknown order are ignored.',
+      'A successful payment moves the order to ACCEPTED. A cancelled order stays CANCELLED and its ' +
+      'payment_status becomes REFUND_PENDING. A second payment of a paid order is recorded, but ' +
+      'does not change the order. All three get the result "processed". Every event id is ' +
+      'processed once. Events of an unknown type or for an unknown order are ignored.',
   })
   @ApiHeader({
     name: 'X-Signature',
