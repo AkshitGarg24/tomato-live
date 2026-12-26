@@ -10,7 +10,7 @@
 
 ## Findings
 1. **Severity:** Minor (optional hardening; no current code path triggers it)
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/orders/idempotency.ts`, `claimKey()` (`return stored.responseBody as OrderDto`), and `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/orders/create-order.service.ts`, `if (stored) return ...`
+   **Where:** `apps/api/src/modules/orders/idempotency.ts`, `claimKey()` (`return stored.responseBody as OrderDto`), and `apps/api/src/modules/orders/create-order.service.ts`, `if (stored) return ...`
    **Problem:** `response_body` is nullable, and the cast hides that. If a committed key row had no response, `claimKey()` would return `null`. The caller would read that as "this request must create the order".
    **Why it matters:** The code would then create an order and overwrite the key row, instead of failing. Today the key and the response are written in one transaction, so such a row can only come from a later bug or a manual database change. In that case a duplicate order would be possible without any error.
    **Suggested fix:** Throw an error when the row exists but `responseBody` is `null`. Alternatively, leave it and rely on the transaction.

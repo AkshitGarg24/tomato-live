@@ -11,13 +11,13 @@
 
 ## Findings
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/scripts/smoke.mjs`, `checkToken`
+   **Where:** `scripts/smoke.mjs`, `checkToken`
    **Problem:** The id comparison also passes when both values are missing. If the eval hook returned an actor without `id`, and `/api/auth/me` returned a user without `id` (or `restaurant_id`), it would compare `undefined` with `undefined`.
    **Why it matters:** The smoke check could report `ok` for a broken contract. It needs two simultaneous faults, and `eval-actors.int-spec.ts` is planned to check the exact keys, so the practical risk is low.
    **Suggested fix:** Add `assert.ok(id, 'the actor has no id')` before the comparison.
 
 2. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/test/unit/public-routes.spec.ts`, `beforeAll`
+   **Where:** `apps/api/test/unit/public-routes.spec.ts`, `beforeAll`
    **Problem:** The route list comes only from `/docs-json`. A future route hidden from Swagger (for example with `@ApiExcludeEndpoint()`) and marked `@Public()` would not be tested. No such route exists today: a search for `ApiExclude` in `apps/api/src` finds nothing.
    **Why it matters:** The test does not fully guarantee "every `/api` route needs a token except the public list". This follows the task as written ("Test reads all routes from `/docs-json`"), so it is a limitation and not a deviation.
    **Suggested fix:** Accept it, or state the limitation in a comment.

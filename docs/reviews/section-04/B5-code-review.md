@@ -24,4 +24,4 @@ Not proven by the tests: R7 does not check that both outcomes occur across its r
 ## Summary
 The batch does what task 4.9 describes, with no missing parts and no unrequested features. Transaction boundaries, the clock rule and the lock order follow `CLAUDE.md`, and all checks pass. The batch is ready to commit.
 
-Main files: `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/orders/order-status.service.ts`, `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/test/integration/order-status.int-spec.ts`, `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/test/races/orders.race-spec.ts`
+Main files: `apps/api/src/modules/orders/order-status.service.ts`, `apps/api/test/integration/order-status.int-spec.ts`, `apps/api/test/races/orders.race-spec.ts`

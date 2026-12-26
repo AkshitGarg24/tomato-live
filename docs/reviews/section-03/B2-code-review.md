@@ -13,7 +13,7 @@
 
 ## Findings
 1. **Severity:** Major
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/admin/admin.dto.ts:20-24` (`NewRiderDto.capacity`), used by `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/riders/riders.service.ts:9`
+   **Where:** `apps/api/src/modules/admin/admin.dto.ts:20-24` (`NewRiderDto.capacity`), used by `apps/api/src/modules/riders/riders.service.ts:9`
    **Problem:** `POST /api/admin/users` with `{"role": "rider", "rider": {"capacity": null}, ...}` passes validation, because `@IsOptional()` skips all checks for `null` as well as for a missing value. The service then inserts the `null`. Drizzle uses the column default only for `undefined`, so it sends an explicit `NULL` to a `NOT NULL` column.
    I confirmed that validation returns no errors and that the generated SQL is `values ($1, $2, default, default)` with the parameters `['x', null]`. I did not send the full HTTP request.
    **Why it matters:** Postgres will reject the insert, so invalid input gets a 500 instead of a 400 (or the default of 2). The transaction rolls back, so no half-created user remains. The tests cover a missing capacity, `{}`, 0, 6 and 1.5, but not `null`.

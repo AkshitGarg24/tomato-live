@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Paths in review reports**, requested by the owner: absolute paths of the laptop, which contained its username, are now paths inside the repository. Nothing else in the reports changed. `docs/WORKFLOW.md` §5 has the exception to "verbatim".
 - **2026-12-26 — Section 4, batch B4**, approved by the owner: §11.4 (`status` wins over `to`). No decision of §26 changed.
 - **2026-12-26 — Section 4, batch B3**, approved by the owner: §9.5 (spaces, upper and lower case, several headers; 500 when a key disappears twice or has no response), §17.3 (headers that CORS exposes). No decision of §26 changed.
 - **2026-12-26 — Section 4, batch B2**, approved by the owner: §10.4 (fields of `details.items`), §11.2, §11.3 (the `status` filter takes one status in upper or lower case). No decision of §26 changed.

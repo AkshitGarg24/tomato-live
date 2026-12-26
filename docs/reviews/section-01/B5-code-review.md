@@ -19,13 +19,13 @@
 ## Findings
 
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/.github/workflows/ci.yml`, `concurrency` block
+   **Where:** `.github/workflows/ci.yml`, `concurrency` block
    **Problem:** The comment says "On main, every commit is checked", but the settings do not guarantee that. All pushes to `main` share the group `ci-refs/heads/main`. By default, GitHub keeps one running and one pending run per group. `cancel-in-progress: false` protects only the running one, so a newer push cancels the pending one.
    **Why it matters:** With three quick pushes, the middle commit gets a cancelled run and is never tested. With Railway's "Wait for CI", that commit would probably not be deployed either. The newest commit is still checked, so the effect is limited.
    **Suggested fix:** Give each `main` commit its own group, for example `group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}`. Or keep the behaviour and correct the comment.
 
 2. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/scripts/check-image.mjs`, `assertStopsCleanly`
+   **Where:** `scripts/check-image.mjs`, `assertStopsCleanly`
    **Problem:** It uses `docker stop --time 20`. The installed Docker CLI (29.10.2) lists only `-t, --timeout` in its help. `--time` still works, but as an old, undocumented name.
    **Why it matters:** If a later Docker version removes it, the image check fails in CI although the image is fine.
    **Suggested fix:** Use the short form `-t 20`, which works with both old and new versions.

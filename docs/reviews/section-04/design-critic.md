@@ -5,7 +5,7 @@
 1. **Severity:** Major
    **Where:** Part 3, "Methods used by other sections" (`OffersService.hasOpenOffer(orderId, riderId)`), against the **Rule** below that table and "Changing the status" step 3a
    **Problem:** `hasOpenOffer` takes no `tx`. Step 3a decides visibility inside the transaction, after the order is locked. For a rider who is not assigned, that needs `hasOpenOffer`. As specified, it queries the pool while the request already holds a connection and the order lock. This breaks the design's own rule ("inside a transaction, every query uses `tx`").
-   **Why it matters:** The pool has 10 connections (`/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/database/connect-database.ts`). Ten such rider requests at once each hold one connection and wait for an eleventh. They fail after the 5 s connection timeout and block all other API traffic meanwhile. No planned test covers this.
+   **Why it matters:** The pool has 10 connections (`apps/api/src/database/connect-database.ts`). Ten such rider requests at once each hold one connection and wait for an eleventh. They fail after the 5 s connection timeout and block all other API traffic meanwhile. No planned test covers this.
    **Suggested fix:** Change the signature to `hasOpenOffer(databaseOrTx, orderId, riderId)` and use `tx` in the status path. Add a test with more than 10 parallel `PICKED_UP` requests from riders who only have an open offer.
 
 2. **Severity:** Major
@@ -62,4 +62,4 @@
 ## Summary
 The core is sound: lock first, guarded update, one transaction for change, event and side effects, and an idempotency key committed together with the order. I found no contradiction with the brief's fixed contract and no way to create a duplicate order or release a rider twice. Before approval, resolve the `hasOpenOffer` connection problem, the after-commit contract, how responses are read, and the 500 when the pool is full. The two body rules (findings 2 and 6) need an owner decision, because a wrong guess there could fail the whole harness run.
 
-Besides the design file, the brief, the master plan and `CLAUDE.md`, I read three source files that the design names: `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/database/connect-database.ts`, `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/database/schema/orders.ts` and `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/restaurants/restaurants.service.ts`. I also searched `apps/api` for timeout and lock settings. I ran no code.
+Besides the design file, the brief, the master plan and `CLAUDE.md`, I read three source files that the design names: `apps/api/src/database/connect-database.ts`, `apps/api/src/database/schema/orders.ts` and `apps/api/src/modules/restaurants/restaurants.service.ts`. I also searched `apps/api` for timeout and lock settings. I ran no code.

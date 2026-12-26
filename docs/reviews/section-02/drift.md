@@ -1,6 +1,6 @@
 # Drift report — 2026-12-25
 
-Scope: Sections 1 and 2 (Section 2 treated as done). Code: `main` at `34aa1ea`, plus the uncommitted edits in `docs/deployment.md` and `docs/sections/02-database-schema.md`. Paths are relative to `/Users/anjgarg/Desktop/Akshit/tomato-live/`.
+Scope: Sections 1 and 2 (Section 2 treated as done). Code: `main` at `34aa1ea`, plus the uncommitted edits in `docs/deployment.md` and `docs/sections/02-database-schema.md`. Paths are relative to the repository root.
 
 ## Contract mismatches (BRIEF.md)
 - None. The contract endpoints belong to later sections and do not exist yet. The part that exists (`/docs`, the order statuses, the constraints on offers and rider load) matches the brief.

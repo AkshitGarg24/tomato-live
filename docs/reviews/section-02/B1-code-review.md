@@ -18,7 +18,7 @@ Not run: the Docker image build and `npm run check:image`. By reading, `.dockeri
 
 ## Findings
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/test/integration/migrate.int-spec.ts` (missing case); behaviour in `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/database/run-migrations.ts`, `findMissingMigrations`
+   **Where:** `apps/api/test/integration/migrate.int-spec.ts` (missing case); behaviour in `apps/api/src/database/run-migrations.ts`, `findMissingMigrations`
    **Problem:** The section file promises that "more applied migrations than files are allowed, so an older version can be deployed again". No test covers this. The nearest test inserts a newer applied row, but the real migrations are missing there, so it proves only the refusal.
    **Why it matters:** The code handles this case correctly today. A later change to the comparison, for example to equal counts, would block a rollback, and no test would fail.
    **Suggested fix:** Run the program once, insert an extra row with a later `created_at` into `drizzle.__drizzle_migrations`, and run it again. Expect exit 0, "Database is up to date" and unchanged tables.

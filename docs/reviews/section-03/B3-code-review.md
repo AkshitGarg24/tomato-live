@@ -12,7 +12,7 @@
 
 ## Findings
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/location/location.service.ts`, `putOnline()`, and the comment on `createActors()` in `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/modules/eval/eval.service.ts`
+   **Where:** `apps/api/src/modules/location/location.service.ts`, `putOnline()`, and the comment on `createActors()` in `apps/api/src/modules/eval/eval.service.ts`
    **Problem:** The comment says a Redis failure leaves behind users "which nobody can use". That is not always true. A pipeline is not atomic, so `GEOADD` and `ZADD` can succeed while a later `HSET` fails. A command can also hit the 5 s client timeout and still be executed by Redis. The caller then gets a 500 and no tokens, but the riders are committed in Postgres and look online in Redis. I found this by reading the code; I did not reproduce it.
    **Why it matters:** Once dispatch exists (Section 7), these riders can receive offers that nobody can accept. Each such offer costs an order up to 30 s, until the riders go offline after 60 s. Postgres stays correct, and this needs a partial Redis failure during an eval call, so the impact is small. Until Section 6 adds the offline sweeper, the entries stay in Redis.
    **Suggested fix:** Either correct the comment and accept the risk, or try to remove the new ids from `geo:riders` and `riders:last_seen` when `putOnline()` fails. `MULTI` alone would not solve it: Redis does not roll back after a command error, and the timeout case remains.

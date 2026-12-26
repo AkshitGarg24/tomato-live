@@ -1,8 +1,8 @@
 # Design review — comprehension — docs/sections/04-orders.md
 
 Files read:
-- `/Users/anjgarg/Desktop/Akshit/tomato-live/docs/sections/04-orders.md`
-- `/Users/anjgarg/Desktop/Akshit/tomato-live/docs/BRIEF.md`
+- `docs/sections/04-orders.md`
+- `docs/BRIEF.md`
 - `CLAUDE.md`
 - The master plan sections the design cites, plus §26
 - Source files the design names as "changed": `connect-database.ts`, `restaurants.service.ts`, `riders.service.ts`, `schema/orders.ts`

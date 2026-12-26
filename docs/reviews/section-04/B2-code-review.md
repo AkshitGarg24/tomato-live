@@ -13,7 +13,7 @@ Scope: tasks 4.4 (`POST /api/orders` without the key) and 4.5 (`GET /api/orders/
 
 ## Findings
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/test/integration/create-order.int-spec.ts`, `expectRefused` and all tests that use it
+   **Where:** `apps/api/test/integration/create-order.int-spec.ts`, `expectRefused` and all tests that use it
    **Problem:** No test proves that creating an order is atomic. Every refused request fails before the first `INSERT` in `CreateOrderService.insert()` (validation, restaurant, menu, position, price limit). The "nothing was saved" check would therefore also pass if the order, its lines and its event were written without a transaction. `withOneConnection` does not cover this either: it detects a query that needs a second connection, not a missing transaction.
    **Why it matters:** "Saves everything together, or nothing" is a core design rule and the documented contract of `create()`. A later refactor, for example adding the idempotency key in B3, could break it without a failing test. The code itself is correct today: all writes use `tx`.
    **Suggested fix:** Add one test in which a write after the order `INSERT` fails, for example by making the `order_events` insert fail. Expect a 500 and unchanged counts of `orders`, `order_items` and `order_events`.

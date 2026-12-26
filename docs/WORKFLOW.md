@@ -117,7 +117,7 @@ Review reports are saved under `docs/reviews/section-NN/` and committed (they ar
 ## 5. Rules for reviewer subagents (keep the Goldfish fresh)
 
 - When invoking a reviewer, pass **only** what its definition lists: the mode and file path (`design-reviewer`), the section file and batch id (`code-reviewer`). **Never** pass a summary of the main session's reasoning, the intended answer, or "known issues to ignore". A reviewer that is told what to think is no longer independent.
-- Reviewers never edit files. The main session saves each report **verbatim**, then resolves it with the owner.
+- Reviewers never edit files. The main session saves each report **verbatim**, then resolves it with the owner. One exception: absolute paths of the development machine are shortened to paths inside the repository, because the repository is public.
 - The two `design-reviewer` runs (comprehension and critic) are started in parallel and do not see each other's reports.
 - Reviewer findings are suggestions; the owner decides.
 - If a reviewer subagent cannot be started, stop and tell the owner. Do not review in the main session instead — that would not be a fresh review.

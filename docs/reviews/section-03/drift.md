@@ -1,6 +1,6 @@
 # Drift report — 2026-12-25
 
-Scope: Sections 1, 2 and 3 (Section 3 treated as done). Code: `main` at `222a7bc`, clean working tree. Paths are relative to `/Users/anjgarg/Desktop/Akshit/tomato-live/`. "Master plan" is `docs/TOMATO_LIVE_MASTER_PLAN.md`.
+Scope: Sections 1, 2 and 3 (Section 3 treated as done). Code: `main` at `222a7bc`, clean working tree. Paths are relative to the repository root. "Master plan" is `docs/TOMATO_LIVE_MASTER_PLAN.md`.
 
 ## Contract mismatches (BRIEF.md)
 - None. `POST /api/eval/actors` has the exact path, request fields and response keys of the brief, and is controlled by an env flag. The roles, the single error format and `/docs` also match. The other contract endpoints belong to later sections and do not exist yet.

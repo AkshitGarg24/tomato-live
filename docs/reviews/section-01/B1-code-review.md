@@ -16,13 +16,13 @@
 
 ## Findings
 1. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/common/config/load-config.ts` (placeholder check in `loadConfig`); `/Users/anjgarg/Desktop/Akshit/tomato-live/apps/api/src/common/config/app-config.ts` (`NODE_ENV` default)
+   **Where:** `apps/api/src/common/config/load-config.ts` (placeholder check in `loadConfig`); `apps/api/src/common/config/app-config.ts` (`NODE_ENV` default)
    **Problem:** The public `JWT_SECRET` placeholder is refused only when `NODE_ENV` is exactly `production`, but `NODE_ENV` silently defaults to `development`. The section's Railway setup does not list `NODE_ENV=production` among the variables to set, and nothing in this batch sets it.
    **Why it matters:** If `NODE_ENV` is forgotten on the deployment and the `.env.example` values are copied, the app starts with a publicly known signing secret. Anyone could then forge tokens. It takes two mistakes together, and nothing would report either one.
    **Suggested fix:** Keep the code and set `ENV NODE_ENV=production` in the Dockerfile's runtime stage (task 1.11), and add it to the Railway variable list. This need not block B1, but record it so B5 and B6 pick it up.
 
 2. **Severity:** Minor
-   **Where:** `/Users/anjgarg/Desktop/Akshit/tomato-live/.npmrc`, `/Users/anjgarg/Desktop/Akshit/tomato-live/package.json` (`engines`)
+   **Where:** `.npmrc`, `package.json` (`engines`)
    **Problem:** `engines` requires Node 26, but npm only warns on a mismatch unless `engine-strict=true` is set.
    **Why it matters:** `npm install` succeeds on the wrong Node version, for example after the move to WSL2. Problems then appear later as less obvious errors.
    **Suggested fix:** Consider adding `engine-strict=true` to `.npmrc`. It also applies to dependencies' `engines`, so confirm that a clean install still works.
