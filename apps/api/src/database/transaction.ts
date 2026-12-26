@@ -1,5 +1,6 @@
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { drizzle } from 'drizzle-orm/node-postgres';
+import type { PgTransactionConfig } from 'drizzle-orm/pg-core';
 import { DatabaseError } from 'pg';
 import type { Database, DatabaseOrTransaction } from './connect-database';
 import { NoConnectionError } from './unavailable';
@@ -10,15 +11,25 @@ const SERIALIZATION_FAILURE = '40001';
 
 type Work<T> = (tx: DatabaseOrTransaction) => Promise<T>;
 
+/** For reading with several queries: all of them see the data of the same moment. */
+export const ONE_SNAPSHOT: PgTransactionConfig = {
+  isolationLevel: 'repeatable read',
+  accessMode: 'read only',
+};
+
 /**
  * Saves everything that the work changes, or nothing. After a deadlock or serialization error, the
  * work runs again from the start (D32), so it must not do anything outside Postgres. All its queries
  * must use tx: a query on the pool would wait for a second connection.
  */
-export async function inTransaction<T>(database: Database, work: Work<T>): Promise<T> {
+export async function inTransaction<T>(
+  database: Database,
+  work: Work<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
   for (let repetitions = 0; ; repetitions++) {
     try {
-      return await runOnce(database, work);
+      return await runOnce(database, work, config);
     } catch (error) {
       if (repetitions === MAX_REPETITIONS || !canRepeat(error)) throw error;
     }
@@ -29,7 +40,11 @@ export async function inTransaction<T>(database: Database, work: Work<T>): Promi
  * Not database.transaction(): when BEGIN fails, Drizzle never gives the connection back. After ten
  * such failures the pool would be empty until the app restarts.
  */
-async function runOnce<T>({ $client: pool }: Database, work: Work<T>): Promise<T> {
+async function runOnce<T>(
+  { $client: pool }: Database,
+  work: Work<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
   const client = await pool.connect().catch((error: unknown) => {
     throw new NoConnectionError(error);
   });
@@ -40,7 +55,7 @@ async function runOnce<T>({ $client: pool }: Database, work: Work<T>): Promise<T
 
   let isBroken = false;
   try {
-    return await drizzle({ client }).transaction(work);
+    return await drizzle({ client }).transaction(work, config);
   } catch (error) {
     isBroken = hasNoAnswer(error);
     throw error;

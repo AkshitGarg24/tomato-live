@@ -467,7 +467,7 @@ There are no open questions in part 5.
 ## Batches
 
 - [x] **B1** — 4.1, 4.2, 4.3: the parts that every order needs and that work without an endpoint.
-- [ ] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
+- [x] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
 - [ ] **B3** — 4.6: idempotency. Separate because it is high risk.
 - [ ] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
 - [ ] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
@@ -522,3 +522,15 @@ There are no open questions in part 5.
 - Review finding 2 (two lines with the same position): accepted, UNIQUE `(order_id, position)` and `CHECK (position > 0)`; tests added. The unique index replaces `order_items_order`.
 - For B2: the controller takes the raw body and calls `parseNewOrder()`. An order has either `items` or `total`; use `priceOfTotal()` for a total. `eta_at` is a `Date`: add the 5 minutes of the promise, and write ISO text. Positions start at 1. The lists also sort by `id`, so their query plan contains an "Incremental Sort"; that is fine.
 - For Sections 5 and 7: always use `inTransaction()`, never `database.transaction()`.
+
+**B2 (2026-12-26)**
+- ✅ 4.4 `POST /api/orders` without the key: order, lines and first event in one transaction; the Order JSON is built only in `to-order-dto.ts`. Tests: `create-order.int-spec.ts`, `to-order-dto.spec.ts`, `public-routes.spec.ts` (unchanged).
+- ✅ 4.5 `GET /api/orders/:id`, `GET /api/orders`, `GET /api/restaurants/:id/orders`, `OffersService.hasOpenOffer()`. Tests: `read-orders.int-spec.ts`, `transaction.int-spec.ts` (snapshot).
+- Decisions (owner, 2026-12-26): `details.items` is `[{ menu_item_id, reason }]`, each item once; the `status` filter takes one status in upper or lower case.
+- Deviation: `inTransaction()` has an optional third parameter. `ONE_SNAPSHOT` gives the read-only `REPEATABLE READ` transaction of part 3.
+- Deviation: new file `src/database/database-time.ts`, which reads `clock_timestamp()`.
+- Deviation: most `is_late` cases are unit tests in `to-order-dto.spec.ts`, because they need exact times.
+- Deviation: `withOneConnection()` replaces the planned test with 20 riders at once. That test also passed with the mistake it should find; the new one occupies 9 of the 10 connections and fails every time.
+- Review finding 1 (no test proves that creating an order is atomic): accepted, test "saves nothing when the last write fails" added. It fails without the transaction.
+- For B3: the key goes into the transaction of `CreateOrderService.create()`, before `insert()`. Document the header in `/docs`.
+- For B4: `lock()` uses `databaseTime(tx)`; build the response with `OrdersService.read(tx, id, now)`. Status events need `payload.to`, which the timeline shows. Use `withOneConnection()` instead of the 20 riders with PICKED_UP. Import `RidersModule`, and add the list of routes whose 403 depends on the body to `public-routes.spec.ts`.

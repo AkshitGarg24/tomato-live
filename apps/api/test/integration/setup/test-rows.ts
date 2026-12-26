@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import { createLogger } from '../../../src/common/logger/logger';
 import { connectDatabase, Database } from '../../../src/database/connect-database';
-import { restaurants, riders, users } from '../../../src/database/schema/actors';
+import { menuItems, restaurants, riders, users } from '../../../src/database/schema/actors';
+import { offers } from '../../../src/database/schema/offers';
 import { orders } from '../../../src/database/schema/orders';
 import { createTestDatabase } from './test-database';
 
@@ -34,6 +36,19 @@ export async function createRestaurant(database: Database) {
     .values(restaurantOf(owner.id))
     .returning();
   return restaurant!;
+}
+
+export async function createMenuItem(
+  database: Database,
+  restaurantId: string,
+  changes: Partial<typeof menuItems.$inferInsert> = {},
+) {
+  const values = { restaurantId, name: 'Dosa', pricePaise: 19_900, isAvailable: true };
+  const [item] = await database
+    .insert(menuItems)
+    .values({ ...values, ...changes })
+    .returning();
+  return item!;
 }
 
 type Load = Pick<typeof riders.$inferInsert, 'capacity' | 'activeOrders'>;
@@ -70,6 +85,36 @@ export async function createOrder(
     })
     .returning();
   return order!;
+}
+
+type OfferStatus = (typeof offers.$inferInsert)['status'];
+
+export const offerOf = (orderId: string, riderId: string, status: OfferStatus = 'PENDING') => ({
+  orderId,
+  riderId,
+  status,
+  attemptNo: 1,
+  distanceM: 850,
+  createdAt: sql`clock_timestamp()`,
+  expiresAt: sql`clock_timestamp() + interval '30 seconds'`,
+});
+
+/**
+ * Runs the work while all other connections are in use. A transaction that needs a second connection
+ * then fails every time. Under load, such transactions would all wait for each other.
+ */
+export async function withOneConnection<T>(
+  { $client: pool }: Database,
+  work: () => PromiseLike<T>,
+): Promise<T> {
+  const others = await Promise.all(
+    Array.from({ length: pool.options.max - 1 }, () => pool.connect()),
+  );
+  try {
+    return await work();
+  } finally {
+    others.forEach((client) => client.release());
+  }
 }
 
 /** Checks that Postgres itself rejects the query, and which rule rejected it. */

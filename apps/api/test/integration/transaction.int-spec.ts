@@ -8,7 +8,7 @@ import { AppException } from '../../src/common/errors/app.exception';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { Database, DatabaseOrTransaction } from '../../src/database/connect-database';
 import { users } from '../../src/database/schema/actors';
-import { inTransaction } from '../../src/database/transaction';
+import { inTransaction, ONE_SNAPSHOT } from '../../src/database/transaction';
 import { TokenService } from '../../src/modules/auth/token.service';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
@@ -73,6 +73,26 @@ describe('inTransaction', () => {
 
     expect(result).toBe('done');
     expect(await nameOf(id)).toBe('New');
+  });
+
+  it('sees one moment in all queries of a snapshot, and refuses to write', async () => {
+    const { id } = await createUser(database, 'customer');
+    const readTwice = inTransaction(
+      database,
+      async (tx) => {
+        const read = () => tx.select({ name: users.name }).from(users).where(eq(users.id, id));
+        const before = await read();
+        await rename(database, id, 'Changed meanwhile');
+        return [before, await read()];
+      },
+      ONE_SNAPSHOT,
+    );
+
+    expect(await readTwice).toEqual([[{ name: 'Test user' }], [{ name: 'Test user' }]]);
+    expect(await nameOf(id)).toBe('Changed meanwhile');
+    await expect(
+      inTransaction(database, (tx) => rename(tx, id, 'Lost'), ONE_SNAPSHOT),
+    ).rejects.toMatchObject({ cause: { code: '25006' } });
   });
 
   it('repeats a transaction after a deadlock', async () => {

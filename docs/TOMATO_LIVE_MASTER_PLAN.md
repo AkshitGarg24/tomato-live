@@ -859,7 +859,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the size limit |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | Request body in an unsupported charset or compression |
 | `IDEMPOTENCY_KEY_REUSED` | 422 | Same key, different body |
-| `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu, or not available now. `details.items` lists each one with the reason `NOT_ON_MENU` or `UNAVAILABLE` |
+| `UNKNOWN_MENU_ITEM` | 422 | `menu_item_id` not on this restaurant's menu, or not available now. `details.items` lists each one once: `{ menu_item_id, reason }` with the reason `NOT_ON_MENU` or `UNAVAILABLE` |
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
@@ -933,6 +933,7 @@ JWT claims: `{ sub, role, restaurant_id?, iat, exp }`, HS256, 24 h expiry by def
 
 - **List:** `{ data: [{ id, name, lat, lng, is_open, avg_prep_minutes, distance_km }], next_cursor }`, nearest first, `limit` 20 by default (max 100). `radius_km` is above 0 and at most 50, 5 by default; without `near` it is checked but not used. An unknown `cursor` gives an empty page. Without `near`: all restaurants in id order, and `distance_km` is `null`.
 - **Menu:** `{ restaurant_id, items: [{ id, name, price, is_available }] }`, sorted by name.
+- **Orders of a restaurant:** the same answer and filter as `GET /api/orders` (§11.3).
 - **New menu item:** `{ name, price, is_available? }` → `201`; `price` in rupees from 0.01 to 100,000 with at most 2 decimals.
 
 ### 11.3 `POST /api/orders` [fixed]
@@ -971,7 +972,7 @@ The brief does not define the body, so a canonical shape is defined and common v
 
 **Responses:** `201` Order JSON (`status: PLACED`, `payment_status: PENDING`). Errors: `400`, `401`, `403`, `404` (restaurant), `422`.
 
-Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (admin: all).
+Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (admin: all), newest first. `status` is one order status, in upper or lower case; anything else → `400`.
 
 ### 11.4 `POST /api/orders/:id/status` [fixed]
 

@@ -8,6 +8,7 @@ import {
   createRider,
   expectMissing,
   expectRejected,
+  offerOf,
 } from './setup/test-rows';
 
 let database: Database;
@@ -16,18 +17,6 @@ beforeAll(async () => {
   database = await connectTestDatabase();
 });
 afterAll(() => database.$client.end());
-
-type OfferStatus = (typeof offers.$inferInsert)['status'];
-
-const offerOf = (orderId: string, riderId: string, status: OfferStatus = 'PENDING') => ({
-  orderId,
-  riderId,
-  status,
-  attemptNo: 1,
-  distanceM: 850,
-  createdAt: sql`clock_timestamp()`,
-  expiresAt: sql`clock_timestamp() + interval '30 seconds'`,
-});
 
 const addOffer = (...offer: Parameters<typeof offerOf>) =>
   database.insert(offers).values(offerOf(...offer));

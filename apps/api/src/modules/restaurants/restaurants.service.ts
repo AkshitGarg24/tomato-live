@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, lte, SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, SQL, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { EARTH_RADIUS_KM } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
@@ -22,6 +22,7 @@ import {
 } from './restaurants.dto';
 
 type Restaurant = typeof restaurants.$inferSelect;
+type MenuItem = typeof menuItems.$inferSelect;
 type NewRestaurant = Pick<Restaurant, 'id' | 'ownerUserId' | 'name' | 'lat' | 'lng'>;
 
 @Injectable()
@@ -70,7 +71,7 @@ export class RestaurantsService {
   }
 
   async getMenu(id: string): Promise<MenuResponse> {
-    await this.find(id);
+    await this.find(this.database, id);
     const items = await this.database
       .select()
       .from(menuItems)
@@ -81,8 +82,7 @@ export class RestaurantsService {
 
   /** For the owner of the restaurant and for admins. */
   async addMenuItem(user: AuthUser, id: string, item: NewMenuItemDto): Promise<MenuItemDto> {
-    if (user.role !== 'admin' && user.restaurantId !== id) throw notFound();
-    await this.find(id);
+    await this.findOwn(user, id);
 
     const [created] = await this.database
       .insert(menuItems)
@@ -138,13 +138,29 @@ export class RestaurantsService {
     );
   }
 
-  private async find(id: string): Promise<Restaurant> {
-    const [restaurant] = await this.database
-      .select()
-      .from(restaurants)
-      .where(eq(restaurants.id, id));
+  async find(database: DatabaseOrTransaction, id: string): Promise<Restaurant> {
+    const [restaurant] = await database.select().from(restaurants).where(eq(restaurants.id, id));
     if (!restaurant) throw notFound();
     return restaurant;
+  }
+
+  /** Only for the owner of the restaurant and for admins. For others it does not exist (D2). */
+  async findOwn(user: AuthUser, id: string): Promise<Restaurant> {
+    if (user.role !== 'admin' && user.restaurantId !== id) throw notFound();
+    return this.find(this.database, id);
+  }
+
+  /** Those of the given items that are on the menu of this restaurant, also unavailable ones. */
+  async findMenuItems(
+    database: DatabaseOrTransaction,
+    restaurantId: string,
+    ids: string[],
+  ): Promise<MenuItem[]> {
+    if (ids.length === 0) return [];
+    return database
+      .select()
+      .from(menuItems)
+      .where(and(eq(menuItems.restaurantId, restaurantId), inArray(menuItems.id, ids)));
   }
 }
 
