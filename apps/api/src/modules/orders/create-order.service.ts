@@ -14,6 +14,7 @@ import { orderItems, orders } from '../../database/schema/orders';
 import { inTransaction } from '../../database/transaction';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { firstStageEta } from '../tracking/eta';
+import { claimKey, requestHash, saveResponse } from './idempotency';
 import { NewOrderDto, NewOrderItemDto } from './new-order.dto';
 import { addOrderEvent } from './order-events';
 import { OrderDto } from './orders.dto';
@@ -30,6 +31,12 @@ interface Line extends PricedLine {
   name: string;
 }
 
+export interface CreatedOrder {
+  order: OrderDto;
+  /** True if an earlier request with the same key has created the order. */
+  isReplay: boolean;
+}
+
 @Injectable()
 export class CreateOrderService {
   constructor(
@@ -38,10 +45,25 @@ export class CreateOrderService {
     private readonly restaurants: RestaurantsService,
   ) {}
 
-  /** Saves the order, its lines and its first event together, or nothing. */
-  async create(customerId: string, newOrder: NewOrderDto): Promise<OrderDto> {
+  /**
+   * Saves the order, its lines, its first event and the key together, or nothing. After a failure, the
+   * key can therefore be used again.
+   */
+  async create(customerId: string, newOrder: NewOrderDto, key?: string): Promise<CreatedOrder> {
     const customer = await this.findCustomer(customerId);
-    return inTransaction(this.database, (tx) => this.insert(tx, customer, newOrder));
+    return inTransaction(this.database, async (tx) => {
+      if (key === undefined) {
+        return { order: await this.insert(tx, customer, newOrder), isReplay: false };
+      }
+
+      const request = { userId: customer.id, key, requestHash: requestHash(newOrder) };
+      const stored = await claimKey(tx, request);
+      if (stored) return { order: stored, isReplay: true };
+
+      const order = await this.insert(tx, customer, newOrder);
+      await saveResponse(tx, request, order);
+      return { order, isReplay: false };
+    });
   }
 
   private async insert(

@@ -99,11 +99,11 @@ describe('platform', () => {
   });
 
   describe('CORS', () => {
-    it('lets an allowed site read the response and its request id', async () => {
+    it('lets an allowed site read the response and our own headers', async () => {
       const { headers } = await http().get('/test').set('Origin', ALLOWED).expect(200);
 
       expect(headers['access-control-allow-origin']).toBe(ALLOWED);
-      expect(headers['access-control-expose-headers']).toBe('X-Request-Id');
+      expect(headers['access-control-expose-headers']).toBe('X-Request-Id,Idempotent-Replayed');
     });
 
     it('answers the preflight request of an allowed site', async () => {

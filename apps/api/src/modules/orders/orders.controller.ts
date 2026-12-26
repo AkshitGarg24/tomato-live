@@ -1,12 +1,14 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import {
   ApiBody,
   ApiCreatedResponse,
+  ApiHeader,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { ApiNeedsToken } from '../../common/auth/api-needs-token.decorator';
 import type { AuthUser } from '../../common/auth/auth-user';
 import {
@@ -17,6 +19,8 @@ import { IdParam } from '../../common/pipes/id-param.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { CreateOrderService } from './create-order.service';
+import { REPLAYED_HEADER } from './idempotency';
+import { IdempotencyKey, KEY_HEADER, MAX_KEY_LENGTH } from './idempotency-key.decorator';
 import { NewOrderDto, parseNewOrder } from './new-order.dto';
 import { OrderDto, OrdersQuery, OrdersResponse } from './orders.dto';
 import { OrdersService } from './orders.service';
@@ -33,8 +37,24 @@ export class OrdersController {
   @Post()
   @Roles('customer')
   @ApiOperation({ summary: 'Create an order (customer)' })
+  @ApiHeader({
+    name: KEY_HEADER,
+    required: false,
+    description:
+      'A text that you choose, new for every order. When you repeat a request with the same key and ' +
+      'the same body, you get the first response again, and no second order.',
+    schema: { type: 'string', minLength: 1, maxLength: MAX_KEY_LENGTH },
+  })
   @ApiBody({ type: NewOrderDto })
-  @ApiCreatedResponse({ type: OrderDto })
+  @ApiCreatedResponse({
+    type: OrderDto,
+    headers: {
+      [REPLAYED_HEADER]: {
+        description: `Only for a repeated ${KEY_HEADER}: this is the stored first response.`,
+        schema: { type: 'string', enum: ['true'] },
+      },
+    },
+  })
   @ApiInvalidInput('items[0].quantity', 'must not be less than 1')
   @ApiErrorResponse('NOT_FOUND', 'The restaurant does not exist.', {
     message: 'Restaurant not found.',
@@ -48,12 +68,22 @@ export class OrdersController {
   @ApiErrorResponse('RESTAURANT_CLOSED', 'The restaurant is not taking orders now.', {
     message: 'The restaurant is not taking orders now.',
   })
+  @ApiErrorResponse('IDEMPOTENCY_KEY_REUSED', 'You used this key for a different body before.', {
+    message: 'This Idempotency-Key was already used for another order. Use a new key.',
+  })
   @ApiErrorResponse('SERVICE_UNAVAILABLE', 'The database is busy. Nothing was saved.', {
     message: 'The database is busy or not reachable. Nothing was saved, so you can try again.',
   })
   // Not a DTO: the global pipe would check the body before its variations are mapped.
-  async create(@CurrentUser() { id }: AuthUser, @Body() body: unknown): Promise<OrderDto> {
-    return this.createOrder.create(id, await parseNewOrder(body));
+  async create(
+    @CurrentUser() { id }: AuthUser,
+    @Body() body: unknown,
+    @IdempotencyKey() key: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<OrderDto> {
+    const { order, isReplay } = await this.createOrder.create(id, await parseNewOrder(body), key);
+    if (isReplay) response.set(REPLAYED_HEADER, 'true');
+    return order;
   }
 
   @Get()

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1 and B2 are done. Next: `/clear`, then prompt P6 for batch B3. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
+- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1, B2 and B3 are done. Next: commit and push B3, `/clear`, then prompt P6 for batch B4. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 4, batch B3**, approved by the owner: §9.5 (spaces, upper and lower case, several headers; 500 when a key disappears twice or has no response), §17.3 (headers that CORS exposes). No decision of §26 changed.
 - **2026-12-26 — Section 4, batch B2**, approved by the owner: §10.4 (fields of `details.items`), §11.2, §11.3 (the `status` filter takes one status in upper or lower case). No decision of §26 changed.
 - **2026-12-26 — Section 4, batch B1**, approved by the owner: §8.2 (`order_items`: UNIQUE `(order_id, position)` instead of the index `(order_id)`, position above 0), §11.1 (broken Unicode in names gets 400), §11.3 (location of a wrong type, several addresses). No decision of §26 changed.
 - **2026-12-25 — Module rule and ADR list**, approved while designing part 1 of Section 4: §5.5 (`orders` also calls `riders` and the offers service of `dispatch`, because a status change updates them in the same transaction), §19.5 (ADR: order status and idempotency enforced by Postgres). Part 2: §8.2 (three indexes for the order lists). Part 3: §8.2 (`order_items.position`), §9.3 (time read after the lock, `dispatch_status` after a cancellation, requesting PLACED), §10.4 (unavailable menu item), §10.5 (address, notes, cancel reason, `cancelled_by`, status in the timeline). Part 4: §9.5 (length of the key), §10.3, §10.4 (503 when a lock is not free), §11.3, §11.4 (limits). Comparison with the plan (M1–M7): §5.5 (ETA function), §9.3 (lock first, then check), §9.5 (the `INSERT` waits, not the `SELECT`), §12.4 (two parts of the lock helper), §14.3 (no preparation time once READY), §21 (race test 8), §27 (outdated risk removed). No decision of §26 changed.
@@ -137,6 +138,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 4 batch B3 done (task 4.6: `Idempotency-Key`, races R1 and R2). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-04/B3-code-review.md`.
+  - **Stopped at:** B3 closed; the owner commits it. 384 API unit tests, 310 integration and race tests and 24 script tests pass. The built app was also tried by hand on the local database.
+  - **Next:** commit and **push B3 soon**: B2 is already on `main` (pushed 2026-12-26, 10:17), and a live server with B2 ignores the `Idempotency-Key`. Then `/clear` and P6 for B4 (tasks 4.7–4.8: transition table, status changes).
+  - **Remember later:** see the B3 notes in the section file (B4, Section 7).
+  - **To check by hand:** in `/docs`, the header field of `POST /api/orders`.
+  - **Open questions:** none.
 - 2026-12-26: Section 4 batch B2 done (tasks 4.4–4.5: create an order, read one order, both lists). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-04/B2-code-review.md`.
   - **Stopped at:** B2 closed; the owner commits it. B1 is committed, not pushed. 362 API unit tests, 293 integration tests and 24 script tests pass. The built app was also tried by hand on the local database.
   - **Next:** `/clear` and P6 for B3 (task 4.6: `Idempotency-Key`, races R1 and R2).

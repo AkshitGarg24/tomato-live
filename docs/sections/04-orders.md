@@ -92,6 +92,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`. No new npm package is
 | `transitions.ts` | The transition table of §9.3 as data, and pure functions that read it. No database |
 | `pricing.ts` | Subtotal, delivery fee, total, in paise. No database |
 | `idempotency.ts` | `requestHash()` of the canonical body, and inserting, reading and completing a key |
+| `idempotency-key.decorator.ts` | Reads and checks the `Idempotency-Key` header |
 | `order-events.ts` | Writes one row of the timeline. The only place that inserts into `order_events` |
 | `to-order-dto.ts` | Turns database rows into the Order JSON. The only place that does it |
 
@@ -468,7 +469,7 @@ There are no open questions in part 5.
 
 - [x] **B1** — 4.1, 4.2, 4.3: the parts that every order needs and that work without an endpoint.
 - [x] **B2** — 4.4, 4.5: create and read. Both return the same Order JSON.
-- [ ] **B3** — 4.6: idempotency. Separate because it is high risk.
+- [x] **B3** — 4.6: idempotency. Separate because it is high risk.
 - [ ] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
 - [ ] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
 - [ ] **B6** — 4.10: delivery. Separate because it can fail for reasons outside the code.
@@ -534,3 +535,14 @@ There are no open questions in part 5.
 - Review finding 1 (no test proves that creating an order is atomic): accepted, test "saves nothing when the last write fails" added. It fails without the transaction.
 - For B3: the key goes into the transaction of `CreateOrderService.create()`, before `insert()`. Document the header in `/docs`.
 - For B4: `lock()` uses `databaseTime(tx)`; build the response with `OrdersService.read(tx, id, now)`. Status events need `payload.to`, which the timeline shows. Use `withOneConnection()` instead of the 20 riders with PICKED_UP. Import `RidersModule`, and add the list of routes whose 403 depends on the body to `public-routes.spec.ts`.
+
+**B3 (2026-12-26)**
+- ✅ 4.6 `Idempotency-Key`: `requestHash()`, `claimKey()`, `saveResponse()`, all in the transaction of the order. Tests: `idempotency.spec.ts`, `idempotency.int-spec.ts`, races R1 and R2 in `test/races/orders.race-spec.ts` (50 rounds each).
+- Decisions (owner, 2026-12-26): CORS exposes `Idempotent-Replayed`; several key headers count as one joined key; a key that disappears twice in one request gives a 500; the 400 names the field `Idempotency-Key`.
+- Checked by breaking the code: with "`SELECT`, then `INSERT` at the end", R1, R2 and two integration tests fail (R1: 10 orders for one key). Without the second `INSERT`, the cleanup test fails.
+- Deviation: new file `idempotency-key.decorator.ts`; `orders.controller.ts`, `bootstrap.ts` and `test-rows.ts` changed too.
+- Deviation: R2 also checks that all 5 requests with the winning body get 201 and the other 5 get 422.
+- Review finding 1 (a stored key without a response would create a second order): accepted, now an error; test added.
+- B2 was pushed to `main` on 2026-12-26 at 10:17, before B3 was finished. Until B3 is pushed, a live server with B2 ignores the key.
+- For B4: `waitForLocks(database, count)` in `test-rows.ts` waits until queries are blocked. New race tests go into `test/races/orders.race-spec.ts`; Jest already runs this folder.
+- For Section 7: the cleanup deletes keys by `created_at`; its age alone does not end a key.

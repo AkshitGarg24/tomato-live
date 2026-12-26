@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { createLogger } from '../../../src/common/logger/logger';
 import { connectDatabase, Database } from '../../../src/database/connect-database';
@@ -114,6 +115,17 @@ export async function withOneConnection<T>(
     return await work();
   } finally {
     others.forEach((client) => client.release());
+  }
+}
+
+/** Waits until this many queries on this database are waiting for a lock. */
+export async function waitForLocks(database: Database, count: number): Promise<void> {
+  const deadline = performance.now() + 4_000;
+  const isWaiting = sql`datname = current_database() AND wait_event_type = 'Lock'`;
+  while ((await database.$count(sql`pg_stat_activity`, isWaiting)) < count) {
+    // Before the lock limit of 5 seconds ends the waiting queries.
+    if (performance.now() > deadline) throw new Error('Waited too long');
+    await sleep(20);
   }
 }
 

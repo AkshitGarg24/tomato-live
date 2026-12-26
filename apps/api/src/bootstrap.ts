@@ -10,6 +10,7 @@ import { HttpMetrics } from './common/metrics/http-metrics';
 import { createValidationPipe } from './common/pipes/validation.pipe';
 import { REQUEST_ID_HEADER, requestId } from './common/request-id/request-id.middleware';
 import { closeConnectionsOnShutdown } from './common/shutdown/shutdown';
+import { REPLAYED_HEADER } from './modules/orders/idempotency';
 import { setupSwagger } from './swagger';
 
 /**
@@ -26,7 +27,10 @@ export function configureApp(app: NestExpressApplication, logger: Logger): void 
   app.use(app.get(HttpMetrics).measure);
   app.use(closeConnectionsOnShutdown(app.getHttpServer()));
   app.use(helmet());
-  app.enableCors({ origin: config.CORS_ORIGINS, exposedHeaders: [REQUEST_ID_HEADER] });
+  app.enableCors({
+    origin: config.CORS_ORIGINS,
+    exposedHeaders: [REQUEST_ID_HEADER, REPLAYED_HEADER],
+  });
   app.useBodyParser('json', { limit: '100kb' });
   app.use(jsonParseError);
   app.useGlobalPipes(createValidationPipe());

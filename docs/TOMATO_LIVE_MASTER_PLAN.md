@@ -764,7 +764,7 @@ This satisfies "only accept the order after payment succeeds" whether the harnes
 
 ### 9.5 Idempotent order creation (M2) 🟡 D13
 
-The `Idempotency-Key` header is **optional**. With a key, retries are de-duplicated. Without a key, the order is created normally. A key has 1–255 characters; an empty or longer one gets `400`, because ignoring it would allow duplicates.
+The `Idempotency-Key` header is **optional**. With a key, retries are de-duplicated. Without a key, the order is created normally. A key has 1–255 characters; an empty or longer one gets `400`, because ignoring it would allow duplicates. Spaces around the key are not part of it, and upper and lower case differ. Several `Idempotency-Key` headers count as one key, joined with `, `.
 
 With a key, inside one transaction:
 
@@ -774,7 +774,7 @@ With a key, inside one transaction:
    - **No row returned** → the key exists and its request is finished. `SELECT` it, then:
      - same hash → return the stored response (`201`, same body) with header `Idempotent-Replayed: true`;
      - different hash → `422 IDEMPOTENCY_KEY_REUSED`;
-     - no row, because the cleanup of step 4 has just deleted it → repeat the `INSERT` once.
+     - no row, because the cleanup of step 4 has just deleted it → repeat the `INSERT` once. If it is gone a second time, or a stored key has no response, the request fails with `500` and saves nothing; both can only come from a bug.
 3. If order creation fails (validation, unknown restaurant), the transaction rolls back and the key is **not** kept, so the client can fix the request and retry with the same key.
 4. Keys are per user and are deleted after 24 hours.
 
@@ -1537,7 +1537,7 @@ About 30 scenarios (each status, late and on time, no rider, rider offline) in `
 | Measure | Detail |
 |---|---|
 | Headers | `helmet` |
-| CORS | allow-list from `CORS_ORIGINS` |
+| CORS | allow-list from `CORS_ORIGINS`; `X-Request-Id` and `Idempotent-Replayed` are readable for these sites |
 | SQL injection | parameterised queries only |
 | Secrets | environment variables only; `.env.example` holds placeholders |
 | Webhook | raw-body HMAC, constant-time compare, timestamp window, event-id de-duplication |
