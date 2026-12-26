@@ -1,7 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, inArray, lte, SQL, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../common/auth/auth-user';
-import { EARTH_RADIUS_KM } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
 import { toPaise, toRupees } from '../../common/money';
 import { toPage } from '../../common/pagination/page';
@@ -10,13 +9,13 @@ import {
   type Database,
   type DatabaseOrTransaction,
 } from '../../database/connect-database';
+import { distanceKm } from '../../database/distance';
 import { menuItems, restaurants } from '../../database/schema/actors';
 import {
   MenuItemDto,
   MenuResponse,
   NewMenuItemDto,
   NewRestaurantDto,
-  Point,
   RestaurantsQuery,
   RestaurantsResponse,
 } from './restaurants.dto';
@@ -40,7 +39,9 @@ export class RestaurantsService {
           lng: restaurants.lng,
           is_open: restaurants.isOpen,
           avg_prep_minutes: restaurants.avgPrepMinutes,
-          distance_km: (near ? distanceKm(near) : sql<number>`0::float8`).as('distance_km'),
+          distance_km: (near ? distanceKm(near, restaurants) : sql<number>`0::float8`).as(
+            'distance_km',
+          ),
         })
         .from(restaurants),
     );
@@ -167,15 +168,6 @@ export class RestaurantsService {
 /** The same answer for a missing restaurant and for the restaurant of another owner (D2). */
 function notFound(): AppException {
   return new AppException('NOT_FOUND', 'Restaurant not found.');
-}
-
-/** The haversine formula: the straight-line distance on the surface of the Earth. */
-function distanceKm({ lat, lng }: Point): SQL<number> {
-  return sql<number>`2 * ${EARTH_RADIUS_KM}::float8 * asin(sqrt(least(1,
-    sin(radians(${restaurants.lat} - ${lat}::float8) / 2) ^ 2
-    + cos(radians(${lat}::float8)) * cos(radians(${restaurants.lat}))
-    * sin(radians(${restaurants.lng} - ${lng}::float8) / 2) ^ 2
-  )))`;
 }
 
 function toMenuItemDto(item: typeof menuItems.$inferSelect): MenuItemDto {

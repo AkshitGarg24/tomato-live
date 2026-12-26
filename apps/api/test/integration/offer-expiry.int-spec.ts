@@ -109,10 +109,15 @@ describe('called directly', () => {
         (channel === 'chan:ops' && message.order_id === orderId),
     );
 
-  const dispatchJobs = async () => {
-    const ids = await redis.lrange('bull:dispatch:wait', 0, -1);
-    const jobs = await Promise.all(ids.map((id) => redis.hget(`bull:dispatch:${id}`, 'data')));
-    return jobs.map((data) => JSON.parse(data!) as unknown);
+  /** The content of all waiting jobs. */
+  const waitingJobs = async () => {
+    const jobs: unknown[] = [];
+    for (const queue of ['dispatch', 'match-rider']) {
+      for (const id of await redis.lrange(`bull:${queue}:wait`, 0, -1)) {
+        jobs.push(JSON.parse((await redis.hget(`bull:${queue}:${id}`, 'data'))!));
+      }
+    }
+    return jobs;
   };
 
   /** Offers a new order to a new rider. By default, the time is over. */
@@ -136,7 +141,7 @@ describe('called directly', () => {
     const log = jest.spyOn(Logger.prototype, 'log');
     await offerResponse.expire(id);
     await waitUntil(() => messagesAbout(orderId).length === 2);
-    const jobs = await dispatchJobs();
+    const jobs = await waitingJobs();
     // While the first job waits, a second one would be ignored, and the test would not see it.
     await redis.flushdb();
     const first = await saved(orderId);
@@ -144,8 +149,8 @@ describe('called directly', () => {
     await sleep(100);
 
     expect(await saved(orderId)).toEqual(first);
-    expect(jobs).toEqual([{ order_id: orderId }]);
-    expect(await dispatchJobs()).toEqual([]);
+    expect(jobs).toEqual([{ order_id: orderId }, { rider_id: riderId }]);
+    expect(await waitingJobs()).toEqual([]);
     const { order, offers: rows, events } = first;
     const now = order.updatedAt;
     expect(order).toMatchObject({ status: 'READY', riderId: null, dispatchStatus: 'SEARCHING' });
@@ -203,13 +208,13 @@ describe('called directly', () => {
 
     expect(await saved(orderId)).toEqual(before);
     expect(messagesAbout(orderId)).toEqual([]);
-    expect(await dispatchJobs()).toEqual([]);
+    expect(await waitingJobs()).toEqual([]);
   });
 
   it('ignores an offer that does not exist', async () => {
     await offerResponse.expire(randomUUID());
 
-    expect(await dispatchJobs()).toEqual([]);
+    expect(await waitingJobs()).toEqual([]);
   });
 
   it('works although only one database connection is free', async () => {
@@ -261,7 +266,12 @@ describe('with a running worker', () => {
     testApp = await createTestApp([], env, { database, redis });
     location = testApp.app.get(LocationService, { strict: false });
   });
-  afterEach(() => redis.del('geo:riders'));
+  afterEach(async () => {
+    await redis.del('geo:riders');
+    // Otherwise the next test would get the orders of this one.
+    await database.update(offers).set({ status: 'CANCELLED' }).where(eq(offers.status, 'PENDING'));
+    await database.update(orders).set({ status: 'CANCELLED' });
+  });
   afterAll(() => testApp.app.close());
 
   const answer = (riderId: string, offerId: string, action: 'accept' | 'decline') =>

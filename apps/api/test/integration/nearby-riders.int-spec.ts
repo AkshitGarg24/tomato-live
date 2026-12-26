@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
-import { AppConfig } from '../../src/common/config/app-config';
 import { distanceKm, Position } from '../../src/common/earth';
 import { LocationService } from '../../src/modules/location/location.service';
+import { createLocationService } from '../support/location-service';
 import { connectTestRedis } from './setup/test-redis';
 
 const DATABASE_NUMBER = 4;
@@ -14,7 +14,7 @@ let service: LocationService;
 
 beforeAll(async () => {
   redis = await connectTestRedis(DATABASE_NUMBER);
-  service = new LocationService(redis, new AppConfig());
+  service = createLocationService(redis);
 });
 beforeEach(() => redis.flushdb());
 afterAll(() => redis.disconnect());
@@ -143,8 +143,29 @@ describe('findNearby', () => {
   it('throws when Redis is not reachable', async () => {
     const closed = await connectTestRedis(DATABASE_NUMBER);
     closed.disconnect();
-    const withoutRedis = new LocationService(closed, new AppConfig());
+    const withoutRedis = createLocationService(closed);
 
     await expect(withoutRedis.findNearby(PLACE, 2_000, 50)).rejects.toThrow();
+  });
+});
+
+describe('positionOf', () => {
+  it('returns the position of an online rider only', async () => {
+    const [id] = (await ridersAt(north(5))) as [string];
+    const position = await service.positionOf(id);
+    expect(position!.lat).toBeCloseTo(north(5).lat, 4);
+    expect(position!.lng).toBeCloseTo(PLACE.lng, 4);
+
+    // The sweeper has not removed them yet.
+    await silentFor(id, 60_000);
+    expect(await service.positionOf(id)).toBeUndefined();
+    expect(await service.positionOf(randomUUID())).toBeUndefined();
+  });
+
+  it('fails when Redis cannot be asked', async () => {
+    const closed = await connectTestRedis(DATABASE_NUMBER);
+    closed.disconnect();
+
+    await expect(createLocationService(closed).positionOf(randomUUID())).rejects.toThrow();
   });
 });

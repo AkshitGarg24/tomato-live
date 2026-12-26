@@ -7,6 +7,7 @@ import {
   LocationService,
   offlineLimit,
 } from '../../src/modules/location/location.service';
+import type { JobsService } from '../../src/queue/jobs.service';
 
 const PLACE = { lat: 12.97, lng: 77.59 };
 // JSON.parse() reads such a number as infinite.
@@ -106,7 +107,7 @@ it('answers a ping with 503 while Redis is still loading its data', async () => 
     },
   );
   const redis = { multi: () => transaction } as unknown as Redis;
-  const error = await new LocationService(redis, new AppConfig())
+  const error = await new LocationService(redis, new AppConfig(), {} as JobsService)
     .recordPing('rider', PLACE)
     .catch((reason: unknown) => reason);
 

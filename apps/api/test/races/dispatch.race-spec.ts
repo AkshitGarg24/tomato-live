@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
@@ -11,21 +11,24 @@ import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
 import { DispatchService } from '../../src/modules/dispatch/dispatch.service';
+import { MatcherService } from '../../src/modules/dispatch/matcher.service';
 import { OfferResponseService } from '../../src/modules/dispatch/offer-response.service';
 import { LocationService } from '../../src/modules/location/location.service';
-import { connectTestRedis } from '../integration/setup/test-redis';
+import { connectTestRedis, testRedisUrl } from '../integration/setup/test-redis';
 import {
   connectTestDatabase,
   createOrder,
   createRider,
   offerOf,
 } from '../integration/setup/test-rows';
-import { admin, rider } from '../support/callers';
+import { admin, customer, rider, staffOf } from '../support/callers';
 import { createTestApp, TestApp } from '../support/test-app';
 
 // The result of a race depends on timing, so each one runs many times (master plan §21).
 const ROUNDS = 50;
 const DATABASE_NUMBER = 9;
+// The jobs of the other tests must not reach the worker.
+const WORKER_DATABASE_NUMBER = 13;
 const RESTAURANT = { lat: 12.97, lng: 77.59 };
 
 let database: Database;
@@ -46,14 +49,14 @@ beforeEach(() => redis.flushdb());
 afterAll(() => testApp.app.close());
 
 /** Puts new online riders at growing distances, starting here. Returns their ids, nearest first. */
-async function createRiders(count: number, firstKm = 0.1) {
+async function createRiders(count: number, firstKm = 0.1, target = { database, location }) {
   const ids = Array.from({ length: count }, () => randomUUID());
   const role = 'rider' as const;
-  await database
+  await target.database
     .insert(users)
     .values(ids.map((id) => ({ id, email: `${id}@example.com`, name: 'R', role })));
-  await database.insert(riders).values(ids.map((id) => ({ id })));
-  await location.putOnline(
+  await target.database.insert(riders).values(ids.map((id) => ({ id })));
+  await target.location.putOnline(
     ids.map((id, index) => ({
       id,
       lat: RESTAURANT.lat + (firstKm + index / 1_000) / 111.2,
@@ -276,20 +279,20 @@ describe('without the indexes for open offers', () => {
 });
 
 /**
- * Makes two sides of a race reach the lock at almost the same time. After each round, the accept gets
- * less advantage if it won and more if it lost. The step grows until the other side wins, also on a
+ * Makes two sides of a race reach the lock at almost the same time. After each round, the first side
+ * gets less advantage if it won and more if it lost. The step grows until the other side wins, also on a
  * slow computer.
  */
 class Balance {
-  /** The advantage of the accept. Below 0, the other side has it. */
+  /** The advantage of the first side. Below 0, the other side has it. */
   ms = 0;
   private stepMs = 1;
   private readonly winners: boolean[] = [];
 
-  add(hasAcceptWon: boolean) {
-    this.stepMs = hasAcceptWon === this.winners.at(-1) ? this.stepMs * 2 : 1;
-    this.ms += hasAcceptWon ? -this.stepMs : this.stepMs;
-    this.winners.push(hasAcceptWon);
+  add(hasFirstWon: boolean) {
+    this.stepMs = hasFirstWon === this.winners.at(-1) ? this.stepMs * 2 : 1;
+    this.ms += hasFirstWon ? -this.stepMs : this.stepMs;
+    this.winners.push(hasFirstWon);
   }
 
   /** Otherwise the two never really raced. */
@@ -298,9 +301,9 @@ class Balance {
   }
 
   /** Starts both sides, one of them later. */
-  start<T, U>(accept: () => PromiseLike<T>, other: () => PromiseLike<U>) {
+  start<T, U>(first: () => PromiseLike<T>, other: () => PromiseLike<U>) {
     return Promise.all([
-      sleep(Math.max(0, -this.ms)).then(accept),
+      sleep(Math.max(0, -this.ms)).then(first),
       sleep(Math.max(0, this.ms)).then(other),
     ]);
   }
@@ -416,4 +419,192 @@ it('D9: a cancellation by an admin against an accept always wins and leaves no l
     expect((await loadsOf([riderId])).get(riderId)).toBe(1);
   }
   balance.expectBothWon();
+});
+
+describe('with a matcher', () => {
+  let matcher: MatcherService;
+
+  beforeAll(async () => {
+    matcher = testApp.app.get(MatcherService, { strict: false });
+    // It would also find the orders that the tests above have left.
+    await database
+      .update(orders)
+      .set({ status: 'CANCELLED' })
+      .where(and(eq(orders.status, 'READY'), isNull(orders.riderId)));
+  });
+
+  it('D12: dispatch and matcher for the same order and rider create one offer', async () => {
+    for (let round = 1; round <= ROUNDS; round++) {
+      await redis.flushdb();
+      const [riderId] = await createRiders(1);
+      const { id } = await readyOrder();
+      await Promise.all([dispatch.dispatch(id), matcher.match(riderId!)]);
+      const saved = await database.select().from(offers).where(eq(offers.orderId, id));
+
+      expect(saved).toMatchObject([{ riderId, status: 'PENDING', attemptNo: 1 }]);
+      expect((await stateOf(id)).types).toEqual(['OFFER_CREATED']);
+    }
+  });
+
+  it('D15: the matcher of a rider far away never passes over a nearer one', async () => {
+    for (let round = 1; round <= ROUNDS; round++) {
+      await redis.flushdb();
+      const [near] = await createRiders(1);
+      const [far] = await createRiders(1, 6.5);
+      const { id } = await readyOrder();
+      await Promise.all([matcher.match(far!), dispatch.dispatch(id)]);
+      const saved = await database.select().from(offers).where(eq(offers.orderId, id));
+
+      expect(saved).toMatchObject([{ riderId: near, status: 'PENDING' }]);
+    }
+  });
+});
+
+describe('with a running worker', () => {
+  let ownApp: TestApp;
+  let own: { database: Database; location: LocationService };
+  let ownRedis: Redis;
+
+  beforeAll(async () => {
+    ownRedis = await connectTestRedis(WORKER_DATABASE_NUMBER);
+    await ownRedis.flushdb();
+    const ownDatabase = await connectTestDatabase();
+    const env = { PROCESS_ROLE: 'all', REDIS_URL: testRedisUrl(WORKER_DATABASE_NUMBER) };
+    ownApp = await createTestApp([], env, { database: ownDatabase, redis: ownRedis });
+    own = { database: ownDatabase, location: ownApp.app.get(LocationService, { strict: false }) };
+  });
+  // The orders and riders of one round must not take part in the next one.
+  afterEach(endRound);
+  afterAll(() => ownApp.app.close());
+
+  async function endRound() {
+    await own.database
+      .update(offers)
+      .set({ status: 'CANCELLED' })
+      .where(eq(offers.status, 'PENDING'));
+    await own.database.update(orders).set({ status: 'CANCELLED' });
+    await ownRedis.del('geo:riders', 'riders:last_seen');
+  }
+
+  const waitUntil = async (condition: () => Promise<boolean>) => {
+    const deadline = performance.now() + 20_000;
+    while (!(await condition())) {
+      if (performance.now() > deadline) throw new Error('Waited too long');
+      await sleep(10);
+    }
+  };
+
+  /** Waits until the worker has finished all jobs, except those that end an offer later. */
+  const waitUntilIdle = () =>
+    waitUntil(async () => {
+      const counting = ownRedis.multi();
+      for (const queue of ['dispatch', 'match-rider']) {
+        counting.llen(`bull:${queue}:wait`).llen(`bull:${queue}:active`);
+        counting.zcard(`bull:${queue}:delayed`);
+      }
+      return (await counting.exec())!.every(([, count]) => count === 0);
+    });
+
+  const failedJobs = async () =>
+    (await ownRedis.zcard('bull:dispatch:failed')) +
+    (await ownRedis.zcard('bull:match-rider:failed'));
+
+  const acceptedOrder = () => createOrder(own.database, { status: 'ACCEPTED' });
+
+  const setStatus = (user: AuthUser, id: string, status: string) =>
+    post(ownApp, user, `/api/orders/${id}/status`, { status });
+
+  /** Accepts every offer until the rider is full. */
+  async function acceptAll(riderId: string) {
+    let accepted = 0;
+    await waitUntil(async () => {
+      const response = await request(ownApp.app.getHttpServer())
+        .get(`/api/riders/${riderId}/offers`)
+        .set('Authorization', `Bearer ${ownApp.app.get(TokenService).issue(rider(riderId)).token}`);
+      expect(response.status).toBe(200);
+      const open = (response.body as { offers: { offer_id: string }[] }).offers;
+      expect(open.length).toBeLessThanOrEqual(1);
+      for (const { offer_id } of open) {
+        expect(resultOf(await accept({ riderId, offerId: offer_id }, ownApp))).toBe(200);
+        accepted++;
+      }
+      return accepted === 2;
+    });
+  }
+
+  it('D5: 100 orders READY at once fill 10 riders, and nobody gets too many', async () => {
+    for (let round = 1; round <= 10; round++) {
+      const riderIds = await createRiders(10, 0.1, own);
+      const created = await Promise.all(Array.from({ length: 100 }, acceptedOrder));
+      const orderIds = created.map(({ id }) => id);
+      const [responses] = await Promise.all([
+        Promise.all(created.map((o) => setStatus(staffOf(o.restaurantId), o.id, 'READY'))),
+        ...riderIds.map(acceptAll),
+      ]);
+      await waitUntilIdle();
+
+      expect(responses.map(resultOf)).toEqual(orderIds.map(() => 200));
+      const saved = await own.database.select().from(orders).where(inArray(orders.id, orderIds));
+      const assigned = saved.filter(({ riderId }) => riderId);
+      expect(assigned.map(({ riderId }) => riderId).sort()).toEqual(
+        [...riderIds, ...riderIds].sort(),
+      );
+      const others = saved.filter(({ riderId }) => !riderId);
+      expect(others.map(({ status, dispatchStatus }) => `${status} ${dispatchStatus}`)).toEqual(
+        others.map(() => 'READY NO_RIDER_AVAILABLE'),
+      );
+      expect([...(await loadsOf(riderIds, own.database)).values()]).toEqual(riderIds.map(() => 2));
+
+      const all = await own.database
+        .select()
+        .from(offers)
+        .where(inArray(offers.riderId, riderIds))
+        .orderBy(asc(offers.createdAt));
+      expect(all.map(({ status }) => status)).toEqual(all.map(() => 'ACCEPTED'));
+      for (const riderId of riderIds) {
+        const [first, second] = all.filter((offer) => offer.riderId === riderId);
+        expect(second!.createdAt >= first!.respondedAt!).toBe(true);
+      }
+      expect(await failedJobs()).toBe(0);
+      await endRound();
+    }
+  }, 120_000);
+
+  it.each(['customer', 'admin'] as const)(
+    'R3 and R4: an order that the %s cancels while it becomes READY keeps no open offer',
+    async (role) => {
+      // The advantage of the cancellation.
+      const balance = new Balance();
+      for (let round = 1; round <= ROUNDS; round++) {
+        await createRiders(1, 0.1, own);
+        const { id, customerId, restaurantId } = await acceptedOrder();
+        const user = role === 'admin' ? admin : customer(customerId);
+        const [cancelled, ready] = await balance.start(
+          () => setStatus(user, id, 'CANCELLED'),
+          () => setStatus(staffOf(restaurantId), id, 'READY'),
+        );
+        await waitUntilIdle();
+
+        expect([200, 'INVALID_TRANSITION']).toContain(resultOf(ready));
+        const saved = await own.database.select().from(offers).where(eq(offers.orderId, id));
+        const { order } = await stateOf(id, own.database);
+        balance.add(saved.length === 0);
+        if (role === 'admin') {
+          expect(resultOf(cancelled)).toBe(200);
+          expect(order.status).toBe('CANCELLED');
+          expect(saved.map(({ status }) => status)).toEqual(saved.map(() => 'CANCELLED'));
+        } else if (cancelled.status === 200) {
+          expect(order.status).toBe('CANCELLED');
+          expect(saved).toEqual([]);
+        } else {
+          expect(resultOf(cancelled)).toBe('CANCELLATION_NOT_ALLOWED');
+          expect(order.status).toBe('READY');
+          expect(saved).toMatchObject([{ status: 'PENDING' }]);
+        }
+        await endRound();
+      }
+      balance.expectBothWon();
+      expect(await failedJobs()).toBe(0);
+    },
+  );
 });

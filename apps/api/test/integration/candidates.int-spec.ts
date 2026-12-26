@@ -8,6 +8,7 @@ import { riders, users } from '../../src/database/schema/actors';
 import { offers } from '../../src/database/schema/offers';
 import { Candidates } from '../../src/modules/dispatch/candidates';
 import { LocationService } from '../../src/modules/location/location.service';
+import { createLocationService } from '../support/location-service';
 import { connectTestRedis } from './setup/test-redis';
 import { connectTestDatabase, createOrder, createRider, offerOf } from './setup/test-rows';
 
@@ -23,7 +24,7 @@ let orderId: string;
 beforeAll(async () => {
   database = await connectTestDatabase();
   redis = await connectTestRedis(DATABASE_NUMBER);
-  location = new LocationService(redis, new AppConfig());
+  location = createLocationService(redis);
   candidates = new Candidates(database, location, new AppConfig());
 });
 // Riders of earlier tests stay in Postgres. Without a position, nobody finds them.
@@ -133,7 +134,7 @@ describe('rings', () => {
     const closed = await connectTestRedis(DATABASE_NUMBER);
     closed.disconnect();
     const config = new AppConfig();
-    const withoutRedis = new Candidates(database, new LocationService(closed, config), config);
+    const withoutRedis = new Candidates(database, createLocationService(closed), config);
 
     await expect(withoutRedis.find({ orderId, pickup: RESTAURANT })).rejects.toThrow();
   });

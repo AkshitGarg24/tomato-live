@@ -3,6 +3,7 @@ import { type Redis, ReplyError } from 'ioredis';
 import { AppConfig } from '../../common/config/app-config';
 import { Position } from '../../common/earth';
 import { AppException } from '../../common/errors/app.exception';
+import { JobsService } from '../../queue/jobs.service';
 import { OPS_CHANNEL, orderChannel } from '../../redis/channels';
 import { REDIS } from '../../redis/connect-redis';
 import { type Message, publish } from '../../redis/publish';
@@ -71,9 +72,13 @@ export class LocationService {
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     private readonly config: AppConfig,
+    private readonly jobs: JobsService,
   ) {}
 
-  /** Stores first positions, as if each rider had just sent one. Speed and heading are unknown. */
+  /**
+   * Stores first positions, as if each rider had just sent one. Speed and heading are unknown. Starts
+   * no search for waiting orders: those of an earlier test would take the first offers of new riders.
+   */
   async putOnline(riders: RiderPosition[]): Promise<void> {
     if (riders.length === 0) return;
     // The server clock, as for every last-seen time (master plan §8).
@@ -90,7 +95,7 @@ export class LocationService {
 
   /**
    * Stores the ping, whatever the rider sent before, and publishes it to the orders that they carry.
-   * Throws a SERVICE_UNAVAILABLE when Redis does not answer; the ping may then be stored or not.
+   * If the rider was offline, they can now get a waiting order. Throws a SERVICE_UNAVAILABLE when Redis does not answer; the ping may then be stored or not.
    */
   async recordPing(riderId: string, ping: Ping): Promise<StoredPing> {
     const now = Date.now();
@@ -132,26 +137,57 @@ export class LocationService {
       speed: speed ?? null,
       at,
     };
-    await this.publish(
-      orderIds.map((orderId): Message => [orderChannel(orderId), position]),
-      { rider_id: riderId },
-    );
-    return { at, wasOffline: !isOnline(lastSeen, this.offlineLimit(now)) };
+    const wasOffline = !isOnline(lastSeen, this.offlineLimit(now));
+    // Neither of them throws: the ping is already stored.
+    await Promise.all([
+      this.publish(
+        orderIds.map((orderId): Message => [orderChannel(orderId), position]),
+        { rider_id: riderId },
+      ),
+      wasOffline && this.jobs.matchRider(riderId),
+    ]);
+    return { at, wasOffline };
   }
 
   /**
    * From now on, the pings of the rider are published to this order. Never throws, because the order
    * is already assigned.
    */
-  async addCarried(riderId: string, orderId: string): Promise<void> {
+  addCarried(riderId: string, orderId: string): Promise<void> {
+    return this.changeCarried('sadd', riderId, orderId);
+  }
+
+  /** The rider no longer carries this order. Never throws, because the order has already ended. */
+  removeCarried(riderId: string, orderId: string): Promise<void> {
+    return this.changeCarried('srem', riderId, orderId);
+  }
+
+  private async changeCarried(
+    command: 'sadd' | 'srem',
+    riderId: string,
+    orderId: string,
+  ): Promise<void> {
     try {
-      await this.redis.sadd(carriedOrders(riderId), orderId);
+      await this.redis[command](carriedOrders(riderId), orderId);
     } catch (error) {
       this.logger.warn(
         { err: error, rider_id: riderId, order_id: orderId },
         'location.carried_failed',
       );
     }
+  }
+
+  /**
+   * The position of an online rider, or nothing. Throws when Redis fails, so that an outage never looks
+   * like "offline".
+   */
+  async positionOf(riderId: string): Promise<Position | undefined> {
+    const [lastSeen, positions] = (await runCommands(
+      this.redis.multi().zscore(LAST_SEEN, riderId).geopos(POSITIONS, riderId),
+    )) as [string | null, ([lng: string, lat: string] | null)[]];
+    const [position] = positions;
+    if (!position || !isOnline(lastSeen, this.offlineLimit(Date.now()))) return undefined;
+    return { lat: Number(position[1]), lng: Number(position[0]) };
   }
 
   /**

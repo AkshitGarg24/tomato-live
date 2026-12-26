@@ -12,6 +12,7 @@ import { orders } from '../../database/schema/orders';
 import { inTransaction } from '../../database/transaction';
 import { OffersService } from '../dispatch/offers.service';
 import { RidersService } from '../riders/riders.service';
+import { AfterStatusChange, type StatusChange } from './after-status-change';
 import { addOrderEvent } from './order-events';
 import { OrderDto, OrderStatus, StatusChangeDto } from './orders.dto';
 import { LockedOrder, OrdersService } from './orders.service';
@@ -27,18 +28,6 @@ interface RequestedChange {
   reason: string | null;
 }
 
-/** What a change has saved, for the work after the commit. */
-export interface StatusChange {
-  /** After the change. */
-  order: Order;
-  from: OrderStatus;
-  to: OrderStatus;
-  /** The new events of the timeline, oldest first. */
-  eventIds: number[];
-  /** The rider who carries one order less, if there is one. */
-  releasedRiderId: string | null;
-}
-
 const SYSTEM = { id: null, role: 'system' } as const;
 
 /** Every change of the status of an order (§9.3). */
@@ -49,6 +38,7 @@ export class OrderStatusService {
     private readonly orders: OrdersService,
     private readonly offers: OffersService,
     private readonly riders: RidersService,
+    private readonly afterStatusChange: AfterStatusChange,
     private readonly config: AppConfig,
   ) {}
 
@@ -59,13 +49,16 @@ export class OrderStatusService {
       throw new AppException('FORBIDDEN', 'Your role is not allowed to request this status.');
     }
 
-    return inTransaction(this.database, async (tx) => {
+    const { change, order } = await inTransaction(this.database, async (tx) => {
       const locked = await this.orders.lockVisible(tx, user, id);
-      if (needsChange(locked.order, to, user.role)) {
-        await this.apply(tx, locked, { to, actor: user, reason });
-      }
-      return this.orders.read(tx, id, locked.now);
+      const change = needsChange(locked.order, to, user.role)
+        ? await this.apply(tx, locked, { to, actor: user, reason })
+        : undefined;
+      return { change, order: await this.orders.read(tx, id, locked.now) };
     });
+
+    if (change) await this.afterStatusChange.run(change);
+    return order;
   }
 
   /**
@@ -104,7 +97,7 @@ export class OrderStatusService {
 
   /** Cancels the order if nobody has paid it in time (D12). Otherwise returns nothing. */
   async cancelUnpaid(id: string): Promise<StatusChange | undefined> {
-    return inTransaction(this.database, async (tx) => {
+    const change = await inTransaction(this.database, async (tx) => {
       // Checked after the lock: while this waits, the order can be paid.
       const locked = await this.orders.lock(tx, id);
       if (!locked || !isWaitingForPayment(locked.order, 'CANCELLED')) return undefined;
@@ -113,6 +106,9 @@ export class OrderStatusService {
       if (age < this.config.UNPAID_ORDER_TIMEOUT_MINUTES * 60_000) return undefined;
       return this.apply(tx, locked, { to: 'CANCELLED', actor: SYSTEM, reason: 'PAYMENT_TIMEOUT' });
     });
+
+    if (change) await this.afterStatusChange.run(change);
+    return change;
   }
 
   /** Saves a checked change with its side effects and its event, all with the time of the lock. */

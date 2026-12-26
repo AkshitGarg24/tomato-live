@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Redis } from 'ioredis';
-import { AppConfig } from '../../src/common/config/app-config';
 import { LocationService } from '../../src/modules/location/location.service';
 import { connectTestRedis } from '../integration/setup/test-redis';
+import { createLocationService } from '../support/location-service';
 
 // The result of a race depends on timing, so each one runs many times (master plan §21).
 const ROUNDS = 50;
@@ -18,7 +18,7 @@ beforeAll(async () => {
     connectTestRedis(DATABASE_NUMBER),
     connectTestRedis(DATABASE_NUMBER),
   ]);
-  services = connections.map((redis) => new LocationService(redis, new AppConfig()));
+  services = connections.map(createLocationService);
 });
 beforeEach(() => connections[0]!.flushdb());
 afterAll(() => connections.forEach((redis) => redis.disconnect()));

@@ -229,7 +229,7 @@ orders (order row) ─► offers ─► riders
 | `OrderDispatchService.offered / searching / noRider / assign(tx, locked, …)` | Changes `dispatch_status` and writes the event. `assign()` also sets `rider_id` and `assigned_at`, only if `rider_id IS NULL AND status = 'READY'` |
 | `OrderDispatchService.findWaiting({ near?, age?, limit })` | Ids of READY orders without a rider and without a PENDING offer. READY for less than 2 minutes first, then the older ones, each group oldest first. `near` is a position: only orders whose restaurant is within the largest ring (7 km), as a straight line calculated in SQL. `age` is `fresh` or `old`: only one of the groups. All filters apply before the limit |
 | `OrderStatusService.refundPending(limit)` | In one transaction: up to `limit` orders REFUND_PENDING → REFUNDED, each with its event. Returns their number. If it fails, the whole group is rolled back, and the next run tries it again |
-| `RidersService.claim(tx, riderId)` | `active_orders + 1` if below the capacity. True if one row changed |
+| `RidersService.claim(tx, riderId)` | `active_orders + 1` if below the capacity. Returns `{ hasRoom }`: whether the rider can carry another order. Nothing if they were full |
 | `OrderStatusService.cancelUnassigned(id)` | Cancels if the order is still READY, without a rider, and `ready_at` is 30 minutes old. Reason `NO_RIDER_AVAILABLE`. An open offer is cancelled too |
 | `LocationService.positionOf(riderId)` | Position of an online rider, or nothing |
 | `LocationService.addCarried(riderId, orderId)`, `removeCarried(riderId, orderId)` | Change `rider:{id}:orders`. They never throw |
@@ -457,6 +457,7 @@ The order lock lets these run one after the other. The second one sees the resul
 - **During a long overload, orders that are READY for more than 2 minutes wait behind new ones.** After 30 minutes they are cancelled and refunded.
 - **Counting offers for `/metrics` reads the whole table.** This is fast for the competition. A real system would keep a counter.
 - **Riders who never accept keep orders waiting** until the limit of 30 minutes.
+- **One order that fails stops the matcher job of a rider,** and its repetitions usually start with the same order. The sweeper adds a job of its own for each order, so the others are still served.
 
 ### Orders that an earlier test left behind
 
@@ -659,7 +660,7 @@ Goal: at least 85 % coverage (statements) of `src/modules/dispatch/` (§21) and 
 - [x] **B2** — 7.3, 7.4: an offer is created and can be read.
 - [x] **B3** — 7.5: accept. Alone, because it is the most important transaction of the project.
 - [x] **B4** — 7.6: decline and expiry. High risk; needs B2 for the next rider and B3 for the race against the accept.
-- [ ] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
+- [x] **B5** — 7.7, 7.8: everything that starts dispatch by itself.
 - [ ] **B6** — 7.9, 7.10: time limits and sweepers. The sweeper calls the time limit.
 - [ ] **B7** — 7.11, 7.12: delivery. Separate because it can fail for reasons outside the code.
 
@@ -749,6 +750,23 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Tried by hand with the built app: after a decline, the next rider had the offer after 73 ms. Nobody answered it, `offer.expired` came 30.2 s after the offer, and a late accept got `OFFER_EXPIRED`.
 - For B5: add the matcher job in `searchAgain()`, which decline and expiry share, and in `announceAssignment()` for the accept.
 - For B6: the sweeper for expired offers can call `expire()` for each offer. It does nothing if the offer has already ended.
+
+**B5 (2026-12-27)** — report: `docs/reviews/section-07/B5-code-review.md`
+
+- 7.7 done: `MatcherService.match()` finds waiting orders for a rider and runs the normal dispatch for them. It starts after the first ping after being offline, an accept with room left, a decline and an expiry. Tests: `matcher.int-spec.ts` (Redis database number 12), `location.int-spec.ts`, `eval-actors.int-spec.ts`, `rider-offers.int-spec.ts`, `offer-expiry.int-spec.ts`, races D12 and D15.
+- 7.8 done: `AfterStatusChange` starts dispatch for a READY order. After DELIVERED, or a cancellation with a rider, it removes the order from `rider:{id}:orders` and starts the matcher. Tests: `order-status.int-spec.ts`, `matcher.int-spec.ts`, races D5 and "R3 and R4" with a worker (Redis database number 13).
+- Finding 1 (one order that fails stops the matcher job): **not fixed**, documented as a limit in part 4. Going on after a failure could take minutes while Redis does not answer.
+- Finding 2 (`claim()` in part 3 was outdated): accepted, corrected.
+- Differences from this file, approved by the owner with the batch plan (2026-12-27):
+  - `findWaiting()` has no `age` yet, and `near` is required. 7.10 adds what the sweepers need.
+  - `claim()` returns `{ hasRoom }`.
+  - R3 and R4 are unchanged. Their check with offers is a test of its own in `dispatch.race-spec.ts`, because it needs a worker. After a cancellation by an admin, an offer can exist, but it is CANCELLED.
+  - More files: `database/distance.ts` (the distance in SQL, now shared with the restaurant list) and `Candidates.isAvailable()`.
+  - Decline, expiry and READY are also tested with a worker.
+- Proof that the tests find mistakes, then undone: a matcher that passes over the search fails D15; the distance checked after the limit, no matcher job after an accept, and jobs added inside the transaction each fail their tests. D5 does not notice a missing matcher job after an accept, because its many READY orders fill the riders anyway.
+- D5 ran 50 rounds in five extra runs without a failure.
+- Tried by hand with the built app: one rider, three orders. The next offer came about 30 ms after an accept and after a delivery, and `rider:{id}:orders` was empty at the end.
+- For B6: until then, a missed job is not repaired, a lone rider who declines does not get the order again, and READY orders are not cancelled after 30 minutes. Redis database numbers 14 and 15 are the last free ones for tests.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

@@ -240,6 +240,41 @@ const logsOf = (message: string) =>
     .map((line) => JSON.parse(line) as Record<string, unknown>)
     .filter((line) => line.message === message);
 
+/** The content of the jobs that wait in this queue. */
+async function jobsIn(queue: 'dispatch' | 'match-rider') {
+  const ids = await redis.lrange(`bull:${queue}:wait`, 0, -1);
+  const jobs = await Promise.all(ids.map((id) => redis.hget(`bull:${queue}:${id}`, 'data')));
+  return jobs.map((data) => JSON.parse(data!) as unknown);
+}
+
+/** Runs the work while Redis is not connected. Returns how long it took. */
+async function whileDisconnected(work: () => Promise<unknown>): Promise<number> {
+  appRedis.disconnect();
+  const startedAt = performance.now();
+  try {
+    await work();
+    return performance.now() - startedAt;
+  } finally {
+    await appRedis.connect();
+  }
+}
+
+/** Runs the work while Redis does not answer. Returns how long it took. */
+async function whileSilent(work: () => Promise<unknown>): Promise<number> {
+  const held = proxy.hold();
+  const startedAt = performance.now();
+  try {
+    await work();
+    const duration = performance.now() - startedAt;
+    await held;
+    return duration;
+  } finally {
+    const isBack = once(appRedis, 'ready');
+    proxy.cut();
+    await isBack;
+  }
+}
+
 async function waitUntil(condition: () => boolean) {
   const deadline = performance.now() + 5_000;
   while (!condition()) {
@@ -314,6 +349,17 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
       },
     ]);
     expect(await offersOf()).toEqual([]);
+  });
+
+  it.each([
+    [0, 'a search for another order'],
+    [1, 'nothing, because they are full now'],
+  ])('starts for a rider with %d other orders %s', async (load) => {
+    await redis.flushdb();
+    await setLoad(load);
+    await accept((await offer()).id);
+
+    expect(await jobsIn('match-rider')).toEqual(load === 0 ? [{ rider_id: riderId }] : []);
   });
 
   it('writes one log line, also when it is repeated', async () => {
@@ -403,14 +449,15 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
     await changeStatus(rider(riderId), orderId, 'PICKED_UP');
     await changeStatus(rider(riderId), orderId, 'DELIVERED');
-    // As the work after a delivery will do it.
-    await redis.del(`rider:${riderId}:orders`);
+    expect(await carried()).toEqual([]);
+    await redis.flushdb();
     const before = await saved(orderId);
 
     expect(await accept(id)).toMatchObject({ status: 'ACCEPTED', order: { status: 'DELIVERED' } });
     expect(await saved(orderId)).toEqual(before);
     expect(before.load).toBe(0);
     expect(await carried()).toEqual([]);
+    expect(await jobsIn('match-rider')).toEqual([]);
     await sleep(100);
     expect(messagesAbout(orderId)).toHaveLength(2);
   });
@@ -491,14 +538,7 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
     it('succeeds at once if the connection is lost', async () => {
       const { id, orderId } = await offer();
-      appRedis.disconnect();
-      const startedAt = performance.now();
-      try {
-        await accept(id);
-        expect(performance.now() - startedAt).toBeLessThan(900);
-      } finally {
-        await appRedis.connect();
-      }
+      expect(await whileDisconnected(() => accept(id))).toBeLessThan(900);
 
       expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
       expect(failures()).toMatchObject({
@@ -509,17 +549,7 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
     it('succeeds after 1 second if Redis does not answer', async () => {
       const { id, orderId } = await offer();
-      const held = proxy.hold();
-      const startedAt = performance.now();
-      try {
-        await accept(id);
-        expect(performance.now() - startedAt).toBeLessThan(2_000);
-        await held;
-      } finally {
-        const isBack = once(appRedis, 'ready');
-        proxy.cut();
-        await isBack;
-      }
+      expect(await whileSilent(() => accept(id))).toBeLessThan(2_000);
 
       expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
       await waitUntil(() => failures().list.length === 1 && failures().messages.length === 1);
@@ -529,12 +559,6 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
 describe('POST /api/riders/:id/offers/:offerId/decline', () => {
   beforeEach(() => redis.flushdb());
-
-  const dispatchJobs = async () => {
-    const ids = await redis.lrange('bull:dispatch:wait', 0, -1);
-    const jobs = await Promise.all(ids.map((id) => redis.hget(`bull:dispatch:${id}`, 'data')));
-    return jobs.map((data) => JSON.parse(data!) as unknown);
-  };
 
   it('saves everything with one time, announces it, and starts the next search', async () => {
     const { id, orderId } = await offer({ attemptNo: 3 });
@@ -590,7 +614,8 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
         },
       },
     ]);
-    expect(await dispatchJobs()).toEqual([{ order_id: orderId }]);
+    expect(await jobsIn('dispatch')).toEqual([{ order_id: orderId }]);
+    expect(await jobsIn('match-rider')).toEqual([{ rider_id: riderId }]);
     expect(await offersOf()).toEqual([]);
   });
 
@@ -611,7 +636,8 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
 
     await sleep(100);
     expect(messagesAbout(orderId)).toHaveLength(2);
-    expect(await dispatchJobs()).toEqual([]);
+    expect(await jobsIn('dispatch')).toEqual([]);
+    expect(await jobsIn('match-rider')).toEqual([]);
   });
 
   it.each<[string, string, Parameters<typeof offer>[0]]>([
@@ -626,7 +652,8 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
 
     expect((response.body as ErrorResponse).error.code).toBe(code);
     expect(await saved(orderId)).toEqual(before);
-    expect(await dispatchJobs()).toEqual([]);
+    expect(await jobsIn('dispatch')).toEqual([]);
+    expect(await jobsIn('match-rider')).toEqual([]);
     expect(messagesAbout(orderId)).toEqual([]);
   });
 
@@ -712,7 +739,8 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
     await declineAs(rider(riderId), riderId, id).expect(500);
 
     expect(await saved(orderId)).toEqual(before);
-    expect(await dispatchJobs()).toEqual([]);
+    expect(await jobsIn('dispatch')).toEqual([]);
+    expect(await jobsIn('match-rider')).toEqual([]);
   });
 
   describe('without Redis', () => {
@@ -723,38 +751,51 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
 
     it('succeeds at once if the connection is lost', async () => {
       const { id, orderId } = await offer();
-      appRedis.disconnect();
-      const startedAt = performance.now();
-      try {
-        await decline(id);
-        expect(performance.now() - startedAt).toBeLessThan(900);
-      } finally {
-        await appRedis.connect();
-      }
+      expect(await whileDisconnected(() => decline(id))).toBeLessThan(900);
 
       expect(await saved(orderId)).toMatchObject({ offers: [{ status: 'DECLINED' }] });
       expect(failures()).toMatchObject({
-        jobs: [{ level: 'warn', queue: 'dispatch', order_id: orderId }],
+        jobs: [
+          { level: 'warn', queue: 'dispatch', order_id: orderId },
+          { level: 'warn', queue: 'match-rider', rider_id: riderId },
+        ],
         messages: [{ level: 'warn', order_id: orderId, type: 'OFFER_DECLINED' }],
       });
     });
 
     it('succeeds after 1 second if Redis does not answer', async () => {
       const { id, orderId } = await offer();
-      const held = proxy.hold();
-      const startedAt = performance.now();
-      try {
-        await decline(id);
-        expect(performance.now() - startedAt).toBeLessThan(2_000);
-        await held;
-      } finally {
-        const isBack = once(appRedis, 'ready');
-        proxy.cut();
-        await isBack;
-      }
+      expect(await whileSilent(() => decline(id))).toBeLessThan(2_000);
 
       expect(await saved(orderId)).toMatchObject({ offers: [{ status: 'DECLINED' }] });
-      await waitUntil(() => failures().jobs.length === 1 && failures().messages.length === 1);
+      await waitUntil(() => failures().jobs.length === 2 && failures().messages.length === 1);
+    });
+  });
+});
+
+describe('POST /api/orders/:id/status without Redis', () => {
+  const createOrderFor = {
+    READY: () => createOrder(database, { status: 'ACCEPTED' }),
+    DELIVERED: () => createOrder(database, { status: 'PICKED_UP', riderId }),
+  };
+
+  describe.each(['READY', 'DELIVERED'] as const)('%s', (status) => {
+    it.each([
+      ['at once if the connection is lost', whileDisconnected, 900],
+      ['after 1 second if Redis does not answer', whileSilent, 2_000],
+    ])('succeeds %s', async (_name, whileFailing, limitMs) => {
+      await setLoad(1);
+      const { id } = await createOrderFor[status]();
+      const duration = await whileFailing(() => changeStatus(admin, id, status));
+
+      expect(duration).toBeLessThan(limitMs);
+      expect((await saved(id)).order.status).toBe(status);
+      const failure =
+        status === 'READY'
+          ? { queue: 'dispatch', order_id: id }
+          : { queue: 'match-rider', rider_id: riderId };
+      await waitUntil(() => logsOf('job.add_failed').length === 1);
+      expect(logsOf('job.add_failed')).toMatchObject([failure]);
     });
   });
 });

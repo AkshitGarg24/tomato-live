@@ -12,6 +12,8 @@ import { TokenService } from '../../src/modules/auth/token.service';
 import { OrderStatusService } from '../../src/modules/orders/order-status.service';
 import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
 import { OrdersService } from '../../src/modules/orders/orders.service';
+import { LocationService } from '../../src/modules/location/location.service';
+import { JobsService } from '../../src/queue/jobs.service';
 import { admin, customer, rider, staffOf } from '../support/callers';
 import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
@@ -269,6 +271,79 @@ describe('POST /api/orders/:id/status', () => {
     await database.update(riders).set({ activeOrders: 0 }).where(eq(riders.id, riderId));
 
     await expectRefused(rider(riderId), id, { status: 'DELIVERED' }, 500, 'INTERNAL_ERROR');
+  });
+});
+
+describe('the work after the commit', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  /** Every job and every change in Redis, in the order of their start. */
+  function recordWork() {
+    const work: unknown[] = [];
+    const jobs = testApp.app.get(JobsService, { strict: false });
+    const location = testApp.app.get(LocationService, { strict: false });
+    jest.spyOn(jobs, 'dispatchOrder').mockImplementation(async (id) => {
+      // On another connection, so it sees only what is committed.
+      work.push(['dispatch', id, (await readRows(id)).order.status]);
+    });
+    const record =
+      (step: string) =>
+      (...ids: string[]) => {
+        work.push([step, ...ids]);
+        return Promise.resolve();
+      };
+    jest.spyOn(jobs, 'matchRider').mockImplementation(record('match'));
+    jest.spyOn(location, 'removeCarried').mockImplementation(record('remove'));
+    return work;
+  }
+
+  it('dispatches an order once when it is READY', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const work = recordWork();
+    await change(admin, id, 'READY');
+    await change(admin, id, 'READY');
+
+    expect(work).toEqual([['dispatch', id, 'READY']]);
+  });
+
+  it('does nothing when the change is refused or undone', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const work = recordWork();
+    await expectRefused(admin, id, { status: 'DELIVERED' }, 409, 'INVALID_TRANSITION');
+    jest
+      .spyOn(testApp.app.get(OrdersService), 'read')
+      .mockRejectedValueOnce(new Error('Test failure'));
+    await expectRefused(admin, id, { status: 'READY' }, 500, 'INTERNAL_ERROR');
+
+    expect(work).toEqual([]);
+  });
+
+  it.each([
+    ['DELIVERED', 'PICKED_UP'],
+    ['CANCELLED', 'READY'],
+    ['CANCELLED', 'PICKED_UP'],
+  ] as const)('%s after %s frees the rider for another order, once', async (to, from) => {
+    const { id, riderId } = await createAssignedOrder({ status: from });
+    const work = recordWork();
+    await change(admin, id, to);
+    await change(admin, id, to);
+
+    expect(work).toEqual([
+      ['remove', riderId, id],
+      ['match', riderId],
+    ]);
+  });
+
+  it('does nothing after a pickup, or when no rider carries the cancelled order', async () => {
+    const assigned = await createAssignedOrder();
+    const offered = await createOfferedOrder();
+    const unpaid = await createUnpaidOrder(database, 11);
+    const work = recordWork();
+    await change(admin, assigned.id, 'PICKED_UP');
+    await change(admin, offered.id, 'CANCELLED');
+    await cancelUnpaid(unpaid.id);
+
+    expect(work).toEqual([]);
   });
 });
 

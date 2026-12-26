@@ -180,6 +180,8 @@ describe('commands sent to Redis', () => {
 
   it('are one transaction for a ping', async () => {
     const id = randomUUID();
+    // The first ping of an offline rider also adds a job.
+    await silentFor(id, 0);
 
     expect(await commandsOf(id, () => ping(id).expect(202))).toEqual([
       'multi',
@@ -233,6 +235,34 @@ describe('wasOffline', () => {
     await service().putOnline([{ id, ...PLACE }]);
 
     expect(await wasOffline(id)).toBe(false);
+  });
+});
+
+describe('the search for a waiting order', () => {
+  /** The ids of the riders for whom a job waits. */
+  async function matcherJobs() {
+    const ids = await redis.lrange('bull:match-rider:wait', 0, -1);
+    const jobs = await Promise.all(ids.map((id) => redis.hget(`bull:match-rider:${id}`, 'data')));
+    return jobs.map((data) => (JSON.parse(data!) as { rider_id: string }).rider_id);
+  }
+
+  it('starts with the first ping, and with the first one after 60 seconds of silence', async () => {
+    const [first, silent] = [randomUUID(), randomUUID()];
+    await silentFor(silent, 60_000);
+    await ping(first).expect(202);
+    await ping(silent).expect(202);
+
+    expect((await matcherJobs()).sort()).toEqual([first, silent].sort());
+  });
+
+  it('does not start for a rider who is online or was just created', async () => {
+    const [online, created] = [randomUUID(), randomUUID()];
+    await silentFor(online, 58_000);
+    await service().putOnline([{ id: created, ...PLACE }]);
+    await ping(online).expect(202);
+    await ping(created).expect(202);
+
+    expect(await matcherJobs()).toEqual([]);
   });
 });
 

@@ -10,8 +10,8 @@ export interface Position {
 export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
 /**
- * The haversine formula: the straight-line distance on the surface of the Earth. The restaurant list
- * has the same formula in SQL, because Postgres sorts by it.
+ * The haversine formula: the straight-line distance on the surface of the Earth. database/distance.ts
+ * has the same formula in SQL, because Postgres sorts and filters by it.
  */
 export function distanceKm(from: Position, to: Position): number {
   const a =

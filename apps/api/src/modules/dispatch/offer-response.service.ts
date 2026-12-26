@@ -17,6 +17,12 @@ import { DispatchMessages } from './dispatch-messages';
 import { type Offer, OffersService } from './offers.service';
 import type { AcceptedOfferResponse, DeclinedOfferResponse } from './rider-offers.dto';
 
+interface Assignment {
+  event: DispatchEvent;
+  /** Whether the rider can carry another order. */
+  hasRoom: boolean;
+}
+
 /** The transactions that end an offer (master plan §12.4, §12.5). */
 @Injectable()
 export class OfferResponseService {
@@ -39,13 +45,15 @@ export class OfferResponseService {
    */
   async accept(riderId: string, offerId: string): Promise<AcceptedOfferResponse> {
     const orderId = await this.orderOf(riderId, offerId);
-    const { event, order } = await inTransaction(this.database, async (tx) => {
+    const { assignment, order } = await inTransaction(this.database, async (tx) => {
       const { locked, offer } = await this.lock(tx, orderId, riderId, offerId);
-      const event = needsAccept(offer, locked) ? await this.assign(tx, locked, offer) : undefined;
-      return { event, order: await this.orders.read(tx, orderId, locked.now) };
+      const assignment = needsAccept(offer, locked)
+        ? await this.assign(tx, locked, offer)
+        : undefined;
+      return { assignment, order: await this.orders.read(tx, orderId, locked.now) };
     });
 
-    if (event) await this.announceAssignment(event, offerId, riderId, order);
+    if (assignment) await this.announceAssignment(assignment, offerId, riderId, order);
     return { offer_id: offerId, order_id: orderId, status: 'ACCEPTED', order };
   }
 
@@ -60,7 +68,7 @@ export class OfferResponseService {
       return this.orderDispatch.searching(tx, locked, offer, 'OFFER_DECLINED');
     });
 
-    if (event) await this.searchAgain(event);
+    if (event) await this.searchAgain(event, riderId);
     return { offer_id: offerId, order_id: orderId, status: 'DECLINED' };
   }
 
@@ -80,7 +88,7 @@ export class OfferResponseService {
     });
 
     if (!event) return;
-    await this.searchAgain(event);
+    await this.searchAgain(event, offer.riderId);
     this.logger.log(
       {
         order_id: offer.orderId,
@@ -128,35 +136,42 @@ export class OfferResponseService {
     tx: DatabaseOrTransaction,
     locked: LockedOrder,
     offer: Offer,
-  ): Promise<DispatchEvent> {
+  ): Promise<Assignment> {
     await this.end(tx, offer, 'ACCEPTED', locked.now);
     const event = await this.orderDispatch.assign(tx, locked, offer);
     // The offer stays open, so the rider can deliver another order and try again.
-    if (!(await this.riders.claim(tx, offer.riderId))) {
+    const claimed = await this.riders.claim(tx, offer.riderId);
+    if (!claimed) {
       throw new AppException('RIDER_AT_CAPACITY', 'You already carry as many orders as you can.');
     }
-    return event;
+    return { event, hasRoom: claimed.hasRoom };
   }
 
   private async announceAssignment(
-    event: DispatchEvent,
+    { event, hasRoom }: Assignment,
     offerId: string,
     riderId: string,
     { id: orderId, rider }: OrderDto,
   ): Promise<void> {
-    await afterCommit([
-      this.location.addCarried(riderId, orderId),
-      this.messages.send(event, rider!),
-    ]);
+    const steps = [this.location.addCarried(riderId, orderId), this.messages.send(event, rider!)];
+    if (hasRoom) steps.push(this.jobs.matchRider(riderId));
+    await afterCommit(steps);
     this.logger.log(
       { order_id: orderId, offer_id: offerId, rider_id: riderId, attempt: event.attempt },
       'rider.assigned',
     );
   }
 
-  /** The message starts first, because the job soon causes the message about the next offer. */
-  private async searchAgain(event: DispatchEvent): Promise<void> {
-    await afterCommit([this.messages.send(event), this.jobs.dispatchOrder(event.orderId)]);
+  /**
+   * The order needs another rider, and the rider can get another order. The message starts first,
+   * because the jobs soon cause the message about the next offer.
+   */
+  private async searchAgain(event: DispatchEvent, riderId: string): Promise<void> {
+    await afterCommit([
+      this.messages.send(event),
+      this.jobs.dispatchOrder(event.orderId),
+      this.jobs.matchRider(riderId),
+    ]);
   }
 }
 

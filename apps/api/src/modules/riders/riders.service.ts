@@ -33,16 +33,18 @@ export class RidersService {
   }
 
   /**
-   * The rider carries one order more. Returns false and changes nothing if they are full. If this
-   * waits for another change of the rider, Postgres checks the condition again with the new load.
+   * The rider carries one order more. Returns whether they have room for another one. Returns nothing
+   * and changes nothing if they are full. If this waits for another change of the rider, Postgres
+   * checks the condition again with the new load.
    */
-  async claim(tx: DatabaseOrTransaction, id: string): Promise<boolean> {
-    const claimed = await tx
+  async claim(tx: DatabaseOrTransaction, id: string): Promise<{ hasRoom: boolean } | undefined> {
+    const [claimed] = await tx
       .update(riders)
       .set({ activeOrders: sql`${riders.activeOrders} + 1` })
       .where(and(eq(riders.id, id), lt(riders.activeOrders, riders.capacity)))
-      .returning({ id: riders.id });
-    return claimed.length > 0;
+      // With the new load.
+      .returning({ hasRoom: sql<boolean>`${riders.activeOrders} < ${riders.capacity}` });
+    return claimed;
   }
 
   /**

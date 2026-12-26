@@ -8,6 +8,7 @@ import { UserResponse } from '../../src/modules/auth/auth.dto';
 import { ActorsResponse } from '../../src/modules/eval/eval.dto';
 import { MenuResponse } from '../../src/modules/restaurants/restaurants.dto';
 import { RestaurantsService } from '../../src/modules/restaurants/restaurants.service';
+import { JobsService } from '../../src/queue/jobs.service';
 import { createTestApp, TestApp } from '../support/test-app';
 import { connectTestRedis } from './setup/test-redis';
 import { connectTestDatabase } from './setup/test-rows';
@@ -176,6 +177,14 @@ describe('POST /api/eval/actors', () => {
       const position = { lat: Number(latest.lat), lng: Number(latest.lng) };
       expect(distanceKm(position, positions[index]!)).toBeLessThan(TOLERANCE_KM);
     }
+  });
+
+  it('starts no search for waiting orders, which an earlier test can have left', async () => {
+    const matchRider = jest.spyOn(testApp.app.get(JobsService, { strict: false }), 'matchRider');
+    await create({ riders: 3 });
+
+    expect(matchRider).not.toHaveBeenCalled();
+    matchRider.mockRestore();
   });
 
   it('gives every restaurant the same menu of 5 items', async () => {

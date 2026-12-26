@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, inArray, lt, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, notExists, type SQL, sql } from 'drizzle-orm';
 import { AppConfig } from '../../common/config/app-config';
 import type { Position } from '../../common/earth';
 import { DATABASE, type Database } from '../../database/connect-database';
@@ -63,6 +63,13 @@ export class Candidates {
     return byScore(available.filter((rider) => !hasAnsweredWithin(rider, PAUSE_SECONDS)));
   }
 
+  /** Whether the rider has room for one more order and no open offer. */
+  async isAvailable(riderId: string): Promise<boolean> {
+    return (
+      (await this.database.$count(riders, and(eq(riders.id, riderId), this.canGetOffer()))) > 0
+    );
+  }
+
   /** Those who have room for one more order and no open offer. */
   private async onlyAvailable(
     orderId: string,
@@ -70,11 +77,6 @@ export class Candidates {
   ): Promise<AvailableRider[]> {
     if (nearby.length === 0) return [];
 
-    const openOffer = this.database
-      .select({ id: offers.id })
-      .from(offers)
-      // Also when its time is over: until it is EXPIRED, Postgres refuses another one.
-      .where(and(eq(offers.riderId, riders.id), eq(offers.status, 'PENDING')));
     const answers = this.database
       .select({
         riderId: offers.riderId,
@@ -96,13 +98,7 @@ export class Candidates {
       })
       .from(riders)
       .leftJoin(answers, eq(answers.riderId, riders.id))
-      .where(
-        and(
-          sql`${riders.id} = ANY(${ids}::uuid[])`,
-          lt(riders.activeOrders, riders.capacity),
-          notExists(openOffer),
-        ),
-      );
+      .where(and(sql`${riders.id} = ANY(${ids}::uuid[])`, this.canGetOffer()));
 
     const distances = new Map(nearby.map(({ id, distanceM }) => [id, distanceM]));
     return rows.map(({ id, activeOrders, secondsSinceAnswer }) => ({
@@ -111,6 +107,16 @@ export class Candidates {
       isBusy: activeOrders > 0,
       secondsSinceAnswer,
     }));
+  }
+
+  /** The condition for a row of riders. */
+  private canGetOffer(): SQL | undefined {
+    const openOffer = this.database
+      .select({ id: offers.id })
+      .from(offers)
+      // Also when its time is over: until it is EXPIRED, Postgres refuses another one.
+      .where(and(eq(offers.riderId, riders.id), eq(offers.status, 'PENDING')));
+    return and(lt(riders.activeOrders, riders.capacity), notExists(openOffer));
   }
 }
 

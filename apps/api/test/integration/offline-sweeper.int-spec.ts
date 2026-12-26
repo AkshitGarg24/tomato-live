@@ -5,13 +5,13 @@ import { TestingModule } from '@nestjs/testing';
 import type { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { StartedTestContainer } from 'testcontainers';
-import { AppConfig } from '../../src/common/config/app-config';
 import { StartupError } from '../../src/common/errors/startup-error';
 import { createLogger } from '../../src/common/logger/logger';
 import { LocationService } from '../../src/modules/location/location.service';
 import { OFFLINE_RIDERS_QUEUE, OfflineSweeper } from '../../src/modules/location/offline-sweeper';
 import { connectRedis } from '../../src/redis/connect-redis';
 import { fakeStores } from '../support/fake-stores';
+import { createLocationService } from '../support/location-service';
 import { createTestApp, createTestWorker, workerLogLines } from '../support/test-app';
 import { redisUrl, startRedis } from './setup/containers';
 import { connectTestRedis, testRedisUrl } from './setup/test-redis';
@@ -117,7 +117,7 @@ const messagesAbout = (ids: string[]) => {
 describe('removeSilent', () => {
   let service: LocationService;
   beforeAll(() => {
-    service = new LocationService(redis, new AppConfig());
+    service = createLocationService(redis);
   });
 
   it('removes only riders who are silent for 60 seconds, and keeps their latest position', async () => {

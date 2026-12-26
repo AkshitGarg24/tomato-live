@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
+import { JobsModule } from '../../queue/jobs.module';
 import { OffersModule } from '../dispatch/offers.module';
+import { LocationModule } from '../location/location.module';
 import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { RidersModule } from '../riders/riders.module';
+import { AfterStatusChange } from './after-status-change';
 import { CreateOrderService } from './create-order.service';
 import { OrderDispatchService } from './order-dispatch.service';
 import { OrderStatusService } from './order-status.service';
@@ -10,9 +13,15 @@ import { OrdersService } from './orders.service';
 import { RestaurantOrdersController } from './restaurant-orders.controller';
 
 @Module({
-  imports: [OffersModule, RestaurantsModule, RidersModule],
+  imports: [JobsModule, LocationModule, OffersModule, RestaurantsModule, RidersModule],
   controllers: [OrdersController, RestaurantOrdersController],
-  providers: [CreateOrderService, OrderDispatchService, OrdersService, OrderStatusService],
+  providers: [
+    AfterStatusChange,
+    CreateOrderService,
+    OrderDispatchService,
+    OrdersService,
+    OrderStatusService,
+  ],
   exports: [OrderDispatchService, OrdersService, OrderStatusService],
 })
 export class OrdersModule {}

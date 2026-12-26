@@ -1,6 +1,14 @@
-import { Injectable } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
-import type { DatabaseOrTransaction } from '../../database/connect-database';
+import { Inject, Injectable } from '@nestjs/common';
+import { and, asc, eq, isNull, lte, notExists, sql } from 'drizzle-orm';
+import { AppConfig } from '../../common/config/app-config';
+import type { Position } from '../../common/earth';
+import {
+  DATABASE,
+  type Database,
+  type DatabaseOrTransaction,
+} from '../../database/connect-database';
+import { distanceKm } from '../../database/distance';
+import { offers } from '../../database/schema/offers';
 import { orders } from '../../database/schema/orders';
 import { addOrderEvent } from './order-events';
 import type { LockedOrder } from './orders.service';
@@ -32,9 +40,55 @@ export interface DispatchEvent {
   at: Date;
 }
 
-/** Every change that dispatch makes to an order. The caller locks the order and checks it. */
+interface WaitingOrdersQuery {
+  /** Only orders whose restaurant is within the largest search radius of this place. */
+  near: Position;
+  limit: number;
+}
+
+// Orders that are READY for longer come last. An earlier test can have left them behind.
+const FRESH_SECONDS = 120;
+
+/**
+ * Every change that dispatch makes to an order, and the search for orders that wait for a rider. The
+ * caller of a change locks the order and checks it.
+ */
 @Injectable()
 export class OrderDispatchService {
+  constructor(
+    @Inject(DATABASE) private readonly database: Database,
+    private readonly config: AppConfig,
+  ) {}
+
+  /**
+   * The ids of READY orders without a rider and without an open offer. First those that are READY for
+   * less than 2 minutes, then the others, each group oldest first.
+   */
+  async findWaiting({ near, limit }: WaitingOrdersQuery): Promise<string[]> {
+    const openOffer = this.database
+      .select({ id: offers.id })
+      .from(offers)
+      // Also when its time is over: until it is EXPIRED, Postgres refuses another one.
+      .where(and(eq(offers.orderId, orders.id), eq(offers.status, 'PENDING')));
+    const distance = distanceKm(near, { lat: orders.pickupLat, lng: orders.pickupLng });
+    // now() is the same for all rows, and here no transaction started earlier.
+    const isOld = sql`${orders.readyAt} <= now() - ${FRESH_SECONDS} * interval '1 second'`;
+    const rows = await this.database
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.status, 'READY'),
+          isNull(orders.riderId),
+          notExists(openOffer),
+          lte(distance, this.config.DISPATCH_RADII_KM.at(-1)!),
+        ),
+      )
+      .orderBy(asc(isOld), asc(orders.readyAt), asc(orders.id))
+      .limit(limit);
+    return rows.map(({ id }) => id);
+  }
+
   async offered(
     tx: DatabaseOrTransaction,
     { order, now }: LockedOrder,
