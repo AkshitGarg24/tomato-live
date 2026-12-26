@@ -52,7 +52,7 @@ async function change(user: AuthUser, id: string, status: OrderStatus, reason?: 
   return response.body as OrderDto;
 }
 
-/** Accepts the order as the webhook of Section 5 will do it: lock, change, then the caller's work. */
+/** Accepts the order as the payment webhook does it: lock, change, then the caller's work. */
 function pay(id: string, after = () => Promise.resolve()) {
   return inTransaction(database, async (tx) => {
     const locked = await testApp.app.get(OrdersService).lock(tx, id);
@@ -453,6 +453,52 @@ describe('acceptPaid', () => {
     const before = await readRows(id);
 
     await expect(pay(id, () => Promise.reject(new Error('later')))).rejects.toThrow('later');
+    expect(await readRows(id)).toEqual(before);
+  });
+});
+
+describe('refundLatePayment', () => {
+  const refund = (id: string) =>
+    inTransaction(database, async (tx) => {
+      const locked = await testApp.app.get(OrdersService).lock(tx, id);
+      await testApp.app.get(OrderStatusService).refundLatePayment(tx, locked!);
+    });
+
+  it('marks a cancelled order for the refund, and nothing else', async () => {
+    const { id } = await createOrder(database);
+    await change(admin, id, 'CANCELLED');
+    const before = await readRows(id);
+    await refund(id);
+    const { order, events } = await readRows(id);
+
+    expect(order).toEqual({
+      ...before.order,
+      paymentStatus: 'REFUND_PENDING',
+      updatedAt: order.updatedAt,
+    });
+    expect(order.updatedAt.getTime()).toBeGreaterThan(before.order.updatedAt.getTime());
+    expect(events).toMatchObject([
+      ...before.events,
+      {
+        type: 'PAYMENT_SUCCEEDED',
+        payload: {},
+        actorType: 'system',
+        actorId: null,
+        createdAt: order.updatedAt,
+      },
+    ]);
+  });
+
+  it.each([
+    { status: 'PLACED', paymentStatus: 'PENDING' },
+    { status: 'CANCELLED', paymentStatus: 'SUCCEEDED' },
+    { status: 'CANCELLED', paymentStatus: 'REFUND_PENDING' },
+    { status: 'CANCELLED', paymentStatus: 'REFUNDED' },
+  ] as const)('refuses an order that is $status and $paymentStatus', async (state) => {
+    const { id } = await createOrder(database, state);
+    const before = await readRows(id);
+
+    await expect(refund(id)).rejects.toThrow('is not cancelled and unpaid');
     expect(await readRows(id)).toEqual(before);
   });
 });

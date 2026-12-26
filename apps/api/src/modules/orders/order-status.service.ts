@@ -73,19 +73,33 @@ export class OrderStatusService {
    * locks the order and handles all orders that are not waiting for a payment itself.
    */
   async acceptPaid(tx: DatabaseOrTransaction, locked: LockedOrder): Promise<StatusChange> {
-    const { order, now } = locked;
-    if (!isWaitingForPayment(order, 'ACCEPTED')) {
-      throw new Error(`Order ${order.id} is not waiting for a payment`);
+    if (!isWaitingForPayment(locked.order, 'ACCEPTED')) {
+      throw new Error(`Order ${locked.order.id} is not waiting for a payment`);
     }
-    const paymentEventId = await addOrderEvent(tx, {
-      orderId: order.id,
-      type: 'PAYMENT_SUCCEEDED',
-      actorType: SYSTEM.role,
-      actorId: SYSTEM.id,
-      createdAt: now,
-    });
+    const paymentEventId = await addPaymentEvent(tx, locked);
     const change = await this.apply(tx, locked, { to: 'ACCEPTED', actor: SYSTEM, reason: null });
     return { ...change, eventIds: [paymentEventId, ...change.eventIds] };
+  }
+
+  /**
+   * Marks a cancelled order for a refund, because its payment arrived after the cancellation. Runs in
+   * the transaction that records the payment. The order stays CANCELLED.
+   */
+  async refundLatePayment(tx: DatabaseOrTransaction, locked: LockedOrder): Promise<void> {
+    const { order, now } = locked;
+    const [updated] = await tx
+      .update(orders)
+      .set({ paymentStatus: 'REFUND_PENDING', updatedAt: now })
+      .where(
+        and(
+          eq(orders.id, order.id),
+          eq(orders.status, 'CANCELLED'),
+          eq(orders.paymentStatus, 'PENDING'),
+        ),
+      )
+      .returning({ id: orders.id });
+    if (!updated) throw new Error(`Order ${order.id} is not cancelled and unpaid`);
+    await addPaymentEvent(tx, locked);
   }
 
   /** Cancels the order if nobody has paid it in time (D12). Otherwise returns nothing. */
@@ -131,6 +145,17 @@ export class OrderStatusService {
     });
     return { order: updated, from: order.status, to, eventIds: [eventId], releasedRiderId };
   }
+}
+
+/** Returns the id of the event. */
+function addPaymentEvent(tx: DatabaseOrTransaction, { order, now }: LockedOrder): Promise<number> {
+  return addOrderEvent(tx, {
+    orderId: order.id,
+    type: 'PAYMENT_SUCCEEDED',
+    actorType: SYSTEM.role,
+    actorId: SYSTEM.id,
+    createdAt: now,
+  });
 }
 
 /** Whether the order is unpaid, and the system may still give it this status. */

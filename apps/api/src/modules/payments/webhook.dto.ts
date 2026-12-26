@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsString, Length, Matches, ValidateBy, ValidateNested } from 'class-validator';
 import { toPaise, toRupees } from '../../common/money';
@@ -80,4 +80,18 @@ export class PaymentEventDto extends WebhookEventDto {
   @ValidateNested()
   @Type(() => PaymentDataDto)
   data!: PaymentDataDto;
+}
+
+export class WebhookResponse {
+  @ApiProperty({ enum: [true] })
+  received!: true;
+
+  @ApiProperty({ enum: ['processed', 'ignored'] })
+  result!: 'processed' | 'ignored';
+
+  @ApiPropertyOptional({
+    enum: ['ORDER_NOT_FOUND'],
+    description: 'Only for a payment of an unknown order.',
+  })
+  reason?: 'ORDER_NOT_FOUND';
 }

@@ -54,7 +54,7 @@ The tables `payments` and `webhook_events` exist since Section 2.
 |---|---|---|
 | Hourly job that marks `REFUND_PENDING` as `REFUNDED` | 7 | Orders with `REFUND_PENDING` |
 | Schedule of the timeout for unpaid orders | 7 | Nothing new: `cancelUnpaid()` exists. Its race against a real webhook is tested here |
-| Live event after a payment (`chan:order:{id}`) | 8 | The webhook has the change that `acceptPaid()` returns, after its commit. A late payment sends no live event, because the stream of a CANCELLED order is closed (§14.1) |
+| Live event after a payment (`chan:order:{id}`) | 8 | `acceptPaid()` returns the change. Section 8 passes it out of the transaction of the webhook, and publishes it after the commit. A late payment sends no live event, because the stream of a CANCELLED order is closed (§14.1) |
 | Payments with another amount, and second payments, shown to ops | 10 | The rows, with `amount_mismatch` and `DUPLICATE_PAYMENT` |
 | Audit check "no webhook event processed twice" | 10 | — |
 | Rate limits. The webhook gets none (§17.4) | 11 | — |
@@ -70,7 +70,7 @@ Real payments, failed payments and real refunds are not planned (§1.4). An even
 
 ## Part 2 — Files and modules
 
-Paths starting with `src/` and `test/` are in `apps/api/`. No new npm package and no migration are needed.
+Paths starting with `src/` and `test/` are in `apps/api/`. No migration is needed. `express`, which Nest already installs, is declared in our own `package.json`, because the raw body parser is imported from it.
 
 ### New: `src/modules/payments/`
 
@@ -101,6 +101,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`. No new npm package an
 | `src/api.module.ts` | Loads `PaymentsModule` |
 | `src/modules/orders/order-status.service.ts` | `refundLatePayment()`: marks a cancelled, unpaid order as `REFUND_PENDING`, with its event |
 | `src/common/metrics/metrics.module.ts` | Exports `HttpMetrics`, whose registry the new counter joins |
+| `apps/api/package.json` | `express`, in the exact version of Nest |
 | `package.json` | `npm run sign-webhook`; `npm run typecheck` also checks `scripts/` |
 | `eslint.config.mjs` | Only if the lint of `scripts/*.ts` needs it |
 | `CLAUDE.md` | `npm run sign-webhook` in the list of commands |
@@ -464,7 +465,7 @@ There are no open questions in part 5.
 ## Batches
 
 - [x] **B1** — 5.1, 5.2: the parts without a database or an endpoint.
-- [ ] **B2** — 5.3, 5.4, 5.5: the complete webhook. The high-risk task 5.4 is not separate, because an endpoint that handles only some cases must not go live, and the contract test proves the result before the push.
+- [x] **B2** — 5.3, 5.4, 5.5: the complete webhook. The high-risk task 5.4 is not separate, because an endpoint that handles only some cases must not go live, and the contract test proves the result before the push.
 - [ ] **B3** — 5.6, 5.7: both ways to send a webhook without a real provider. Both use `sign()`, and both need the finished webhook.
 - [ ] **B4** — 5.8: delivery. Separate because it can fail for reasons outside the code.
 
@@ -495,6 +496,19 @@ Every batch can be pushed when it is closed.
 - Finding 3 (Node warning when `signature.ts` runs directly): accepted for B3, no change in B1.
 - For B2: `readEvent()` is asynchronous and returns the amount in rupees (`toPaise()` for the column). The response classes of `webhook.dto.ts` are still missing. `verify()` needs the time in whole seconds.
 - For B3 (5.7): hide the Node warning with `--disable-warning=MODULE_TYPELESS_PACKAGE_JSON`, as `npm run check:migrations` does. Do not add `"type": "module"` to `apps/api/package.json`.
+
+**B2 (2026-12-26)** — report: `docs/reviews/section-05/B2-code-review.md`
+
+- 5.3 done: `POST /api/payments/webhook` with a raw body parser, the checks before the database, log lines and the metric `payment_webhooks_total`. Tests: `payment-webhook.int-spec.ts`, `public-routes.spec.ts`.
+- 5.4 done: processing in one transaction with all cases of §15.4, and `refundLatePayment()` in `orders`. Tests: `payment-webhook.int-spec.ts`, `order-status.int-spec.ts`, races P1 to P5 in `payments.race-spec.ts`.
+- 5.5 done: the judges' flow from the eval hook to READY. Test: `payments.contract-spec.ts`, part of `npm run test:integration`.
+- Decision (owner, 2026-12-26, while planning B2): `express` 5.2.1 is declared in `apps/api/package.json`, in the exact version of Nest, because `bootstrap.ts` imports the raw body parser from it. No new package is installed.
+- Finding 1 (the notes did not record this decision): accepted, recorded above. No code change.
+- Open check of the review (proof that the races find mistakes): done before the review, then undone. With `SELECT` then `INSERT` instead of `ON CONFLICT`, P1 fails. Without `FOR UPDATE` in `OrdersService.lock()`, P2, P3 and P4 fail. P5 passed in both cases: it checks the result, but does not prove that the lock is needed.
+- When Nest is updated, update `express` to the version that Nest uses.
+- For B3 (5.6): the answers of the webhook have the type `WebhookResponse`.
+- For B4 (5.8): two sentences are outdated since B2: "Until payments are built …" in the status of the README, and "the webhook of Section 5 will call it" in `docs/walkthrough.md`.
+- For Section 8: `WebhookService` ignores the change that `acceptPaid()` returns. Return it from the transaction, and publish it after the commit.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-05/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief or a decision of §26.
 

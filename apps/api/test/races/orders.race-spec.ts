@@ -185,7 +185,7 @@ it('R6: DELIVERED against a cancellation by an admin has one winner', async () =
 
 it('R7: a payment against the timeout of an unpaid order has one winner', async () => {
   const orderStatus = testApp.app.get(OrderStatusService);
-  // As the webhook of Section 5 will do it.
+  // As the payment webhook does it.
   const pay = (id: string) =>
     inTransaction(database, async (tx) => {
       const locked = await testApp.app.get(OrdersService).lock(tx, id);

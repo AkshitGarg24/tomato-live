@@ -13,6 +13,8 @@ const PUBLIC_ROUTES = [
   'POST /api/auth/login',
   'POST /api/auth/register',
   'POST /api/eval/actors',
+  // Protected by its signature.
+  'POST /api/payments/webhook',
 ];
 
 // Routes that refuse a role only for some bodies, each with a body that some roles may not send.

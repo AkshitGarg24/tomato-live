@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 5 — Payments 🟨 in progress (Track B, high risk), plan approved: `docs/sections/05-payments.md` (8 tasks, 4 batches). B1 is done. Next: `/clear`, then prompt P6 for B2. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
+- **Current section:** 5 — Payments 🟨 in progress (Track B, high risk), plan approved: `docs/sections/05-payments.md` (8 tasks, 4 batches). B1 and B2 are done. Next: `/clear`, then prompt P6 for B3. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -144,6 +144,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 5 batch B2 done (tasks 5.3–5.5: the complete payment webhook, races P1 to P5, first contract test). Review: one minor finding about the notes, resolved; no code change. Report: `docs/reviews/section-05/B2-code-review.md`.
+  - **Stopped at:** B2 closed, not committed; the owner commits it. 677 API unit tests, 427 integration, race and contract tests, 25 script tests and 8 image checks pass. The built app was also tried by hand on the local database.
+  - **Next:** commit B2 (it can be pushed; this deploys the webhook, and live orders can then be paid). Then `/clear` and P6 for B3 (tasks 5.6–5.7: mock provider, signing script).
+  - **Remember later:** see the B2 notes in the section file (B3, B4, Section 8).
+  - **To check by hand:** in `/docs`, the new endpoint.
+  - **Open questions:** none.
 - 2026-12-26: Section 5 batch B1 done (tasks 5.1–5.2: signature check, reading the event). Review: three minor findings, two fixed, one noted for B3. Report: `docs/reviews/section-05/B1-code-review.md`.
   - **Stopped at:** B1 closed, not committed; the owner commits it. 677 API unit tests, 363 integration and race tests and 25 script tests pass.
   - **Next:** commit B1 (it can be pushed; nothing changes for clients). Then `/clear` and P6 for B2 (tasks 5.3–5.5: the complete webhook, high risk).

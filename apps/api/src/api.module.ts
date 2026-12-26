@@ -5,6 +5,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { EvalModule } from './modules/eval/eval.module';
 import { OrdersModule } from './modules/orders/orders.module';
+import { PaymentsModule } from './modules/payments/payments.module';
 import { RestaurantsModule } from './modules/restaurants/restaurants.module';
 
 /** Everything that answers HTTP requests. Runs in the roles "api" and "all". */
@@ -16,6 +17,7 @@ import { RestaurantsModule } from './modules/restaurants/restaurants.module';
     HealthModule,
     MetricsModule,
     OrdersModule,
+    PaymentsModule,
     RestaurantsModule,
   ],
 })
