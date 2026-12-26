@@ -457,7 +457,7 @@ There are no open questions in part 5.
 ## Batches
 
 - [x] **B1** — 6.1, 6.2: the complete ping. The metrics count what the ping stores.
-- [ ] **B2** — 6.3: the search. Separate because it can fail independently, and before B3 because race L1 uses it.
+- [x] **B2** — 6.3: the search. Separate because it can fail independently, and before B3 because race L1 uses it.
 - [ ] **B3** — 6.4, 6.5: BullMQ and its first job. Without a job, the setup could not be tested.
 - [ ] **B4** — 6.6: delivery. Separate because it can fail for reasons outside the code.
 
@@ -496,6 +496,17 @@ An ADR is not required: the section is not high risk, and "Redis GEO (vs PostGIS
 - For B2 and B3: use a new database number for every test file that makes riders old, and add it to the comment in `test-redis.ts`. Wait for a reconnect with `redis.once('ready')`, not with `once()` from `node:events`, which also fails on the errors of each attempt.
 - For B3: `offlineLimit()` is the one definition of offline; a last-seen time up to and including the limit is offline. `OPS_CHANNEL` exists in `redis/channels.ts`. Correct the comment of `createActors()` in `eval.service.ts`, which says that riders can stay online forever.
 - Until B3 is live, `riders_overdue` is above 0, because nothing removes silent riders yet.
+
+**B2 (2026-12-26)** — report: `docs/reviews/section-06/B2-code-review.md`
+
+- 6.3 done: `findNearby()` in `location.service.ts` returns the online riders around a place, nearest first, and `isComplete`. Tests: `nearby-riders.int-spec.ts` (Redis database number 4).
+- Review: no findings.
+- Additions to this file, approved by the owner with the batch plan (2026-12-26):
+  - The limit of ±85.05 for the place is a constant of its own, `MAX_SEARCH_LAT`. `MAX_GEO_LAT` (85) is the limit for stored riders.
+  - "Redis is not reachable" is tested with a closed connection, because B1 already tests outages of the shared connection.
+  - Three more test cases: a rider without a last-seen time, a place at latitude ±85.05, a wrong type in `geo:riders`.
+- Proof that the tests find mistakes, then undone: without the check of the last-seen time, three tests fail; with `isComplete` calculated after silent riders are dropped, one test fails.
+- For B3: race L1 can use `findNearby()`. The next free Redis database number is 5.
 
 **For later sections**
 

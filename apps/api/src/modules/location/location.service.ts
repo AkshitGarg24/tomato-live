@@ -23,6 +23,16 @@ export interface StoredPing {
   wasOffline: boolean;
 }
 
+export interface NearbyRiders {
+  /** Only online riders, nearest first. The distance is a straight line, in whole metres. */
+  riders: { id: string; distanceM: number }[];
+  /** False when there may be more riders within the radius. A larger count finds them. */
+  isComplete: boolean;
+}
+
+// Redis answers with an error when a search starts further north or south (85.0511).
+const MAX_SEARCH_LAT = 85.05;
+
 // Master plan §8.3.
 const POSITIONS = 'geo:riders';
 const LAST_SEEN = 'riders:last_seen';
@@ -102,6 +112,40 @@ export class LocationService {
     const at = new Date(now);
     await this.publish(riderId, orderIds, ping, at);
     return { at, wasOffline: !isOnline(lastSeen, this.offlineLimit(now)) };
+  }
+
+  /**
+   * Looks at the `count` riders who are nearest to the place, and returns those who are online.
+   * Throws when Redis fails, so that an outage never looks like "no riders".
+   */
+  async findNearby(place: Position, radiusM: number, count: number): Promise<NearbyRiders> {
+    if (Math.abs(place.lat) > MAX_SEARCH_LAT) return { riders: [], isComplete: true };
+
+    const found = (await this.redis.geosearch(
+      POSITIONS,
+      'FROMLONLAT',
+      place.lng,
+      place.lat,
+      'BYRADIUS',
+      radiusM,
+      'm',
+      'ASC',
+      'COUNT',
+      count,
+      'WITHDIST',
+    )) as [id: string, distance: string][];
+    if (found.length === 0) return { riders: [], isComplete: true };
+
+    // The offline sweeper can be late, so a position alone does not mean that the rider is online.
+    const ids = found.map(([id]) => id);
+    const lastSeen = await this.redis.zmscore(LAST_SEEN, ids);
+    const limit = this.offlineLimit(Date.now());
+    return {
+      riders: found
+        .filter((_, index) => isOnline(lastSeen[index]!, limit))
+        .map(([id, distance]) => ({ id, distanceM: Math.round(Number(distance)) })),
+      isComplete: found.length < count,
+    };
   }
 
   /** The number of riders whose last ping is recent enough, whether the sweeper runs or not. */

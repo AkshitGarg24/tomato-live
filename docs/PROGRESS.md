@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 6 — Rider locations 🟨 in progress (Track B, `docs/sections/06-locations.md`). B1 is done. Next: `/clear`, then prompt P6 for batch B2 (task 6.3). Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
+- **Current section:** 6 — Rider locations 🟨 in progress (Track B, `docs/sections/06-locations.md`). B1 and B2 are done. Next: `/clear`, then prompt P6 for batch B3 (tasks 6.4–6.5). Sections 1 to 5 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -147,6 +147,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 6 batch B2 done (task 6.3: search for the nearest online riders). Review: no findings. Report: `docs/reviews/section-06/B2-code-review.md`.
+  - **Stopped at:** B2 closed, not committed; the owner commits it. 725 API unit tests, 479 integration, race and contract tests and 35 script tests pass.
+  - **Next:** commit B2 (it can be pushed; nothing changes for clients, because nothing calls the search before Section 7). Then `/clear` and P6 for B3 (tasks 6.4–6.5: BullMQ setup, offline sweeper).
+  - **Remember later:** see the B1 and B2 notes in the section file (B3, Section 7).
+  - **Open questions:** none.
 - 2026-12-26: Section 6 batch B1 done (tasks 6.1–6.2: the complete ping with its metrics). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-06/B1-code-review.md`.
   - **Stopped at:** B1 closed, not committed; the owner commits it. 725 API unit tests, 466 integration, race and contract tests and 35 script tests pass. The built app was also tried by hand on the local stores.
   - **Next:** commit B1 (it can be pushed; this deploys the ping). Then `/clear` and P6 for B2 (task 6.3: search for the nearest online riders).
