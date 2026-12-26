@@ -11,6 +11,9 @@ let server;
 let url;
 let responses;
 let users;
+// The order flow of the fake server: its orders, and what a test can break.
+let orders;
+let orderBug;
 
 beforeEach(async () => {
   // Each token with the user that it belongs to.
@@ -37,10 +40,11 @@ beforeEach(async () => {
     },
     unknown: { status: 404, body: { error: notFoundError() } },
   };
-  server = createServer((req, res) => {
-    const { status, body } =
-      req.url === '/api/auth/me' ? me(req) : (responses[req.url] ?? responses.unknown);
-    res.writeHead(status, { 'X-Request-Id': REQUEST_ID });
+  orders = [];
+  orderBug = {};
+  server = createServer(async (req, res) => {
+    const { status, body, headers } = await answer(req);
+    res.writeHead(status, { 'X-Request-Id': REQUEST_ID, ...headers });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -53,8 +57,62 @@ function stopServer() {
   return new Promise((resolve) => server.close(resolve));
 }
 
+function answer(req) {
+  if (req.url === '/api/auth/me') return me(req);
+  if (req.url === '/api/restaurants/restaurant-id/menu') {
+    return { status: 200, body: { items: [{ id: 'item-id', price: 99 }] } };
+  }
+  if (req.url.startsWith('/api/orders')) return orderFlow(req);
+  return responses[req.url] ?? responses.unknown;
+}
+
+const userOf = (req) => users[req.headers.authorization?.replace('Bearer ', '')];
+
+/** Creates, reads and changes orders like the real server, unless a test sets `orderBug`. */
+async function orderFlow(req) {
+  const role = userOf(req)?.role;
+  if (req.url === '/api/orders') {
+    assert.equal(role, 'customer');
+    const key = req.headers['idempotency-key'];
+    assert.ok(key);
+    const { items } = await readJson(req);
+    const known = orders.find((order) => order.key === key);
+    if (known && !orderBug.ignoresKey) {
+      const headers = orderBug.hidesReplay ? {} : { 'Idempotent-Replayed': 'true' };
+      return { status: 201, body: known, headers };
+    }
+    const subtotal = items[0].quantity * (orderBug.price ?? 99);
+    const order = {
+      id: `order-${orders.length + 1}`,
+      status: 'PLACED',
+      total: subtotal + 28,
+      pricing: { subtotal },
+      key,
+    };
+    orders.push(order);
+    return { status: 201, body: order };
+  }
+
+  const order = orders.find(({ id }) => id === req.url.split('/')[3]);
+  if (req.method === 'GET') return { status: 200, body: { ...order, ...orderBug.read } };
+  const { status } = await readJson(req);
+  if (status === 'ACCEPTED') {
+    assert.equal(role, 'restaurant');
+    return orderBug.accept ?? { status: 409, body: { error: { code: 'PAYMENT_REQUIRED' } } };
+  }
+  assert.equal(role, 'customer');
+  if (!orderBug.staysPlaced) Object.assign(order, { status, cancelled_by: role });
+  return { status: 200, body: order };
+}
+
+async function readJson(req) {
+  let text = '';
+  for await (const chunk of req) text += chunk;
+  return JSON.parse(text);
+}
+
 function me(req) {
-  const user = users[req.headers.authorization?.replace('Bearer ', '')];
+  const user = userOf(req);
   return user
     ? { status: 200, body: { user } }
     : { status: 401, body: { error: { code: 'UNAUTHENTICATED' } } };
@@ -87,9 +145,14 @@ function smoke(...args) {
 
 test('passes for a healthy deployment, also with a final slash in the URL', async () => {
   for (const argument of [url, `${url}/`]) {
+    orders = [];
     const result = await smoke(argument);
     assert.equal(result.status, 0, result.output);
-    assert.equal(result.ok, 6);
+    assert.equal(result.ok, 7);
+    assert.deepEqual(
+      orders.map(({ status }) => status),
+      ['CANCELLED'],
+    );
   }
 });
 
@@ -99,7 +162,7 @@ test('fails when a store is down, and still runs the other checks', async () => 
   assert.equal(result.status, 1);
   assert.match(result.output, /FAILED {2}\/health\/ready/);
   assert.match(result.output, /got 503: .*SERVICE_UNAVAILABLE/);
-  assert.equal(result.ok, 5);
+  assert.equal(result.ok, 6);
 });
 
 test('fails when an unknown route does not return JSON', async () => {
@@ -128,6 +191,7 @@ test('fails when the eval hook is off, and still runs the other checks', async (
   const result = await smoke(url);
   assert.equal(result.status, 1);
   assert.match(result.output, /got 404: .*EVAL_DISABLED/);
+  assert.match(result.output, /No actors to order with/);
   assert.equal(result.ok, 5);
 });
 
@@ -168,19 +232,46 @@ test('fails when a token belongs to another user or role', async () => {
   }
 });
 
+test('fails when a part of the order flow is wrong, and names the part', async () => {
+  const error = { code: 'INVALID_TRANSITION' };
+  for (const [bug, problem] of [
+    [{ price: 98 }, /Create an order: the subtotal does not match the menu/],
+    [{ ignoresKey: true }, /Repeat with the same key: a second order was created/],
+    [{ hidesReplay: true }, /Repeat with the same key: wrong Idempotent-Replayed header/],
+    [{ read: { id: 'another-id' } }, /Read the order: .*another-id/s],
+    [{ read: { status: 'ACCEPTED' } }, /Read the order: .*ACCEPTED/s],
+    [{ accept: { status: 200, body: {} } }, /Accept without a payment: .*got 200/],
+    [{ accept: { status: 409, body: { error } } }, /Accept without a payment: .*INVALID_TRANS/s],
+    [{ staysPlaced: true }, /Cancel the order: wrong status/],
+  ]) {
+    orders = [];
+    orderBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+    assert.equal(result.ok, 6);
+  }
+});
+
 test('never prints a token', async () => {
-  responses['/api/eval/actors'].status = 200;
-  const result = await smoke(url);
-  assert.equal(result.status, 1);
-  assert.match(result.output, /got 200: .*\[token\]/);
-  assert.doesNotMatch(result.output, /eyJ/);
+  const actors = responses['/api/eval/actors'];
+  actors.status = 200;
+  const evalHook = await smoke(url);
+  actors.status = 201;
+  orderBug.accept = { status: 200, body: { token: 'eyJ.owner' } };
+  const orderCheck = await smoke(url);
+  for (const { status, output } of [evalHook, orderCheck]) {
+    assert.equal(status, 1);
+    assert.match(output, /got 200: .*\[token\]/);
+    assert.doesNotMatch(output, /eyJ/);
+  }
 });
 
 test('fails with the reason when nothing answers', async () => {
   await stopServer();
   const result = await smoke(url);
   assert.equal(result.status, 1);
-  assert.equal(result.failed, 6);
+  assert.equal(result.failed, 7);
   assert.match(result.output, /No answer: ECONNREFUSED/);
 });
 

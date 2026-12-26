@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** high
 **Master plan sections:** §9, §10.5–10.6, §11.3–11.5 (plus §4.3 permissions, §5.5 module rules, §11.2 for the order list of a restaurant, §12.4 for the lock order, §14.3 for the promised delivery time)
-**Status:** in progress
+**Status:** done
 
 ## Goal
 
@@ -472,20 +472,20 @@ There are no open questions in part 5.
 - [x] **B3** — 4.6: idempotency. Separate because it is high risk.
 - [x] **B4** — 4.7, 4.8: status changes. The endpoint is the only user of the table.
 - [x] **B5** — 4.9: transitions of the system. Separate because Sections 5 and 7 build on them, and they have their own race.
-- [ ] **B6** — 4.10: delivery. Separate because it can fail for reasons outside the code.
+- [x] **B6** — 4.10: delivery. Separate because it can fail for reasons outside the code.
 
 **Do not push B2 to `main` before B3 is finished.** A push deploys, and the live server would ignore the `Idempotency-Key` without a warning. All other batches can be pushed when they are closed.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
-- [ ] Coverage of `src/modules/orders/` at least 85 %
-- [ ] Code review report saved in `docs/reviews/section-04/` and resolved for every batch
-- [ ] Deployed; live check passed
-- [ ] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
-- [ ] ADR `docs/adr/0001-order-state-in-postgres.md` and walkthrough notes written
+- [x] All batch tests green, full suite green; race tests pass 50 times each
+- [x] Coverage of `src/modules/orders/` at least 85 %
+- [x] Code review report saved in `docs/reviews/section-04/` and resolved for every batch
+- [x] Deployed; live check passed
+- [x] Drift check run and resolved
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
+- [x] ADR `docs/adr/0001-order-state-in-postgres.md` and walkthrough notes written
 
 ## Notes and review findings
 
@@ -569,3 +569,17 @@ There are no open questions in part 5.
 - Code review: no findings.
 - For Section 5: `acceptPaid` throws for an order that is not PLACED and unpaid, so handle the other cases of §15.4 first. Use the returned change only after the commit.
 - For Section 7: find the candidates and schedule `cancelUnpaid`. One order that fails, for example because its lock is not free within 5 s, must not stop the others. Pass the `StatusChange` out of the transaction in `change()`.
+
+**B6 (2026-12-26)**
+- ✅ 4.10 Smoke check for orders, "Try the API" with an order in the README, deployment guide, ADR 0001, walkthrough notes. Tests: `smoke.test.mjs`; each part of the order flow is broken once, and the check must name it.
+- Decisions (owner, 2026-12-26): the ADR and walkthrough notes are written in this batch instead of after the drift check, so that both reviewers read them; §25.3 of the master plan names the order flow.
+- Addition: the smoke check also reads the menu and checks the subtotal.
+- Live: smoke check 7 of 7 on the version with B4 and B5. The README commands were run as written on the local app.
+- Coverage of `src/modules/orders/`: 97.5 % of statements, 86.4 % of branches, from the integration and race tests alone.
+- Review finding 1 (walkthrough: PLACED requested again, cancelling too late): accepted, text corrected.
+- Review finding 2 (walkthrough: not every rule is in the transition table): accepted, text corrected.
+- For Section 5: extend the smoke check with the webhook, and remove the sentence in the README that an order can only be cancelled.
+
+**Section closed (2026-12-26)**
+- Drift check (`docs/reviews/section-04/drift.md`): no mismatch with the brief. All 9 items accepted and fixed. No endpoint behaves differently: only documents and the descriptions and examples in `/docs` changed.
+- Live: smoke check 7 of 7 on the version with B1 to B5. The new texts in `/docs` become visible with the next push; run the smoke check again after it.

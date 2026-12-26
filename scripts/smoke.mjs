@@ -1,5 +1,5 @@
 // Checks a running deployment from the outside, after every deploy. Each run leaves three test users
-// (a rider, a restaurant owner and a customer) in its database.
+// (a rider, a restaurant owner and a customer) and one cancelled order in its database.
 // Usage: npm run smoke -- https://<live URL>
 import assert from 'node:assert/strict';
 
@@ -20,7 +20,7 @@ function parseBaseUrl(text) {
 }
 
 /** Sends a GET request, or a POST request if there is a body to send. */
-async function send(path, expectedStatus, { json, token } = {}) {
+async function send(path, expectedStatus, { json, token, idempotencyKey } = {}) {
   let response;
   try {
     response = await fetch(baseUrl + path, {
@@ -28,6 +28,7 @@ async function send(path, expectedStatus, { json, token } = {}) {
       headers: {
         ...(json && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
+        ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
       },
       body: json && JSON.stringify(json),
       // A redirect would mean that something else answers at this address.
@@ -61,6 +62,15 @@ async function sendForJson(path, expectedStatus, options) {
   }
 }
 
+/** Runs one part of a check. Its name is added to the error if it fails. */
+async function step(name, run) {
+  try {
+    return await run();
+  } catch (error) {
+    throw new Error(`${name}: ${error.message}`, { cause: error });
+  }
+}
+
 /** Checks that the token belongs to this actor. A restaurant's token belongs to its owner. */
 async function checkToken(role, { id, token }) {
   assert.ok(id, 'the actor has no id');
@@ -69,6 +79,9 @@ async function checkToken(role, { id, token }) {
   assert.equal(user?.role, role, 'wrong role');
   assert.equal(role === 'restaurant' ? user.restaurant_id : user.id, id, 'wrong id');
 }
+
+// One rider, restaurant and customer with working tokens, once the check of the eval hook has passed.
+let actors;
 
 const checks = {
   '/health/live: the process is running': async () => {
@@ -118,12 +131,73 @@ const checks = {
       ['customers', 'customer'],
     ]) {
       assert.equal(json?.[list]?.length, 1, `The response does not contain one of "${list}"`);
-      try {
-        await checkToken(role, json[list][0]);
-      } catch (error) {
-        throw new Error(`Token of the ${role}: ${error.message}`, { cause: error });
-      }
+      await step(`Token of the ${role}`, () => checkToken(role, json[list][0]));
     }
+    actors = { restaurant: json.restaurants[0], customer: json.customers[0] };
+  },
+
+  '/api/orders: creates, repeats, reads and cancels an order': async () => {
+    assert.ok(actors, 'No actors to order with, because the check of the eval hook failed');
+    const { restaurant, customer } = actors;
+    const { token } = customer;
+
+    const item = await step('Read the menu', async () => {
+      const { json } = await sendForJson(`/api/restaurants/${restaurant.id}/menu`, 200, { token });
+      assert.ok(json?.items?.length > 0, 'the menu is empty');
+      return json.items[0];
+    });
+
+    const newOrder = {
+      token,
+      // Always the same: the customer is new in every run, and each customer has their own keys.
+      idempotencyKey: 'smoke-1',
+      json: {
+        restaurant_id: restaurant.id,
+        items: [{ menu_item_id: item.id, quantity: 2 }],
+        delivery: TEST_PLACE,
+      },
+    };
+    const order = await step('Create an order', async () => {
+      const { json } = await sendForJson('/api/orders', 201, newOrder);
+      assert.ok(json?.id, 'the order has no id');
+      assert.equal(json.status, 'PLACED', 'wrong status');
+      assert.ok(typeof json.total === 'number' && json.total > 0, 'wrong total');
+      assert.equal(json.pricing?.subtotal, 2 * item.price, 'the subtotal does not match the menu');
+      return json;
+    });
+    const path = `/api/orders/${order.id}`;
+
+    await step('Repeat with the same key', async () => {
+      const { headers, json } = await sendForJson('/api/orders', 201, newOrder);
+      assert.equal(json?.id, order.id, 'a second order was created');
+      assert.equal(headers.get('Idempotent-Replayed'), 'true', 'wrong Idempotent-Replayed header');
+    });
+
+    await step('Read the order', async () => {
+      const { json } = await sendForJson(path, 200, { token });
+      const { id, status, total } = json ?? {};
+      assert.deepEqual(
+        { id, status, total },
+        { id: order.id, status: 'PLACED', total: order.total },
+      );
+    });
+
+    await step('Accept without a payment', async () => {
+      const { json } = await sendForJson(`${path}/status`, 409, {
+        token: restaurant.token,
+        json: { status: 'ACCEPTED' },
+      });
+      assert.equal(json?.error?.code, 'PAYMENT_REQUIRED');
+    });
+
+    await step('Cancel the order', async () => {
+      const { json } = await sendForJson(`${path}/status`, 200, {
+        token,
+        json: { status: 'CANCELLED' },
+      });
+      assert.equal(json?.status, 'CANCELLED', 'wrong status');
+      assert.equal(json.cancelled_by, 'customer', 'wrong cancelled_by');
+    });
   },
 };
 

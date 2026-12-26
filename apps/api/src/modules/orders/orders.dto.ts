@@ -72,10 +72,10 @@ export class PricingDto {
   @ApiProperty({ example: 398 })
   subtotal!: number;
 
-  @ApiProperty({ example: 40 })
+  @ApiProperty({ example: 28 })
   delivery_fee!: number;
 
-  @ApiProperty({ example: 438 })
+  @ApiProperty({ example: 426 })
   total!: number;
 }
 
@@ -136,7 +136,7 @@ export class OrderDto {
   @ApiProperty({ enum: ORDER_STATUSES })
   status!: OrderStatus;
 
-  @ApiProperty({ example: 438, description: 'In rupees.' })
+  @ApiProperty({ example: 426, description: 'In rupees.' })
   total!: number;
 
   @ApiProperty({ example: 'INR' })
@@ -175,7 +175,8 @@ export class OrderDto {
   @ApiProperty({
     type: EtaDto,
     nullable: true,
-    description: 'When the order will probably arrive. Null once a rider is assigned.',
+    description:
+      'When the order will probably arrive. Null once a rider is assigned, and for a cancelled order.',
   })
   eta!: EtaDto | null;
 

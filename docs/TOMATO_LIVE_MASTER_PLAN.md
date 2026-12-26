@@ -443,7 +443,7 @@ tomato-live/
 │   │   │   ├── modules/
 │   │   │   │   ├── auth/  restaurants/  orders/  payments/  location/  riders/
 │   │   │   │   ├── dispatch/        # dispatch.service, processors/, sweepers/
-│   │   │   │   ├── tracking/        # sse controller, eta.service
+│   │   │   │   ├── tracking/        # sse controller, eta.ts
 │   │   │   │   ├── support/         # ai.service, tools/, delay-classifier.ts
 │   │   │   │   ├── admin/  eval/
 │   │   │   └── health/
@@ -871,7 +871,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 {
   "id": "0f9c…",
   "status": "READY",
-  "total": 438.00,
+  "total": 426.00,
   "currency": "INR",
   "payment_status": "SUCCEEDED",
   "dispatch_status": "OFFERED",
@@ -879,11 +879,11 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
   "restaurant_id": "…",
   "rider_id": null,
   "items": [ { "menu_item_id": "…", "name": "Paneer Tikka", "quantity": 2, "unit_price": 199.00 } ],
-  "pricing": { "subtotal": 398.00, "delivery_fee": 40.00, "total": 438.00 },
+  "pricing": { "subtotal": 398.00, "delivery_fee": 28.00, "total": 426.00 },
   "pickup":  { "lat": 28.6139, "lng": 77.2090 },
   "dropoff": { "lat": 28.6200, "lng": 77.2150, "address": null },
   "notes": null,
-  "eta": { "eta_at": "2026-12-21T08:58:00Z", "eta_seconds": 1140, "stage": "BEFORE_ASSIGNMENT" },
+  "eta": { "eta_at": "2026-12-21T08:58:00Z", "eta_seconds": 630, "stage": "BEFORE_ASSIGNMENT" },
   "promised_delivery_at": "2026-12-21T09:00:00Z",
   "is_late": false,
   "delay_reason": null,
@@ -961,6 +961,7 @@ The brief does not define the body, so a canonical shape is defined and common v
 | No `items`, but a top-level `total` (or `amount`) | One line item "Order total" at that amount; delivery fee 0, so `total` equals what was sent 🟡 D17 |
 | `items` without any `menu_item_id`, at least one of them without a price, and a top-level `total` (or `amount`) | Same as no `items`: one line "Order total" (D17) |
 | `dropoff`, `delivery_location`, `delivery_lat`+`delivery_lng`, or `lat`+`lng` | Mapped to the delivery location |
+| A location as text, such as `"dropoff": "12 Main St"` | An address without coordinates |
 | No delivery location, or only an address | Customer's `default_lat/lng` (eval customers always have one); otherwise `400`. The address is kept |
 | A location that is neither an object nor text, such as `"delivery": 5` | `400` |
 | Several addresses | The first one, in the order `delivery`, `dropoff`, `delivery_location`. A second location with coordinates is another place, so its address is not used |
@@ -970,7 +971,7 @@ The brief does not define the body, so a canonical shape is defined and common v
 
 **Limits** (outside → `400`): 1–50 lines, quantity 1–100, price or client `total` ₹0.01–₹100,000 with at most 2 decimals, subtotal at most ₹10,00,000, item name 100, `address` 300 and `notes` 500 characters.
 
-**Responses:** `201` Order JSON (`status: PLACED`, `payment_status: PENDING`). Errors: `400`, `401`, `403`, `404` (restaurant), `422`.
+**Responses:** `201` Order JSON (`status: PLACED`, `payment_status: PENDING`). Errors: `400`, `401`, `403`, `404` (restaurant), `422`, `503`.
 
 Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (admin: all), newest first. `status` is one order status, in upper or lower case; anything else → `400`.
 
@@ -978,7 +979,7 @@ Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (a
 
 **Body:** `{ "status": "READY", "reason": "optional, for CANCELLED" }`. Also accepted: `{ "to": "READY" }` and lowercase values. If both are sent, `status` wins; `to` is used only when `status` is missing or `null`. `reason` has at most 200 characters.
 
-**Responses:** `200` Order JSON. Errors: `400` (unknown status value), `403`, `404`, `409 INVALID_TRANSITION / PAYMENT_REQUIRED / RIDER_NOT_ASSIGNED / CANCELLATION_NOT_ALLOWED`.
+**Responses:** `200` Order JSON. Errors: `400` (unknown status value), `401`, `403`, `404`, `409 INVALID_TRANSITION / PAYMENT_REQUIRED / RIDER_NOT_ASSIGNED / CANCELLATION_NOT_ALLOWED`, `503`.
 
 ### 11.5 `GET /api/orders/:id` [fixed]
 
@@ -1781,7 +1782,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs, then exits.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, and that the eval hook creates actors whose tokens work. Later sections add the business flow: order → webhook → dispatch → accept → audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), cancel it. Later sections add the rest of the business flow: webhook → dispatch → accept → audit.
 
 ### 25.4 Local
 

@@ -58,6 +58,11 @@ export class OrdersController {
     },
   })
   @ApiInvalidInput('items[0].quantity', 'must not be less than 1')
+  @ApiErrorResponse(
+    'UNAUTHENTICATED',
+    'The token is missing, invalid or expired, or its user no longer exists.',
+    { message: 'A valid access token is required.' },
+  )
   @ApiErrorResponse('NOT_FOUND', 'The restaurant does not exist.', {
     message: 'Restaurant not found.',
   })
@@ -115,7 +120,8 @@ export class OrdersController {
     description:
       'READY: restaurant. PICKED_UP, DELIVERED: assigned rider. CANCELLED: customer and restaurant ' +
       'until the order is READY. An admin may do all of these, and cancel until the order is ' +
-      'DELIVERED. ACCEPTED is set by the payment. Requesting the current status changes nothing.',
+      'DELIVERED. ACCEPTED is set by the payment. Requesting the current status changes nothing, ' +
+      'except PLACED, which nobody can request.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: OrderDto })

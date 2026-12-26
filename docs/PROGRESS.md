@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 4 — Orders & state machine 🟨 in progress (Track B, high risk): `docs/sections/04-orders.md`, 10 tasks, 6 batches. B1 to B5 are done. Next: `/clear`, then prompt P6 for batch B6. Sections 1, 2 and 3 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`)
+- **Current section:** 5 — Payments ⬜ not started (Track B, high risk). Next: push, run the smoke check, `/clear`, then prompt P2 for Section 5. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -16,7 +16,7 @@
 | 1 | Foundations: structure, NestJS, Postgres + Redis, error format, logging, `/docs`, health, Docker, CI, **first deploy** | 5, 6, 7, 10.1–10.2, 23–25 | ✅ |
 | 2 | Database schema: tables, constraints, indexes, migrations | 8 | ✅ |
 | 3 | Auth & roles, restaurants & menu, `POST /api/eval/actors` | 4, 11.1–11.2, 11.11, 17.1–17.2 | ✅ |
-| 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | 🟨 |
+| 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ✅ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10 | ⬜ |
 | 6 | Rider locations: Redis GEO, last-seen, offline sweeper | 13, 11.7 | ⬜ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ⬜ |
@@ -48,6 +48,8 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Master plan matched to Section 4** after the drift check (`docs/reviews/section-04/drift.md`): §7 (`eta.ts`), §10.5 (delivery fee, total and ETA of the sample order), §11.3 (location as text, 503), §11.4 (401, 503). No design decision changed.
+- **2026-12-26 — Section 4, batch B6**, approved by the owner: §25.3 (the smoke check also creates, repeats, reads and cancels an order). No decision of §26 changed.
 - **2026-12-26 — Paths in review reports**, requested by the owner: absolute paths of the laptop, which contained its username, are now paths inside the repository. Nothing else in the reports changed. `docs/WORKFLOW.md` §5 has the exception to "verbatim".
 - **2026-12-26 — Section 4, batch B4**, approved by the owner: §11.4 (`status` wins over `to`). No decision of §26 changed.
 - **2026-12-26 — Section 4, batch B3**, approved by the owner: §9.5 (spaces, upper and lower case, several headers; 500 when a key disappears twice or has no response), §17.3 (headers that CORS exposes). No decision of §26 changed.
@@ -140,6 +142,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: **Section 4 closed.** Batch B6 done (task 4.10: smoke check for orders, README, deployment guide, ADR 0001, walkthrough notes). Code review: two minor findings, both fixed (`docs/reviews/section-04/B6-code-review.md`). Drift check: no mismatch with the brief, all 9 items fixed (`docs/reviews/section-04/drift.md`).
+  - **Stopped at:** B6 and the drift fixes are not committed; the owner commits them. B1 to B5 are live, and the smoke check passes 7 of 7. 534 API unit tests, 363 integration and race tests and 25 script tests pass. No change in Railway is needed.
+  - **Next:** commit and push, wait for the deploy, run the smoke check again. Then `/clear` and P2 for Section 5 (Payments, Track B, high risk).
+  - **Remember later:** Section 5: the B5 and B6 notes in the section file, and the payment webhook in the public list of `public-routes.spec.ts`. Section 7: the B3 to B5 notes, and load `OrdersModule` in the worker.
+  - **Open questions:** none.
 - 2026-12-26: Section 4 batch B5 done (task 4.9: `acceptPaid`, `cancelUnpaid`, race R7). Review: no findings. Report: `docs/reviews/section-04/B5-code-review.md`.
   - **Stopped at:** B5 closed and committed, not pushed. 534 API unit tests, 363 integration and race tests and 24 script tests pass.
   - **Next:** B5 can be pushed; nothing changes for clients. Then `/clear` and P6 for B6 (task 4.10: smoke check, README, live checks, ADR, walkthrough notes).

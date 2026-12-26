@@ -41,7 +41,7 @@ All tables of master plan §8.2 exist, locally and on Railway, created by commit
 | New index | Used by |
 |---|---|
 | `offers (order_id, rider_id)` | Cool-down check, audit |
-| `order_items (order_id)`, `payments (order_id)` | Reading one order |
+| `order_items (order_id)`, `payments (order_id)` | Reading one order. Section 4 replaced the first one with UNIQUE `(order_id, position)` |
 | `menu_items (restaurant_id)` | Menu |
 | `idempotency_keys (created_at)` | Hourly cleanup |
 | `orders (id) WHERE payment_status = 'REFUND_PENDING'` | Refund sweeper |

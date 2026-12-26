@@ -294,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print six lines that start with `ok`. Each run leaves a rider, a restaurant and a customer in the live database, at latitude 0 and longitude 0. Then check by hand:
+It must print seven lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and one cancelled order in the live database, at latitude 0 and longitude 0. Then check by hand:
 
 | Check | Where |
 |---|---|

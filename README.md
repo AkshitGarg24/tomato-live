@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, and the test hook that creates actors are done. Orders, payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, and orders with their status changes are done. Until payments are built, an order can only be created and cancelled, because only a payment accepts it. Payments, dispatch and tracking follow; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -44,6 +44,37 @@ curl -X POST http://localhost:3000/api/eval/actors \
 
 It creates a rider, a restaurant with a menu, and a customer, each with an `id` and a `token`. Send a token as `Authorization: Bearer <token>`. In `/docs`, click **Authorize** and paste the token without `Bearer`; `GET /api/auth/me` then shows whose token it is.
 
+To order something, copy the `id` of the restaurant and the `token` of the customer from that response, and read the menu:
+
+```bash
+RESTAURANT_ID='<id of the restaurant>'
+TOKEN='<token of the customer>'
+curl http://localhost:3000/api/restaurants/$RESTAURANT_ID/menu -H "Authorization: Bearer $TOKEN"
+```
+
+Copy the `id` of an item, and create an order:
+
+```bash
+ITEM_ID='<id of the item>'
+curl -i -X POST http://localhost:3000/api/orders \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: my-first-order' \
+  -d "{\"restaurant_id\": \"$RESTAURANT_ID\", \"items\": [{\"menu_item_id\": \"$ITEM_ID\", \"quantity\": 2}]}"
+```
+
+Without a `delivery` position, the order goes to the default position of the customer. Send the same request again: the response has the same order and the header `Idempotent-Replayed: true`. Then cancel the order:
+
+```bash
+ORDER_ID='<id of the order>'
+curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"status": "CANCELLED"}'
+```
+
+Other ways to get a token:
+
 - **Own account:** `POST /api/auth/register` creates a customer and returns a token.
 - **Admin:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, stop `npm run dev` and run `npm run db:migrate`. Then log in with `POST /api/auth/login`. An admin creates users of any role with `POST /api/admin/users`.
 
@@ -59,7 +90,7 @@ It creates a rider, a restaurant with a menu, and a customer, each with an `id` 
 | `npm run db:generate -- --name <name>`                | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                 |
 | `npm run check:migrations`                            | Checks that no migration is missing                                                                                    |
 | `npm run image:build`, then `npm run check:image`     | Builds the Docker image and checks it                                                                                  |
-| `npm run smoke -- <URL>`                              | Checks a running deployment. Each run leaves three test users in its database                                          |
+| `npm run smoke -- <URL>`                              | Checks a running deployment. Each run leaves three test users and one cancelled order in its database                  |
 
 ## Setup by system
 
@@ -106,6 +137,8 @@ Nothing in the repository depends on this folder.
 
 - [Competition brief](docs/BRIEF.md)
 - [Design](docs/TOMATO_LIVE_MASTER_PLAN.md): architecture, data model, API, dispatch algorithm and decisions
+- [Walkthrough notes](docs/walkthrough.md): answers to likely questions, with links to code and tests
+- Decision records: [order status and idempotency in Postgres](docs/adr/0001-order-state-in-postgres.md)
 - [Deployment](docs/deployment.md)
 - [Roadmap and progress](docs/PROGRESS.md)
 - [How each section is built and reviewed](docs/WORKFLOW.md)

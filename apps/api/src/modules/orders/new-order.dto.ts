@@ -133,7 +133,8 @@ export class NewOrderDto {
   @ApiPropertyOptional({
     description:
       "Without coordinates, the customer's default position is used. Also accepted: " +
-      '"dropoff", "delivery_location", "delivery_lat" and "delivery_lng", "lat" and "lng".',
+      '"dropoff", "delivery_location", "delivery_lat" and "delivery_lng", "lat" and "lng". ' +
+      'A location can also be a text, which is then the address.',
   })
   @IsOptional()
   @IsObject({ message: '$property must be an object with lat and lng' })
