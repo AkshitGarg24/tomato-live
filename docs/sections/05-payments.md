@@ -29,6 +29,13 @@ Part 4, both answered by the owner on 2026-12-26; the master plan is updated:
 - Q: Limits of `amount`? → A: ₹0.01 to ₹21,474,836.47, otherwise 400. D26 covers amounts that differ from the total, not invalid ones.
 - Q: An `order_id` that is not a UUID? → A: `200 ignored` with `ORDER_NOT_FOUND`, as for every unknown order.
 
+Batch B3, all answered by the owner on 2026-12-26:
+
+- Q: Types of Node for `scripts/`? → A: `@types/node` is declared in the root `package.json` too. No new package is installed.
+- Q: Where does the log show why the mock provider got no answer? → A: In a line of its own, `mock_provider.failed`.
+- Q: Is `200 ignored` a success for the script? → A: No. A valid webhook must get `processed`; otherwise a wrong order id would look like a success.
+- Q: How long does the script wait for an answer? → A: 20 s, like the mock provider.
+
 ## Part 1 — Scope
 
 ### Built in this section
@@ -102,7 +109,7 @@ Paths starting with `src/` and `test/` are in `apps/api/`. No migration is neede
 | `src/modules/orders/order-status.service.ts` | `refundLatePayment()`: marks a cancelled, unpaid order as `REFUND_PENDING`, with its event |
 | `src/common/metrics/metrics.module.ts` | Exports `HttpMetrics`, whose registry the new counter joins |
 | `apps/api/package.json` | `express`, in the exact version of Nest |
-| `package.json` | `npm run sign-webhook`; `npm run typecheck` also checks `scripts/` |
+| `package.json` | `npm run sign-webhook`; `npm run typecheck` also checks `scripts/`; `@types/node`, in the version of `apps/api` |
 | `eslint.config.mjs` | Only if the lint of `scripts/*.ts` needs it |
 | `CLAUDE.md` | `npm run sign-webhook` in the list of commands |
 | `scripts/smoke.mjs` | Pays its order: forged, valid and repeated webhook |
@@ -236,17 +243,18 @@ npm run sign-webhook -- <url> --order <id> --amount <rupees> [--forge | --stale 
 
 | Call | Sends | Expects |
 |---|---|---|
-| without an option | A valid webhook with a new event id, `evt_cli_<uuid>` | 200 |
+| without an option | A valid webhook with a new event id, `evt_cli_<uuid>` | 200 `processed`. `ignored` is a failure |
 | `--forge` | Signed with another secret | 400 `INVALID_SIGNATURE` |
 | `--stale` | Signed correctly, `t` is 10 minutes old | 400 `SIGNATURE_EXPIRED` |
-| `--replay` | The same bytes and header twice | 200, then 409 `DUPLICATE_EVENT` |
+| `--replay` | The same bytes and header twice | 200 `processed`, then 409 `DUPLICATE_EVENT` |
 
-It prints every status and body, and exits with 1 if an answer differs from the expected one. The secret comes from the environment variable `WEBHOOK_SECRET`; without it, the script uses the public value of the brief.
+It prints every status and body, and exits with 1 if an answer differs from the expected one. It waits up to 20 s for each answer. The secret comes from the environment variable `WEBHOOK_SECRET`; without it, the script uses the public value of the brief.
 
 ### Log and metric
 
 - **Log of rejections:** `webhook.rejected`, level `warn`, with `reason` and the request id. `reason` is one of `INVALID_SIGNATURE`, `SIGNATURE_EXPIRED`, `VALIDATION_FAILED` and `DUPLICATE_EVENT`. It has `event_id` only for `DUPLICATE_EVENT`. The signature and the body are never logged.
 - **Log of payments without an order:** `webhook.ignored`, level `warn`, with `reason: ORDER_NOT_FOUND`, `event_id`, the first 100 characters of the order id, and the amount. The database keeps only the id of such an event, so this line is the only way to find the money.
+- **Log of the mock provider:** `mock_provider.failed`, level `error`, with the error, when our own webhook does not answer.
 - **Metric:** counter `payment_webhooks_total` with the label `result`: `processed`, `unknown_type`, `unknown_order`, `duplicate_event`, `invalid_signature`, `signature_expired`, `invalid_body`.
 - **When:** once per request, after `inTransaction()` has returned or thrown. A repeated transaction is therefore not counted twice.
 - **413 and 415** come from the raw parser, before our code. They have no line or count of their own. The normal request log shows their path and status; `http_request_duration_seconds` counts them with the route `unmatched`. 500 and 503 are in both, with the normal route.
@@ -466,7 +474,7 @@ There are no open questions in part 5.
 
 - [x] **B1** — 5.1, 5.2: the parts without a database or an endpoint.
 - [x] **B2** — 5.3, 5.4, 5.5: the complete webhook. The high-risk task 5.4 is not separate, because an endpoint that handles only some cases must not go live, and the contract test proves the result before the push.
-- [ ] **B3** — 5.6, 5.7: both ways to send a webhook without a real provider. Both use `sign()`, and both need the finished webhook.
+- [x] **B3** — 5.6, 5.7: both ways to send a webhook without a real provider. Both use `sign()`, and both need the finished webhook.
 - [ ] **B4** — 5.8: delivery. Separate because it can fail for reasons outside the code.
 
 Every batch can be pushed when it is closed.
@@ -509,6 +517,14 @@ Every batch can be pushed when it is closed.
 - For B3 (5.6): the answers of the webhook have the type `WebhookResponse`.
 - For B4 (5.8): two sentences are outdated since B2: "Until payments are built …" in the status of the README, and "the webhook of Section 5 will call it" in `docs/walkthrough.md`.
 - For Section 8: `WebhookService` ignores the change that `acceptPaid()` returns. Return it from the transaction, and publish it after the commit.
+
+**B3 (2026-12-26)** — report: `docs/reviews/section-05/B3-code-review.md`
+
+- 5.6 done: `POST /api/mock-provider/pay` signs an event for the customer's own order and sends it to our own webhook over HTTP. Tests: `mock-provider.int-spec.ts`; `public-routes.spec.ts` covers the new route without a change, because it reads all routes from `/docs-json`.
+- 5.7 done: `npm run sign-webhook` with `--forge`, `--stale` and `--replay`; `npm run typecheck` and the lint also check `scripts/*.ts`. Tests: `sign-webhook.test.mjs`. `eslint.config.mjs` needed no change.
+- Finding 1 (the script hid the reason of a connection error without a code): accepted, fixed with a test.
+- For B4 (5.8): add `npm run sign-webhook` and the mock provider to the README, and the command to `CLAUDE.md`.
+- For Section 10: new scripts in `scripts/*.ts` are type-checked automatically. They must not use syntax such as `enum`; the type check reports it.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-05/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief or a decision of §26.
 

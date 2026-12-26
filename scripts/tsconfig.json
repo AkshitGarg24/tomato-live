@@ -1,0 +1,17 @@
+{
+  // Only a type check: Node runs these files directly and just removes the types.
+  "extends": "../apps/api/tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    // Reports syntax that Node cannot run, such as enum, also in the imported files.
+    "erasableSyntaxOnly": true,
+    "experimentalDecorators": false,
+    "emitDecoratorMetadata": false,
+    "types": ["node"]
+  },
+  "include": ["*.ts"]
+}

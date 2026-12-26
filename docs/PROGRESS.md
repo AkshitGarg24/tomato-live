@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 5 — Payments 🟨 in progress (Track B, high risk), plan approved: `docs/sections/05-payments.md` (8 tasks, 4 batches). B1 and B2 are done. Next: `/clear`, then prompt P6 for B3. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
+- **Current section:** 5 — Payments 🟨 in progress (Track B, high risk), plan approved: `docs/sections/05-payments.md` (8 tasks, 4 batches). B1, B2 and B3 are done. Next: `/clear`, then prompt P6 for B4. Sections 1 to 4 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-26
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-26 — Section 5, batch B3**, approved by the owner: §23 (log line `mock_provider.failed`). No decision of §26 changed.
 - **2026-12-26 — Section 5, batch B1**, approved by the owner: §10.4 (`VALIDATION_FAILED` has no `fields` for broken characters or too many levels in an unknown field of a webhook). No decision of §26 changed.
 - **2026-12-26 — Section 5 design**, approved by the owner part by part. Part 2: §15.2 step 1 (a raw body parser only for the webhook path, instead of Nest's `rawBody` option, which parses the JSON before the signature is checked). Part 3: §15.4 (a payment after the cancellation is in the timeline), §15.5 (fixed event id of the mock provider). Part 4: §11.10 (invalid body, `order_id` that is not a UUID), §15.4 (limits of `amount`; the owner confirmed that D26 covers different amounts, not invalid ones). Comparison with the plan (M1–M10): §5.4 (signature checked before the transaction), §5.5 (row of `payments`), §7 (`scripts/tsconfig.json`), §11.10 (`received` in every 200; 413, 415, 503), §11.14 (answer of the mock provider), §12.4 (event before order), §15.3 (order lock), §15.4 (already refunded orders), §25.3 (payment in the smoke check); `CLAUDE.md`: the webhook time window uses the server clock, as §8 says. Design review (`docs/reviews/section-05/`, 20 findings, all resolved with the owner): §15.4 (limits of `amount` apply to the rounded paise), §23 (log line `webhook.ignored`). No decision of §26 changed.
 - **2026-12-26 — Master plan matched to Section 4** after the drift check (`docs/reviews/section-04/drift.md`): §7 (`eta.ts`), §10.5 (delivery fee, total and ETA of the sample order), §11.3 (location as text, 503), §11.4 (401, 503). No design decision changed.
@@ -144,6 +145,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-26: Section 5 batch B3 done (tasks 5.6–5.7: mock provider, signing script). Review: one minor finding, fixed with a test. Report: `docs/reviews/section-05/B3-code-review.md`.
+  - **Stopped at:** B3 closed, not committed; the owner commits it. 677 API unit tests, 441 integration, race and contract tests and 33 script tests pass. The built app and the script were also tried by hand on the local database.
+  - **Next:** commit B3 (it can be pushed; this deploys the mock provider). Then `/clear` and P6 for B4 (task 5.8: smoke check, README, live checks, ADR, walkthrough notes).
+  - **Remember later:** see the B2 and B3 notes in the section file (B4, Sections 8 and 10).
+  - **To check by hand:** in `/docs`, the new endpoint.
+  - **Open questions:** none.
 - 2026-12-26: Section 5 batch B2 done (tasks 5.3–5.5: the complete payment webhook, races P1 to P5, first contract test). Review: one minor finding about the notes, resolved; no code change. Report: `docs/reviews/section-05/B2-code-review.md`.
   - **Stopped at:** B2 closed, not committed; the owner commits it. 677 API unit tests, 427 integration, race and contract tests, 25 script tests and 8 image checks pass. The built app was also tried by hand on the local database.
   - **Next:** commit B2 (it can be pushed; this deploys the webhook, and live orders can then be paid). Then `/clear` and P6 for B3 (tasks 5.6–5.7: mock provider, signing script).
