@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, rider locations, dispatch, and live tracking with an ETA are done. AI support follows; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, rider locations, dispatch, live tracking with an ETA, and the AI support with the reasons for late orders are done. The simulator with the load test follows; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -154,7 +154,40 @@ curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
   -d '{"status": "CANCELLED"}'
 ```
 
-Other ways to get a token:
+### Ask the AI support
+
+A customer can ask about their order at any time:
+
+```bash
+curl -X POST http://localhost:3000/api/support/ask \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "Where is my order?"}'
+```
+
+Without an `order_id`, the question is about the newest order that has not ended, otherwise about the newest one. A restaurant can ask about its orders, and an admin about every order, but an admin must send the `order_id`.
+
+| Field                    | Meaning                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `answer`                 | One to three sentences in English                                                                         |
+| `status`, `eta`, `delay` | Always from the database, never from the AI model. `delay.reason_code` says why the order is late         |
+| `mode`                   | `llm`: the AI model wrote the answer. `fallback`: our own code did                                        |
+| `fallback_reason`        | `NO_API_KEY`, `LLM_ERROR`, `GUARD_REJECTED` (the answer of the model did not fit the facts) or `NO_ORDER` |
+| `sources`                | The tools whose data the answer uses                                                                      |
+
+It works without any setup: our own code then writes the answers from the same facts. To let Gemini write them, create a key in [Google AI Studio](https://aistudio.google.com), set `GEMINI_API_KEY` in `.env`, and restart `npm run dev`.
+
+**What Google gets:** the question as it was typed, and the facts about the order without ids, addresses, coordinates, notes and names of persons. In the free tier, Google uses this content for its products, and people may read it. So nobody should type personal data into a question. For users in the EU, the UK and Switzerland, Google's terms require the paid tier.
+
+**Limits:** the free tier allows 15 requests per minute and 500 per day for the whole project, and a question needs 2 or 3. Above that, our own answers take over. The check of an answer finds a wrong status, wrong minutes, and a wrong "late" or "on time". It does not find a wrong reason in other words; `delay.reason_code` is still right then.
+
+**Evaluation with the real model:** on 2026-12-27, `gemini-3.5-flash-lite` answered 32 questions, each asked once. **28 of 32 passed (87.5 %)**, which misses our target of 90 %. No answer named a wrong status. Three failures were questions that Gemini did not answer (twice a 503 of Google, once more than 8 seconds), so our own code answered them correctly. The fourth was a true sentence, "Your order has not been delivered", which the pattern of the scenario forbids. The median time was 3.3 seconds. An earlier run on the same day, before the last change of the prompt, passed 30 of 32.
+
+`npm run evaluate:support` repeats it with your key. It asks each scenario 3 times, which takes about 26 minutes and about 210 requests.
+
+Rules in our code, not the model, decide why an order is late. The worker checks all active orders every 30 seconds. An admin sees the late orders with their reasons in `GET /api/admin/delays`.
+
+### Other ways to get a token
 
 - **Own account:** `POST /api/auth/register` creates a customer and returns a token.
 - **Admin:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, stop `npm run dev` and run `npm run db:migrate`. Then log in with `POST /api/auth/login`. An admin creates users of any role with `POST /api/admin/users`.
@@ -170,8 +203,9 @@ Other ways to get a token:
 | `npm run db:migrate`                                           | Creates or updates the tables of the local database. Not while `npm run dev` is running                                                                                                      |
 | `npm run db:generate -- --name <name>`                         | Writes a migration after a change in `apps/api/src/database/schema`. Read the SQL before you commit it                                                                                       |
 | `npm run check:migrations`                                     | Checks that no migration is missing                                                                                                                                                          |
+| `npm run evaluate:support`                                     | Asks the real Gemini the 32 questions of the evaluation. Needs `GEMINI_API_KEY` in `.env`, and uses up a large part of the free daily limit                                                  |
 | `npm run image:build`, then `npm run check:image`              | Builds the Docker image and checks it                                                                                                                                                        |
-| `npm run smoke -- <URL>`                                       | Checks a running deployment. Each run leaves three test users, one delivered order and one cancelled order                                                                                   |
+| `npm run smoke -- <URL>`                                       | Checks a running deployment. Each run leaves three test users, one delivered order, one cancelled order and two questions to the AI support                                                  |
 | `npm run sign-webhook -- <URL> --order <id> --amount <rupees>` | Pays an order with a signed webhook. `--forge`, `--stale` and `--replay` show what the server rejects. The secret is `WEBHOOK_SECRET` from the environment, or the public value of the brief |
 
 ## Setup by system

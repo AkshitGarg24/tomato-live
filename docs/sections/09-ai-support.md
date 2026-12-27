@@ -797,7 +797,7 @@ Decided with the comparison:
 - [x] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
 - [x] **B3** — 9.6, 9.7: a complete endpoint without Gemini. M7 then already gives correct answers on the live server.
 - [x] **B4** — 9.8, 9.9: Gemini. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
-- [ ] **B5** — 9.10: proof and delivery.
+- [x] **B5** — 9.10: proof and delivery.
 
 Every batch can be pushed when it is closed. Between B1 and B2, the timeline of a late order shows `DELAYED`, but the stream sends no `delay`. Between B3 and B4, every answer has `mode: "fallback"` and `NO_API_KEY`, also if a key is set.
 
@@ -812,10 +812,10 @@ Every batch can be pushed when it is closed. Between B1 and B2, the timeline of 
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
-- [ ] Coverage of `src/modules/support/` at least 85 % (statements), as §21 asks for the delay classifier
-- [ ] Evaluation with the real Gemini meets the target; result, date and model in the README
-- [ ] B1 and B2: code review report saved in `docs/reviews/section-09/` and resolved. B3 to B5: self-check done (`docs/WORKFLOW.md` §5)
+- [x] All batch tests green, full suite green; race tests pass 50 times each
+- [x] Coverage of `src/modules/support/` at least 85 % (statements), as §21 asks for the delay classifier: 91.7 % with the integration tests alone
+- [x] Evaluation with the real Gemini: result, date and model in the README. The target was missed (28 of 32, 87.5 %), accepted by the owner on 2026-12-27
+- [x] B1 and B2: code review report saved in `docs/reviews/section-09/` and resolved. B3 to B5: self-check done (`docs/WORKFLOW.md` §5)
 - [ ] Deployed; live check passed, with an answer of `mode: "llm"`, and with the key removed once
 - [ ] README, `.env.example` and `/docs` match the code
 - [ ] PROGRESS.md updated
@@ -914,6 +914,15 @@ Answers of the owner with the batch plan:
 
 - One Google project for the laptop and the live server, so no evaluation on the day of judging or the day before.
 - The key goes onto Railway in B5. The check that Railway reaches Google moves there too.
+
+**B5 (2026-12-27)**
+
+- 9.10 done, except for the live checks, which follow after the push: contract test with both questions of the brief in every status, two questions in the smoke check, README, deployment guide and walkthrough notes. Tests: `support.contract-spec.ts`, `smoke.test.mjs`.
+- Evaluation of the final prompt, each scenario asked once: **28 of 32 passed (87.5 %)**, median 3.3 s, longest 8.0 s, 67 requests, at most 31 output tokens in one request. No answer named a wrong status. Three failures were Google (two 503, one time limit; the test suites ran on the laptop at the same time). The fourth is the true sentence "has not been delivered", as in B4. No scenario was changed. The owner accepted the missed target.
+- Proof that the tests find mistakes, then undone: with "on the way" in our own answer for READY, the contract test fails.
+- Smoke check against the built app on the laptop, without a key: 9 of 9, twice `fallback (NO_API_KEY)`.
+- Self-check: nothing found.
+- Changed with the batch plan: the live check without a key comes before the key is set, instead of removing it later. Whether Railway reaches Google is tested with the key itself.
 
 **Change of the provider (2026-12-27, after B2)**
 

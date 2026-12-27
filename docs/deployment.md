@@ -56,6 +56,7 @@ Some field names below are marked with *: Railway's documentation does not give 
 | `PROCESS_ROLE` | `api` or `worker` | `api` and `worker` services → **Variables** | 6, 7 |
 | `PORT` | `3000` | `api` service → **Variables** | 6 |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | your choice | `api` service → **Variables**, not `worker` | 6 |
+| `GEMINI_API_KEY` | your key from Google AI Studio (free tier) | `api` service → **Variables**, not `worker` | 6 |
 
 You enter each secret **once**. `api` and `worker` receive the passwords through references such as `${{Postgres.DATABASE_URL}}`, so you never type a database password into them.
 
@@ -67,7 +68,7 @@ You enter each secret **once**. `api` and `worker` receive the passwords through
 2. Open <https://railway.com> and log in with GitHub.
 3. When GitHub asks which repositories Railway may access, choose **Only select repositories*** and select `tomato-live`. This question may appear only in step 6, when you connect the repository.
 4. Look at the type of trial. **A "Limited Trial" is fine for this deploy.**
-   - It restricts connections from our app to other servers on the internet. Nothing needs those until the AI support feature (Section 9).
+   - It restricts connections from our app to other servers on the internet. Only the AI support needs one, to reach Gemini. Without it, our own code writes the answers.
    - Open <https://railway.com/verify> once to try to get the full trial. It is free and automatic, and depends on the GitHub account.
    - If it stays limited, continue. Upgrading to Hobby also removes the restriction.
 5. Open the account settings and set the **preferred region*** to Singapore, also shown as "Southeast Asia". New services then start there.
@@ -233,6 +234,14 @@ REDIS_URL=${{Redis.REDIS_URL}}
 
 Set both or neither, and only on `api`. Never put them in the repository or in a chat. To add them to a service that already runs: add them in the same place, then click **Deploy** in the banner.
 
+4. Add the key for the AI support. This step is optional: without the key, every question still gets an answer, written by our own code.
+
+| Name | Value |
+|---|---|
+| `GEMINI_API_KEY` | A key of your **personal** Google account from <https://aistudio.google.com>, in a project without billing. Its free limits then cannot cost money |
+
+Only `api` answers questions, so `worker` does not need the key. The laptop and the live server share the limits if they use keys of the same Google project.
+
 **6c. Change the settings**
 
 All of these are in the **Settings** tab of `api`. Scroll through the whole page.
@@ -294,7 +303,9 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print nine lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and two orders in the live database, at a random place in an empty part of the Atlantic. One order is delivered, and the check follows it through its tracking stream: every event must arrive within 5 s, before the next step starts. So it also proves that Railway does not hold events back. The other is paid and then cancelled, and the worker refunds it within an hour. Then check by hand:
+It must print nine lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and two orders in the live database, at a random place in an empty part of the Atlantic. One order is delivered, and the check follows it through its tracking stream: every event must arrive within 5 s, before the next step starts. So it also proves that Railway does not hold events back. The other is paid and then cancelled, and the worker refunds it within an hour.
+
+The check also asks the AI support twice about the delivered order, and prints two lines such as `info    AI support, PICKED_UP: llm`. `fallback` is no failure; the reason is next to it. Both questions together use about 4 to 6 of the 500 free requests per day. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -317,8 +328,11 @@ It must print nine lines that start with `ok`. Each run leaves a rider, a restau
 | [ ] A stream stays open: open the stream of an order that is not delivered, with the `curl -N` command of the [README](../README.md#try-the-api) and the live URL. `: ping` appears every 15 s. Leave it open for more than 15 minutes, which is the limit of Railway for one request, and note what happens. Then open it again with `-H "Last-Event-ID: <last id>"`. The order is cancelled 15 minutes after it was created if it is not paid, and 30 minutes after READY without a rider, so pay it and leave it ACCEPTED | Terminal |
 | [ ] `sse_connections` is 1 while this stream is open, and 0 after you have closed it, unless other streams are open | `<live URL>/metrics` |
 | [ ] A deploy ends an open stream without the event `end`, and opening it again works. Do it together with the check of the clean shutdown below | Terminal |
+| [ ] Without `GEMINI_API_KEY`, the smoke check prints `fallback (NO_API_KEY)` twice. With the key, it prints `llm` twice: Railway reaches Google | Terminal |
+| [ ] A late order gets its reason: create an order and do not pay it. After about 5 to 6 minutes, its stream sends the event `delay` with `PAYMENT_PENDING`. The order is then in `GET /api/admin/delays`, which needs the token of the admin | Terminal, and Chrome: `<live URL>/docs` |
+| [ ] `support_answers_total` counts the questions by `mode` and `fallback_reason`. It starts again with every deploy | `<live URL>/metrics` |
 | [ ] No line `job.register_failed` | Deploy log of `worker` |
-| [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
+| [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither are the admin password and the start of the Gemini key | Logs of `api`, including its pre-deploy command |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
 
 The command for the 220 actors. It prints the status and the time in seconds, but not the response, because that contains tokens:
@@ -331,7 +345,7 @@ Write down the day the trial ends: ____
 
 After every later deploy, the smoke check alone is enough. Repeat the whole table after a change of variables or plan.
 
-`METRICS_TOKEN` is not set on purpose: `/metrics` is public and contains no secret data. All other variables in `.env.example` keep their default values.
+`METRICS_TOKEN` is not set on purpose: `/metrics` is public and contains no secret data. `GEMINI_MODEL` is not set either, so the default model is used. All other variables in `.env.example` keep their default values.
 
 ---
 
@@ -364,6 +378,10 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | Smoke check: `Pay the order` fails with `INVALID_SIGNATURE` | The secrets differ. `WEBHOOK_SECRET` of `api` must be the value of step 8. If your own shell sets `WEBHOOK_SECRET`, the smoke check uses that value |
 | Smoke check: `Wait for the offer` fails with `no offer within 10 s` | Usually `worker` is not running, or it cannot reach Redis. Look for `job.failed` in its log. If `queue_jobs{queue="dispatch",state="waiting"}` in `/metrics` stays above 0, nobody takes the jobs. The order of the check is cancelled after 30 minutes, once a worker runs |
 | Smoke check: `Wait for the event ...` fails with `nothing within 5 s` | The event was not sent, or something between the server and you holds it back. Open the stream with `curl -N` and change the status of the order. If the event comes only after about 30 s, the messages through Redis are missing: look for `order.publish_failed` and `redis.listener_lost` in the log of `api`. For a missing event, also look for `tracking.read_failed` |
+| Every answer of the AI support has `fallback_reason: "NO_API_KEY"` | `GEMINI_API_KEY` is missing on `api`, or the change is still staged |
+| Answers of the AI support have `fallback_reason: "LLM_ERROR"` | They are still correct, because our own code writes them. Look for `support.llm_failed` in the log of `api`. `error_status` 429: the free limit is reached; it ends by itself. 503: Google is overloaded. 400, 401 or 403: the key is wrong. 404: `GEMINI_MODEL` is wrong |
+| The same, but every answer takes about 8 s and the log line has no `error_status` | Gemini does not answer in time, or Railway blocks the connection. If it never works, the Limited Trial is the likely cause: [upgrade to Hobby](#upgrade-to-hobby). Until then, remove `GEMINI_API_KEY`, and the answers are fast again |
+| Smoke check: `Ask about the order ...` fails | `wrong status` is a mistake in the code, because the status never comes from the model. `got 503`: Postgres is busy or not reachable |
 | `dispatch_offers` or `queue_jobs` is `NaN` | Postgres (`dispatch_offers`) or Redis (`queue_jobs`) did not answer within 5 s. Check `/health/ready` |
 | Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |
 

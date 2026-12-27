@@ -1,6 +1,6 @@
 // Checks a running deployment from the outside, after every deploy. Each run leaves three test users
-// (a rider, a restaurant owner and a customer), one delivered order, and one cancelled order, which waits
-// for its refund, in its database.
+// (a rider, a restaurant owner and a customer), one delivered order with two questions to the AI support,
+// and one cancelled order, which waits for its refund, in its database.
 // Usage: npm run smoke -- https://<live URL>
 // The secret of the webhook is WEBHOOK_SECRET from the environment, or the public value of the brief.
 import assert from 'node:assert/strict';
@@ -467,6 +467,19 @@ async function deliver(order, events) {
     });
     await expectEvent(events, 'status', { status });
   };
+  // A failure of Gemini is no failed deploy: our own code then writes the answer.
+  const ask = (status, body) =>
+    step(`Ask about the order that is ${status}`, async () => {
+      const { json } = await sendForJson('/api/support/ask', 200, {
+        token: customer.token,
+        json: { question: 'Where is my order?', ...body },
+      });
+      assert.equal(json?.order_id, order.id, 'wrong order_id');
+      assert.equal(json.status, status, 'wrong status');
+      assert.ok(typeof json.answer === 'string' && json.answer.trim(), 'the answer is empty');
+      const reason = json.fallback_reason ? ` (${json.fallback_reason})` : '';
+      console.log(`info    AI support, ${status}: ${json.mode}${reason}`);
+    });
   const sendLocation = (name, json) =>
     step(name, () => send(`/api/riders/${rider.id}/location`, 202, { token: rider.token, json }));
 
@@ -499,8 +512,11 @@ async function deliver(order, events) {
   await sendLocation('Send a location on the way', NEXT_PLACE);
   await expectEvent(events, 'location', NEXT_PLACE);
   await setStatus('PICKED_UP', rider);
+  // Without an order_id, it is about the newest order that has not ended.
+  await ask('PICKED_UP', {});
   await setStatus('DELIVERED', rider);
   await readOrder('Read the delivered order', 'DELIVERED');
+  await ask('DELIVERED', { order_id: order.id });
 }
 
 let failed = false;

@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 to B4 of 5 are done. Next: `/clear`, then P6 for B5 (task 9.10). **Needed from the owner in batch B5:** a check whether Railway can reach Google, then `GEMINI_API_KEY` on Railway (only on `api`). Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). All 5 batches are done. Next: the live checks, first without the key, then with `GEMINI_API_KEY` on Railway (only on `api`), then P10. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -169,6 +169,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 ## Session notes
 
 (Newest first.)
+
+- 2026-12-27: Section 9 batch B5 done (task 9.10: contract test, smoke check, documents). Evaluation of the final prompt: 28 of 32 (87.5 %), below the target of 90 %, accepted by the owner; no wrong status. Details: the B5 notes in `docs/sections/09-ai-support.md`.
+  - **Stopped at:** B5 committed and pushed. 1,130 API unit tests, 856 integration, race and contract tests and 40 script tests pass.
+  - **Next:** live checks: smoke check without the key, then the key on `api` together with the open check of Section 8 (a deploy with an open stream), the `delay` event, and `GET /api/admin/delays`. Then P10.
+  - **Open questions:** none.
 
 - 2026-12-27: Section 9 batch B4 done (tasks 9.8–9.9: Gemini writes the answers, evaluation). Evaluation: 30 of 32 (93.8 %), each scenario asked once instead of three times because of the deadline. The prompt changed slightly afterwards. Details: the B4 notes in `docs/sections/09-ai-support.md`.
   - **Stopped at:** B4 closed and committed, not pushed. 1,130 API unit tests, 855 integration, race and contract tests, 38 script tests and the image check pass. Not tried by hand.

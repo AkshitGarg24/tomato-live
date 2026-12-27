@@ -29,6 +29,9 @@ let locationBug;
 // The timeline and the open streams of each order of the fake server, and what a test can break.
 let tracked;
 let streamBug;
+// The questions that the fake server received, and what a test can break in its answers.
+let questions;
+let supportBug;
 // Where the check creates its actors and wants its orders.
 let places;
 
@@ -69,6 +72,8 @@ beforeEach(async () => {
   locationBug = {};
   tracked = new WeakMap();
   streamBug = {};
+  questions = [];
+  supportBug = {};
   server = createServer(async (req, res) => {
     if (req.url.endsWith('/track')) return track(req, res);
     const { status, body, headers } = await answer(req);
@@ -95,6 +100,7 @@ function answer(req) {
   if (req.url === '/api/eval/actors') return createActors(req);
   if (req.url.startsWith('/api/orders')) return orderFlow(req);
   if (req.url === '/api/payments/webhook') return payOrder(req);
+  if (req.url === '/api/support/ask') return answerQuestion(req);
   return responses[req.url] ?? responses.unknown;
 }
 
@@ -264,6 +270,22 @@ function deliveryStep(order, status, role) {
     publish(order, 'dispatch', { dispatch_status: 'OFFERED' });
   }
   return { status: 200, body: order };
+}
+
+/** Answers about the newest order like the real server, unless a test sets `supportBug`. */
+async function answerQuestion(req) {
+  assert.equal(userOf(req)?.role, 'customer');
+  questions.push(await readJson(req));
+  const { id, status } = orders.at(-1);
+  if (supportBug.refused === status) return refusal(503, 'SERVICE_UNAVAILABLE');
+  const body = {
+    answer: `Your order is ${status}.`,
+    order_id: id,
+    status,
+    mode: 'fallback',
+    fallback_reason: 'NO_API_KEY',
+  };
+  return { status: 200, body: { ...body, ...supportBug.always, ...supportBug[status] } };
 }
 
 const refusal = (status, code) => ({ status, body: { error: { code } } });
@@ -539,6 +561,47 @@ test('fails when a part of the delivery is wrong, and names the part', async () 
     orders = [];
     offers = [];
     offerBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+    assert.equal(result.ok, 8);
+  }
+});
+
+test('asks about the order twice, and prints who wrote the answers', async () => {
+  for (const [bug, printed] of [
+    [{}, 'fallback (NO_API_KEY)'],
+    [{ always: { fallback_reason: 'LLM_ERROR' } }, 'fallback (LLM_ERROR)'],
+    [{ always: { mode: 'llm', fallback_reason: null } }, 'llm'],
+  ]) {
+    orders = [];
+    offers = [];
+    questions = [];
+    supportBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 0, result.output);
+    const question = 'Where is my order?';
+    assert.deepEqual(questions, [{ question }, { question, order_id: 'order-2' }]);
+    for (const status of ['PICKED_UP', 'DELIVERED']) {
+      assert.ok(result.output.includes(`info    AI support, ${status}: ${printed}\n`));
+    }
+    assert.ok(!result.output.includes('Your order is'));
+  }
+});
+
+test('fails when an answer of the AI support is wrong, and names the part', async () => {
+  for (const [bug, problem] of [
+    [{ PICKED_UP: { status: 'DELIVERED' } }, /Ask about .* PICKED_UP: wrong status/],
+    [{ DELIVERED: { status: 'PICKED_UP' } }, /Ask about .* DELIVERED: wrong status/],
+    [{ PICKED_UP: { answer: '' } }, /Ask about .* PICKED_UP: the answer is empty/],
+    [{ DELIVERED: { answer: '  ' } }, /Ask about .* DELIVERED: the answer is empty/],
+    [{ PICKED_UP: { answer: undefined } }, /Ask about .* PICKED_UP: the answer is empty/],
+    [{ PICKED_UP: { order_id: 'order-1' } }, /Ask about .* PICKED_UP: wrong order_id/],
+    [{ refused: 'DELIVERED' }, /Ask about .* DELIVERED: .*got 503/],
+  ]) {
+    orders = [];
+    offers = [];
+    supportBug = bug;
     const result = await smoke(url);
     assert.equal(result.status, 1);
     assert.match(result.output, problem);
