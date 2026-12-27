@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 10 — Simulator, load test, invariant audit, admin stats ⬜ not started (Track B). Next: `/clear`, then P2 for Section 10. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
+- **Current section:** 10 — Simulator, load test, invariant audit, admin stats 🟨 in progress (Track B). Design approved, batch B1 is being built. B2 only if B1 has passed live by 22:00 IST; rate limiting (Section 11) comes before B2. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -22,7 +22,7 @@
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
 | 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | ✅ |
-| 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
+| 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | 🟨 |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
 | 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
