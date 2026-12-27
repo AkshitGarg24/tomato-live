@@ -5,12 +5,14 @@ import {
   ApiErrorResponse,
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
+import { NoRateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { ActorsResponse, NewActorsDto } from './eval.dto';
 import { EvalEnabledGuard } from './eval-enabled.guard';
 import { EvalService } from './eval.service';
 
 /** For the judges' tests. Public, because the tests have no token before the first call. */
 @ApiTags('Eval')
+@NoRateLimit()
 @Controller('api/eval')
 @Public()
 @UseGuards(EvalEnabledGuard)

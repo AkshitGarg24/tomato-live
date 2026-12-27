@@ -358,3 +358,16 @@ The audit reads everything in one snapshot. An accept that commits between two o
 ### Why do you check data that the database already protects?
 
 Some rules are not protected by a constraint, for example that the counter of a rider equals the number of their orders. The audit also shows that the constraints really exist on the live server and that no code goes around them.
+
+## Rate limits (Section 11)
+
+### How are requests limited?
+
+A guard counts the requests of each user to each endpoint: [`rate-limit.guard.ts`](../apps/api/src/common/rate-limit/rate-limit.guard.ts). It runs after the token is checked, so it knows the user. The counters are in Redis, so several API processes share them. The first request starts a minute, and the counter disappears after it: [`rate-limit-store.ts`](../apps/api/src/common/rate-limit/rate-limit-store.ts).
+
+- **Why by user and not by address?** Many riders can share one mobile network address. The judges' simulator also sends everything from one address.
+- **Why 1,500 for orders and locations?** That is ten times what the whole scenario of the judges sends in a minute, so it can never be limited.
+- **What if Redis fails?** Then nothing is limited. Orders and accepts are correct without Redis, and a limit must not stop them.
+- **Known limit:** someone can send the full number at the end of one minute and again at the start of the next.
+
+**Test:** [`rate-limit.int-spec.ts`](../apps/api/test/integration/rate-limit.int-spec.ts), also with 30 requests at once and with Redis down or silent.

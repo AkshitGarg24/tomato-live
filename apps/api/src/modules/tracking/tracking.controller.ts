@@ -17,6 +17,7 @@ import {
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
 import { IdParam } from '../../common/pipes/id-param.decorator';
+import { HighRateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
   AssignmentEventDto,
@@ -48,6 +49,7 @@ const EVENTS = [
 
 @ApiTags('Orders')
 @ApiNeedsToken()
+@HighRateLimit()
 @Controller('api/orders')
 export class TrackingController {
   constructor(private readonly tracking: TrackingService) {}

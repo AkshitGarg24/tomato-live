@@ -154,6 +154,21 @@ curl -X POST http://localhost:3000/api/orders/$ORDER_ID/status \
   -d '{"status": "CANCELLED"}'
 ```
 
+### Rate limits
+
+Every user can send a limited number of requests per minute to each endpoint. The answer shows it in the headers `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`. Above the limit, it is `429 RATE_LIMITED`, with the seconds to wait in `Retry-After`.
+
+| Endpoint                                       | Requests per minute                          |
+| ---------------------------------------------- | -------------------------------------------- |
+| Orders, tracking, locations, offers            | 1,500 per user                               |
+| `POST /api/support/ask`                        | 10 per user                                  |
+| `POST /api/auth/login`                         | 10 per address and email                     |
+| `POST /api/auth/register`                      | 5 per address                                |
+| Payment webhook, `/api/eval/actors`, `/health` | not limited                                  |
+| Everything else                                | 600 per user, or per address without a token |
+
+To see it, ask the AI support 11 times within a minute.
+
 ### Ask the AI support
 
 A customer can ask about their order at any time:
@@ -191,6 +206,21 @@ Rules in our code, not the model, decide why an order is late. The worker checks
 
 - **Own account:** `POST /api/auth/register` creates a customer and returns a token.
 - **Admin:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, stop `npm run dev` and run `npm run db:migrate`. Then log in with `POST /api/auth/login`. An admin creates users of any role with `POST /api/admin/users`.
+
+## Load test
+
+`npm run eval-scenario` plays the scenario of the judges against the live server: 100 riders and 300 orders in 2 minutes, with duplicate, forged and late requests. Result of 2026-12-27:
+
+|                                                                  | Target   | Measured |
+| ---------------------------------------------------------------- | -------- | -------- |
+| Orders with two riders, riders with too many orders, lost orders | 0        | 0        |
+| Answers 429 or 5xx                                               | 0        | 0        |
+| READY to the first offer, p95                                    | < 1 s    | 0.18 s   |
+| READY to the assignment without the time of the rider, p95       | < 2 s    | 0.25 s   |
+| Locations answered by the server within 50 ms                    | ≥ 95 %   | 96.6 %   |
+| Location to the customer with the network, p95                   | < 500 ms | 191 ms   |
+
+A harder run, in which nobody delivers and the riders fill up, was also correct, but answered only 93.6 % of the locations within 50 ms. All numbers: [load-test report](docs/load-test-report.md).
 
 ## Commands
 

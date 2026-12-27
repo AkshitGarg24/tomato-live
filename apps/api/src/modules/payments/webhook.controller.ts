@@ -5,6 +5,7 @@ import {
   ApiErrorResponse,
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
+import { NoRateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { PaymentEventDto, WebhookResponse } from './webhook.dto';
 import { WebhookService } from './webhook.service';
 
@@ -12,6 +13,7 @@ import { WebhookService } from './webhook.service';
 export const WEBHOOK_PATH = '/api/payments/webhook';
 
 @ApiTags('Payments')
+@NoRateLimit()
 @Controller(WEBHOOK_PATH)
 // No user token: the signature proves who sent the request.
 @Public()

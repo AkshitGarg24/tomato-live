@@ -21,6 +21,7 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.2.14",
     "@nestjs/swagger": "^11.4.8",
+    "@nestjs/throttler": "^6.8.0",
     "@prometheus-io/client": "^0.16.1",
     "argon2": "^0.45.3",
     "bullmq": "^6.9.2",

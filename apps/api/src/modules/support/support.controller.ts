@@ -6,6 +6,7 @@ import {
   ApiErrorResponse,
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { QuestionDto, SupportResponse } from './support.dto';
@@ -19,6 +20,7 @@ export class SupportController {
 
   @Post('ask')
   @HttpCode(200)
+  @RateLimit(10)
   @Roles('customer', 'restaurant', 'admin')
   @ApiOperation({
     summary: 'Ask about an order, such as "Where is my order?" or "Why is it late?"',

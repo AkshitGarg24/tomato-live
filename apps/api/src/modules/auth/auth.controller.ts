@@ -7,6 +7,7 @@ import {
   ApiErrorResponse,
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { LoginDto, LoginResponse, RegisterDto, RegisterResponse, UserResponse } from './auth.dto';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './current-user.decorator';
@@ -17,6 +18,7 @@ export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Post('register')
+  @RateLimit(5)
   @Public()
   @ApiOperation({ summary: 'Create a customer account' })
   @ApiCreatedResponse({ type: RegisterResponse })
@@ -29,6 +31,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @RateLimit(10, { byEmail: true })
   @HttpCode(200)
   @Public()
   @ApiOperation({ summary: 'Get a token for an existing account of any role' })

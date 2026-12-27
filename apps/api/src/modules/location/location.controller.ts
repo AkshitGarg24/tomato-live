@@ -8,6 +8,7 @@ import {
 } from '../../common/errors/api-error-response.decorator';
 import { AppException } from '../../common/errors/app.exception';
 import { IdParam } from '../../common/pipes/id-param.decorator';
+import { HighRateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { LocationMetrics } from './location-metrics';
@@ -16,6 +17,7 @@ import { LocationService } from './location.service';
 
 @ApiTags('Riders')
 @ApiNeedsToken()
+@HighRateLimit()
 @Controller('api/riders')
 export class LocationController {
   constructor(

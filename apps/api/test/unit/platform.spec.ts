@@ -103,7 +103,9 @@ describe('platform', () => {
       const { headers } = await http().get('/test').set('Origin', ALLOWED).expect(200);
 
       expect(headers['access-control-allow-origin']).toBe(ALLOWED);
-      expect(headers['access-control-expose-headers']).toBe('X-Request-Id,Idempotent-Replayed');
+      expect(headers['access-control-expose-headers']).toBe(
+        'X-Request-Id,Idempotent-Replayed,RateLimit-Limit,RateLimit-Remaining,RateLimit-Reset,Retry-After',
+      );
     });
 
     it('answers the preflight request of an allowed site', async () => {

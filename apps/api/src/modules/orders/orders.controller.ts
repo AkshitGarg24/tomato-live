@@ -16,6 +16,7 @@ import {
   ApiInvalidInput,
 } from '../../common/errors/api-error-response.decorator';
 import { IdParam } from '../../common/pipes/id-param.decorator';
+import { HighRateLimit } from '../../common/rate-limit/rate-limit.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
 import { CreateOrderService } from './create-order.service';
@@ -28,6 +29,7 @@ import { OrdersService } from './orders.service';
 
 @ApiTags('Orders')
 @ApiNeedsToken()
+@HighRateLimit()
 @Controller('api/orders')
 export class OrdersController {
   constructor(

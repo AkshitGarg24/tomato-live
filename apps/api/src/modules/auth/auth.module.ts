@@ -1,7 +1,13 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
+import { ThrottlerModule } from '@nestjs/throttler';
+import type { Redis } from 'ioredis';
 import { AppConfig } from '../../common/config/app-config';
+import { DEFAULT_LIMIT, MINUTE_MS } from '../../common/rate-limit/rate-limit.decorator';
+import { RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
+import { RateLimitStore } from '../../common/rate-limit/rate-limit-store';
+import { REDIS } from '../../redis/connect-redis';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -26,14 +32,22 @@ const ALGORITHM = 'HS256';
         verifyOptions: { algorithms: [ALGORITHM] },
       }),
     }),
+    ThrottlerModule.forRootAsync({
+      inject: [REDIS],
+      useFactory: (redis: Redis) => ({
+        throttlers: [{ limit: DEFAULT_LIMIT, ttl: MINUTE_MS }],
+        storage: new RateLimitStore(redis),
+      }),
+    }),
   ],
   controllers: [AuthController],
   providers: [
     AuthService,
     PasswordService,
     TokenService,
-    // Both apply to every endpoint of the app, in this order.
+    // All apply to every endpoint of the app, in this order.
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
   exports: [AuthService, PasswordService, TokenService],

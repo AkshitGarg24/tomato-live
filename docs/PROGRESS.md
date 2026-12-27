@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 10 — Simulator, load test, invariant audit, admin stats 🟨 in progress (Track B). Batch B1: audit and `eval-scenario` are built; the live runs with the admin login are open. B2 only if B1 has passed live by 22:00 IST; rate limiting (Section 11) comes before B2. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
+- **Current section:** 10 — Simulator, load test, invariant audit, admin stats 🟨 in progress (Track B). Batch B1: audit and `eval-scenario` are built; both live runs are done; one call of the audit with the admin login is open. **Section 11, B1 (rate limiting) is built.** B2 only if B1 has passed live by 22:00 IST; rate limiting (Section 11) comes before B2. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -23,7 +23,7 @@
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
 | 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | ✅ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | 🟨 |
-| 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
+| 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | 🟨 |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
 | 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
 
@@ -49,6 +49,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 11, batch B1**: §17.4 (no limit without Redis, address from `X-Real-IP`, `/health` not limited), §23. No decision of §26 changed.
 - **2026-12-27 — Section 10, batch B1**, approved by the owner (M1 to M9): §1.4 (where each number is measured; dispatch targets only for orders that never waited), §6, §7, §11.13 (lists of orders and riders move to Section 12), §19.1 (two stricter checks), §19.2, §22, §25.3 (no audit in the smoke check). No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B3**, approved by the owner: §16.5 (a verb ends the effect of "not" or "will", names that could be a sentence stay in the text, hours are rejected). No decision of §26 changed.
 - **2026-12-27 — Workflow v4 (no reviewer agents)**, decided by the owner because the submission is a few hours away: `docs/WORKFLOW.md`, `CLAUDE.md`, §7 and §29 of the master plan. A self-check by the main session replaces the three agents. Tests, the owner's approval and the live check stay. No design decision changed.
@@ -171,6 +172,9 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 11 batch B1 (rate limiting) built without a separate design, because the owner has no time left. Live runs of Section 10 done: the judges' scenario met every target. Details: `docs/sections/11-bonus.md`, `docs/load-test-report.md`.
+  - **Next:** live check of the limits, the audit call of the owner, then the next part.
+  - **Open questions:** Hobby plan (Q2 of Section 10).
 - 2026-12-27: Section 10 batch B1: tasks 10.1 and 10.2 done, 10.3 partly. 1,130 API unit tests, 871 integration, race and contract tests and 50 script tests pass. Both full scenarios passed on the laptop.
   - **Stopped at:** pushed. **Next:** the owner upgrades Railway to Hobby and starts both live runs with the admin login; then the numbers go into `docs/load-test-report.md`, and B1 is closed. Then rate limiting (Section 11).
   - **Open questions:** Hobby plan (Q2), admin login on the live server (Q3).

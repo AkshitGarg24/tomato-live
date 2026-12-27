@@ -4,9 +4,11 @@ import { Public } from '../common/auth/public.decorator';
 import { ApiErrorResponse } from '../common/errors/api-error-response.decorator';
 import { AppException } from '../common/errors/app.exception';
 import { LiveResponse, ReadyResponse } from './health-response.dto';
+import { NoRateLimit } from '../common/rate-limit/rate-limit.decorator';
 import { HealthService } from './health.service';
 
 @ApiTags('Platform')
+@NoRateLimit()
 @Controller('health')
 @Public()
 export class HealthController {

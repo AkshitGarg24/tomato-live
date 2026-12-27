@@ -18,6 +18,7 @@ import { StuckOrdersSweeper } from '../../src/modules/dispatch/sweepers/stuck-or
 import { ANSWER_LIMIT, createGemini, GEMINI } from '../../src/modules/support/gemini-client';
 import { DelaySweeper } from '../../src/modules/support/delay-sweeper';
 import { SupportWorkerModule } from '../../src/modules/support/support-worker.module';
+import { ThrottlerStorage } from '@nestjs/throttler';
 import { fakeStores } from './fake-stores';
 
 export interface TestApp {
@@ -51,6 +52,11 @@ function withoutSweepers(builder: TestingModuleBuilder): TestingModuleBuilder {
   return builder;
 }
 
+const UNLIMITED: ThrottlerStorage = {
+  increment: () =>
+    Promise.resolve({ totalHits: 0, timeToExpire: 0, isBlocked: false, timeToBlockExpire: 0 }),
+};
+
 /** Where the fake Gemini listens, and how long a question may wait for it. */
 export interface GeminiOptions {
   url: string;
@@ -60,13 +66,14 @@ export interface GeminiOptions {
 /**
  * Starts the real application setup, plus test-only controllers, with the logs kept in memory.
  * Unit tests use fake stores, so they need no Docker. The role "all" runs without the sweepers of
- * dispatch and without the delay check.
+ * dispatch and without the delay check. Requests are not limited without "limitsRequests".
  */
 export async function createTestApp(
   controllers: Type[] = [],
   env: NodeJS.ProcessEnv = {},
   stores: Stores = fakeStores(),
   gemini?: GeminiOptions,
+  { limitsRequests = false } = {},
 ): Promise<TestApp> {
   const logLines: string[] = [];
   const logger = createLogger({ write: (line) => void logLines.push(line) });
@@ -76,6 +83,8 @@ export async function createTestApp(
     controllers,
   });
   builder.overrideProvider(DelaySweeper).useValue({});
+  // Tests send many requests from one address.
+  if (!limitsRequests) builder.overrideProvider(ThrottlerStorage).useValue(UNLIMITED);
   if (gemini) {
     builder.overrideProvider(GEMINI).useValue(createGemini('test-key', gemini.url));
     if (gemini.limitMs) builder.overrideProvider(ANSWER_LIMIT).useValue(gemini.limitMs);
