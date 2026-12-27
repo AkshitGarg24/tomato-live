@@ -5,8 +5,9 @@ import type { Redis } from 'ioredis';
 import { describeError } from '../common/errors/startup-error';
 import { withTimeout } from '../common/with-timeout';
 
-// Shorter than the limit for the whole shutdown (15 s).
-const CLOSE_LIMIT_MS = 5_000;
+// For each of the three worker modules, which Nest closes one after the other. Together, they must stay
+// below the limit for the whole shutdown (15 s).
+const CLOSE_LIMIT_MS = 3_000;
 
 // A worker renews the lock of its jobs while they run. When it crashes, another worker takes them
 // over after the lock has ended. With the default of 30 s, an order would wait that long.

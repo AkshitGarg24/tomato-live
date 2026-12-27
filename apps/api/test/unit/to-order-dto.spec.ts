@@ -124,6 +124,19 @@ describe('is_late', () => {
   });
 });
 
+describe('delay_reason', () => {
+  const delayReason = 'KITCHEN_DELAY';
+
+  it.each([
+    ['an active order that is late', 26, { status: 'PICKED_UP', riderId }, delayReason],
+    ['an active order that is on time again', 25, { status: 'PICKED_UP', riderId }, null],
+    ['a late delivery', 60, { status: 'DELIVERED', riderId, deliveredAt: at(28) }, delayReason],
+    ['a cancelled order', 60, { status: 'CANCELLED' }, null],
+  ] as const)('of %s', (_name, minutes, order, expected) => {
+    expect(dtoAt(minutes, { ...order, delayReason }).delay_reason).toBe(expected);
+  });
+});
+
 it('shows money in rupees and the position with its address', () => {
   const items = [
     { menuItemId: 'item-1', name: 'Dosa', quantity: 2, unitPricePaise: 19_900 },

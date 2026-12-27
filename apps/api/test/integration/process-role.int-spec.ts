@@ -169,7 +169,7 @@ describe('shutdown', () => {
     app.child.kill('SIGTERM');
 
     expect(await app.exitCode).toBe(0);
-    // Up to 5 s for the location module, then up to 5 s for dispatch.
+    // Up to 3 s for each of the three worker modules, one after the other.
     expect(performance.now() - startedAt).toBeLessThan(12_000);
   });
 

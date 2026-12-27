@@ -14,6 +14,7 @@ import { inTransaction } from '../../database/transaction';
 import { OffersService } from '../dispatch/offers.service';
 import { RidersService } from '../riders/riders.service';
 import { AfterStatusChange, type StatusChange } from './after-status-change';
+import { OrderDelayService } from './order-delay.service';
 import { addOrderEvent, addOrderEvents } from './order-events';
 import { OrderDto, OrderStatus, StatusChangeDto } from './orders.dto';
 import { LockedOrder, OrdersService } from './orders.service';
@@ -43,6 +44,7 @@ export class OrderStatusService {
     private readonly offers: OffersService,
     private readonly riders: RidersService,
     private readonly afterStatusChange: AfterStatusChange,
+    private readonly orderDelay: OrderDelayService,
     private readonly config: AppConfig,
   ) {}
 
@@ -217,13 +219,20 @@ export class OrderStatusService {
   /** Saves a checked change with its side effects and its event, all with the time of the lock. */
   private async apply(
     tx: DatabaseOrTransaction,
-    { order, now }: LockedOrder,
+    locked: LockedOrder,
     { to, actor, reason }: RequestedChange,
   ): Promise<StatusChange> {
+    const { order, now } = locked;
     const cancelReason = reason ?? `CANCELLED_BY_${actor.role.toUpperCase()}`;
     const [updated] = await tx
       .update(orders)
-      .set({ status: to, updatedAt: now, ...columnsOf(order, to, now, actor.role, cancelReason) })
+      .set({
+        status: to,
+        updatedAt: now,
+        ...columnsOf(order, to, now, actor.role, cancelReason),
+        // From now on, no delay check looks at the order.
+        ...(to === 'DELIVERED' && { delayReason: await this.orderDelay.finalReason(tx, locked) }),
+      })
       // The lock already protects the status. This also protects it from code without the lock.
       .where(and(eq(orders.id, order.id), eq(orders.status, order.status)))
       .returning();

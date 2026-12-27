@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: OpenAI tools, status check, fallback, delay classifier 🟨 in progress (Track B). The design is approved. Next: `/clear`, then P6 for B1 (tasks 9.1–9.3). **Needed from the owner before batch B4:** an OpenAI key with credit, and a check whether Railway can reach OpenAI. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 9 — AI support: OpenAI tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batch B1 of 5 is done. Next: commit B1, `/clear`, then P6 for B2 (tasks 9.4–9.5). **Needed from the owner before batch B4:** an OpenAI key with credit, and a check whether Railway can reach OpenAI. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 9, batch B1**, approved by the owner: §16.4 (the ride can give the reason only once a rider is assigned), §25.3 (running jobs get 3 s per worker module, because there are three now), §8.3 (`rider:{id}:stop` also has the last ping seen, so that a silence never counts as standing still). No decision of §26 changed.
 - **2026-12-27 — Section 9 design**, approved by the owner part by part. Part 1: §11.13 (`GET /api/admin/delays` is built in Section 9), §8.3, §16.4 (the delay check remembers where a rider stopped; pings do not change). Part 3: §24 (default model `gpt-6-luna`), §16.4 (the stage that lost the most time gives the reason if no rule matches; `OFFERS_NOT_ACCEPTED` before `NO_RIDER_AVAILABLE`; `null` instead of `ON_TIME` in the database; only the job stores the reason), §8.2, §11.12, §16.2 (newest order, also if it has ended; `NO_ORDER`; other field names). Part 5: §16.6 (target of the evaluation). Comparison with the plan (M1–M18): §5.5, §7, §12.7 (the delay check belongs to `support`), §8.2, §14.2 (event `DELAYED`, also for another reason), §11.12 (errors, limits, `null`), §12.8 (only late orders get a reason), §16.3 (minutes, what OpenAI gets, settings), §16.5 (passed statuses are allowed), §23, §25.3 (log lines, metric, smoke check); `CLAUDE.md`: a question may wait for OpenAI inside the request. Design review (`docs/reviews/section-09/`, 27 findings, all resolved with the owner): §5.5, §16.4 (the delivery sets the final reason; at most one event in 2 minutes; Redis failure during a run), §16.3 (time limit, cancel reasons), §16.5 (past form, minutes and "on time" are checked too), §11.12, §23. No decision of §26 changed.
 - **2026-12-27 — Master plan matched to Section 8** after the drift check (`docs/reviews/section-08/drift.md`), approved by the owner: §5.5 (`orders` reads the latest positions), §8.3 (what is published), §10.3, §10.4, §11.6 (all cases of a 503 for a new stream), §14.3 (speed, rider without a position, smoothing), §25.3 (time limit and order at shutdown), §27 (missed events are found within 30 s); also ADR 0001. No design decision changed.
 - **2026-12-27 — Section 8, batch B5**, approved by the owner: only the section file changed (race T2 runs 10 rounds in the suite). The master plan and the decisions of §26 did not change.
@@ -164,6 +165,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 9 batch B1 done (tasks 9.1–9.3: delay classifier, standing time of the riders, check every 30 s, final reason at the delivery). Review: two minor findings, both fixed with tests. Report: `docs/reviews/section-09/B1-code-review.md`.
+  - **Stopped at:** B1 closed, not committed; the owner commits it. 818 API unit tests and 38 script tests pass. In the last full integration run, 795 of 796 tests passed. The other one (`dispatch-metrics.int-spec.ts`, a rounding error in the test) is fixed, and its file passes; as the owner decided, the full run was not repeated.
+  - **Next:** commit B1 (it can be pushed; the stream sends no `delay` before B2). Then `/clear` and P6 for B2 (tasks 9.4–9.5: `delay` event in the stream, `GET /api/admin/delays`).
+  - **Remember later:** `DelayService.classify()` is built with 9.7 (B3). See the B1 notes in the section file.
+  - **Open questions:** none.
 - 2026-12-27: Section 9 design written part by part with the owner (10 tasks, 5 batches) and reviewed twice by `design-reviewer` (27 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-09/`.
   - **Stopped at:** the section file, the reports and the changes of the master plan and `CLAUDE.md` are not committed; the owner commits them.
   - **Next:** commit them, `/clear`, then P6 for B1 (tasks 9.1–9.3: the delay reasons).

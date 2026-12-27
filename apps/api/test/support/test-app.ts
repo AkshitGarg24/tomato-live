@@ -15,6 +15,8 @@ import { ExpiredOffersSweeper } from '../../src/modules/dispatch/sweepers/expire
 import { HousekeepingSweeper } from '../../src/modules/dispatch/sweepers/housekeeping.sweeper';
 import { OrderTimeoutsSweeper } from '../../src/modules/dispatch/sweepers/order-timeouts.sweeper';
 import { StuckOrdersSweeper } from '../../src/modules/dispatch/sweepers/stuck-orders.sweeper';
+import { DelaySweeper } from '../../src/modules/support/delay-sweeper';
+import { SupportWorkerModule } from '../../src/modules/support/support-worker.module';
 import { fakeStores } from './fake-stores';
 
 export interface TestApp {
@@ -51,7 +53,7 @@ function withoutSweepers(builder: TestingModuleBuilder): TestingModuleBuilder {
 /**
  * Starts the real application setup, plus test-only controllers, with the logs kept in memory.
  * Unit tests use fake stores, so they need no Docker. The role "all" runs without the sweepers of
- * dispatch.
+ * dispatch and without the delay check.
  */
 export async function createTestApp(
   controllers: Type[] = [],
@@ -65,6 +67,7 @@ export async function createTestApp(
     imports: [AppModule.forRoot(testConfig(env), logger, stores)],
     controllers,
   });
+  builder.overrideProvider(DelaySweeper).useValue({});
   const testingModule = await withoutSweepers(builder).compile();
   const app = testingModule.createNestApplication<NestExpressApplication>();
   configureApp(app, logger);
@@ -89,13 +92,15 @@ interface WorkerOptions {
   dispatches?: boolean;
   /** Whether it also runs the sweepers of dispatch. */
   sweeps?: boolean;
+  /** Whether it looks for late orders. This would add events to the orders of other tests. */
+  checksDelays?: boolean;
 }
 
 /** The role "worker", which has no HTTP server. The caller starts it with init(). */
 export async function createTestWorker(
   env: NodeJS.ProcessEnv,
   stores: Stores,
-  { modules = [], dispatches = false, sweeps = false }: WorkerOptions = {},
+  { modules = [], dispatches = false, sweeps = false, checksDelays = false }: WorkerOptions = {},
 ): Promise<TestingModule> {
   const config = testConfig({ PROCESS_ROLE: 'worker', ...env });
   const root = AppModule.forRoot(config, workerLogger, stores);
@@ -103,6 +108,7 @@ export async function createTestWorker(
   // It would take the jobs of tests that have a processor of their own.
   if (!dispatches) builder.overrideModule(DispatchWorkerModule).useModule(EmptyModule);
   else if (!sweeps) withoutSweepers(builder);
+  if (!checksDelays) builder.overrideModule(SupportWorkerModule).useModule(EmptyModule);
   const worker = await builder.compile();
   worker.useLogger(worker.get(NestLogger));
   return worker;

@@ -126,7 +126,8 @@ it('counts the jobs by queue and state', async () => {
 it('counts the offers at most once in 10 seconds', async () => {
   const countByStatus = jest.spyOn(OffersService.prototype, 'countByStatus');
   const now = jest.spyOn(performance, 'now');
-  const startedAt = performance.now();
+  // Whole, because with decimals (startedAt + 10_000) - startedAt can be a bit less than 10_000.
+  const startedAt = Math.round(performance.now());
   now.mockImplementation(() => startedAt);
   await Promise.all(Array.from({ length: 5 }, readMetrics));
   await offerAfter(1);

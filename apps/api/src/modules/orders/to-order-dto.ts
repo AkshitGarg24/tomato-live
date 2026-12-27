@@ -1,5 +1,6 @@
 import { toRupees } from '../../common/money';
 import { orderEvents, orderItems, orders } from '../../database/schema/orders';
+import type { DelayFacts } from '../support/delay-classifier';
 import { type Eta, type EtaFacts, etaOf, type MovingPosition } from '../tracking/eta';
 import { EtaDto, OrderDto, OrderRiderDto, OrderStatus, TimelineEntryDto } from './orders.dto';
 
@@ -19,6 +20,9 @@ export interface OrderRows {
   events: Pick<OrderEvent, 'id' | 'type' | 'payload' | 'createdAt'>[];
 }
 
+/** What the ETA and the delay rules need of it. */
+type TimedOrder = Pick<OrderRows, 'order' | 'avgPrepMinutes'>;
+
 /**
  * The Order JSON (§10.5) at the given time of the database. The position is the last known one of the
  * rider, if there is a rider.
@@ -27,6 +31,7 @@ export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition
   const { order, items, events } = rows;
   const facts = etaFactsOf(rows);
   const eta = etaOf(facts, position, now);
+  const is_late = isLate(order, eta, now);
   return {
     id: order.id,
     status: order.status,
@@ -53,8 +58,9 @@ export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition
     notes: order.notes,
     eta: eta && toEtaDto(eta),
     promised_delivery_at: order.promisedDeliveryAt.toISOString(),
-    is_late: isLate(order, eta, now),
-    delay_reason: order.delayReason,
+    is_late,
+    // The stored one can be older than the ETA.
+    delay_reason: is_late ? order.delayReason : null,
     rider: riderOf(rows),
     cancel_reason: order.cancelReason,
     cancelled_by: order.cancelledBy,
@@ -64,7 +70,7 @@ export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition
   };
 }
 
-export function etaFactsOf({ order, avgPrepMinutes }: OrderRows): EtaFacts {
+export function etaFactsOf({ order, avgPrepMinutes }: TimedOrder): EtaFacts {
   return {
     status: order.status,
     hasRider: order.riderId !== null,
@@ -74,6 +80,26 @@ export function etaFactsOf({ order, avgPrepMinutes }: OrderRows): EtaFacts {
     avgPrepMinutes,
     pickup: { lat: order.pickupLat, lng: order.pickupLng },
     dropoff: { lat: order.dropoffLat, lng: order.dropoffLng },
+  };
+}
+
+/** Without the failed offers and the position, which are not part of the order. */
+export function delayFactsOf(
+  timed: TimedOrder,
+  eta: Eta | null,
+  now: Date,
+): Omit<DelayFacts, 'failedOffers' | 'position'> {
+  const { order } = timed;
+  return {
+    ...etaFactsOf(timed),
+    isLate: isLate(order, eta, now),
+    dispatchStatus: order.dispatchStatus,
+    createdAt: order.createdAt,
+    readyAt: order.readyAt,
+    deliveredAt: order.deliveredAt,
+    promisedDeliveryAt: order.promisedDeliveryAt,
+    arrivalAt: arrivalOf(order, eta) ?? now,
+    now,
   };
 }
 
@@ -87,8 +113,11 @@ export function riderOf({ order, riderName, riderVehicle }: OrderRows): OrderRid
 
 function isLate(order: Order, eta: Eta | null, now: Date): boolean {
   if (order.status === 'CANCELLED') return false;
-  const arrival = order.status === 'DELIVERED' ? order.deliveredAt : eta?.eta_at;
-  return (arrival ?? now) > order.promisedDeliveryAt;
+  return (arrivalOf(order, eta) ?? now) > order.promisedDeliveryAt;
+}
+
+function arrivalOf({ status, deliveredAt }: Order, eta: Eta | null): Date | null | undefined {
+  return status === 'DELIVERED' ? deliveredAt : eta?.eta_at;
 }
 
 function toTimelineEntry({ type, payload, createdAt }: OrderRows['events'][number]) {

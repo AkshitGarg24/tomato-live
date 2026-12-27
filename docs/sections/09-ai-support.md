@@ -365,7 +365,7 @@ The classifier gets one of three states of the position: **known**, **none store
 | Kitchen | `ready_at − accepted_at − avg_prep_minutes` | `KITCHEN_DELAY` |
 | Search | `assigned_at − ready_at − 2 min` | `OFFERS_NOT_ACCEPTED` after 3 or more failed offers, otherwise `NO_RIDER_AVAILABLE` |
 | Pickup | `picked_up_at − assigned_at − 5 min` | `RIDER_SLOW_TO_PICKUP` |
-| Ride | total − the four values above | `TRAFFIC_OR_DISTANCE` |
+| Ride | total − the four values above; 0 until a rider is assigned | `TRAFFIC_OR_DISTANCE` |
 
 - **Total** = arrival − first ETA. The arrival is `delivered_at` or the present ETA. The first ETA is `promised_delivery_at − 5 min`.
 - A finished stage can have a negative value, because it was faster than planned. A running stage has at least 0. A stage that has not started has 0.
@@ -393,7 +393,7 @@ Example: `avg_prep_minutes` is 15, the kitchen needed 28 minutes, and the rider 
 For all orders that are PLACED, ACCEPTED, READY or PICKED_UP, in groups of 500, by id:
 1. One query: order, avg_prep_minutes, number of failed offers, time of the last DELAYED event,
    database time
-2. One round trip to Redis: latest positions of the riders. One more: their standing time.
+2. One round trip to Redis: latest positions of the riders. Two more: their standing time.
    Fails or takes longer than 1 s → log job.positions_failed, leave out all orders with a rider.
    They keep their reason
 3. Classify. No longer late → no reason. Same reason as stored → nothing to do.
@@ -411,7 +411,7 @@ For all orders that are PLACED, ACCEPTED, READY or PICKED_UP, in groups of 500, 
 - **A reason is removed only when the arrival is 1 minute or more before the promised time.** Otherwise an order at the limit would get a new event every 30 s.
 - One order that fails does not stop the others (`sweeper.item_failed`).
 
-**Standing time of a rider:** hash `rider:{id}:stop` with `lat`, `lng`, `since`. If the latest position is less than 50 m away, it stays. Otherwise the place and the time of this ping are stored. A question compares the stored place with the latest position: 50 m or more away → 0 s, although the job has not run yet. The standing time is the time of the latest ping minus `since`, so silence does not count as standing. The key expires after 2 minutes: if the worker stops, nobody uses an old value.
+**Standing time of a rider:** hash `rider:{id}:stop` with `lat`, `lng`, `since`, `seen` (the last ping that a check has seen there). If the latest position is less than 50 m away, it stays. Otherwise the place and the time of this ping are stored. A question compares the stored place with the latest position: 50 m or more away → 0 s, although the job has not run yet. The standing time is the time of the latest ping minus `since`, so silence does not count as standing. If the next ping comes more than `RIDER_OFFLINE_SECONDS` after `seen`, the time starts again, because nobody knows where the rider was. The key expires after 2 minutes: if the worker stops, nobody uses an old value.
 
 ### Order JSON and tracking stream
 
@@ -457,8 +457,9 @@ Admins only. `since` (ISO time, default 24 hours ago) applies to `created_at`; `
 | `checkAnswer(answer, facts)` | The first wrong phrase, or nothing |
 | `templateAnswer(facts, questionType)` | Our own answer |
 | `classifyDelay(facts)` | A code. For every input |
-| `DelayService.classify(rows, now)` | For a question: reads Redis and classifies one order. Never throws. The job does not use it |
-| `DelayService.checkAll()` | One run of the job |
+| `DelayService.classify(rows, now)` | For a question (built with 9.7): reads Redis and classifies one order. Never throws. The job does not use it |
+| `DelayService.findChanges(afterId)` | For the job: checks one group of orders, and returns those whose stored reason must change |
+| `DelaySweeper.process()` | One run of the job: all groups, one order after the other |
 | `OrdersService.findNewest(user)` | The order for a question without `order_id`, or nothing. The same result as `findVisible()`, chosen and read in one transaction |
 | `OrderDelayService.findActive(afterId, limit)` | One group for the job |
 | `OrderDelayService.setReason(seen, reason)` | Step 4 and 5 of the job. Returns whether it changed something |
@@ -576,7 +577,7 @@ Admins only. `since` (ISO time, default 24 hours ago) applies to `created_at`; `
 
 | Work | Number |
 |---|---|
-| One run of the job at the peak (about 3,500 active orders, §13.3) | 7 groups: 7 queries and 14 round trips to Redis, plus one short transaction for each changed reason |
+| One run of the job at the peak (about 3,500 active orders, §13.3) | 7 groups: 7 queries and 21 round trips to Redis, plus one short transaction for each changed reason |
 | A question | One read transaction, one round trip to Redis, two or three calls to OpenAI, one `INSERT` |
 
 These numbers are calculated, not measured. Nothing here runs inside the requests that the judges' load scenario uses.
@@ -774,7 +775,7 @@ Decided with the comparison:
 
 ## Batches
 
-- [ ] **B1** — 9.1, 9.2, 9.3: the reasons. They work without any question, and the answers need them.
+- [x] **B1** — 9.1, 9.2, 9.3: the reasons. They work without any question, and the answers need them.
 - [ ] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
 - [ ] **B3** — 9.6, 9.7: a complete endpoint without OpenAI. M7 then already gives correct answers on the live server.
 - [ ] **B4** — 9.8, 9.9: OpenAI. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
@@ -821,3 +822,24 @@ An ADR is not required here: the section is not high risk, and "rule-based delay
 - C11 (rider who has just started to move): accepted, compared with the latest position.
 - C12 (parts of words): accepted, whole words only.
 - C13 (missing sentences, rounding): accepted.
+
+**B1 (2026-12-27)**
+
+- 9.1 done: `classifyDelay()` with both steps. The planned times of search and pickup and the 5 minutes of the promise come from `eta.ts`. Test: `delay-classifier.spec.ts`.
+- 9.2 done: `RiderStopsService` with `track()` for the job and `standingSeconds()` for a question. Test: `rider-stops.int-spec.ts`.
+- 9.3 done: `DelaySweeper` checks all active orders every 30 s, `OrderDelayService` stores a reason with its event and publishes it after the commit, and the delivery sets the final reason. The Order JSON shows it only for a late order. Tests: `delays.int-spec.ts`, `to-order-dto.spec.ts`, races S1 and S2 in `delays.race-spec.ts`.
+- Tests with a worker run without the delay check unless they ask for it (`checksDelays` in `test-app.ts`), because it would add events to their orders.
+- Proof that the tests find mistakes, then undone: without the comparison under the lock, S1, S2 and one integration test fail; without the final reason at the delivery, S2 and three integration tests fail.
+- Tried by hand with `npm run dev`: an unpaid order was late after 329 s, with `PAYMENT_PENDING` and `DELAYED` in its timeline.
+- After the push, old orders on the live server that never ended get one `DELAYED` event in the first run.
+- `dispatch-metrics.int-spec.ts` (Section 7) failed once in a full run: with a start time with decimals, 10 s could be 9,999.999999999998 ms. Fixed in the test, approved by the owner.
+
+Answers of the owner with the batch plan, and changes to the design:
+
+- Shutdown: the third worker module would bring the worst case to 15 s, the limit of the whole shutdown. Running jobs now get 3 s per module instead of 5 s (9 s in total).
+- The ride counts in step 2 only once a rider is assigned. Otherwise, an order without a rider could get `TRAFFIC_OR_DISTANCE`.
+- `DelayService.classify()` moves to 9.7, its only caller. `checkAll()` is split into `DelayService.findChanges()` and `DelaySweeper.process()`, which uses `forEach()` of `RepeatingJob`.
+- The standing times need two round trips to Redis (read, write), not one.
+- Review (`docs/reviews/section-09/B1-code-review.md`), both minor, both accepted by the owner and fixed with tests:
+  - 1 (a silence counted as standing at the first ping after it): the key also stores the last ping seen. After more than `RIDER_OFFLINE_SECONDS`, the standing time starts again.
+  - 2 (no test for a failure of the standing times during a run): two cases added, failure and no answer.

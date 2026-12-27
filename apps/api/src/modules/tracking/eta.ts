@@ -3,13 +3,16 @@ import { distanceKm, type Position } from '../../common/earth';
 // Master plan §14.3. This file must not import anything from the orders module, which uses it.
 
 // Finding a rider who accepts.
-const SEARCH_SECONDS = 2 * 60;
+export const SEARCH_SECONDS = 2 * 60;
 // A typical ride to the restaurant, used while the position of the rider is unknown.
-const PICKUP_LEG_SECONDS = 5 * 60;
+export const PICKUP_LEG_SECONDS = 5 * 60;
 // Collecting the food at the restaurant, and finding the door of the customer.
 const HANDOVER_SECONDS = 2 * 60;
 // Before the delivery, no ETA is shorter.
 const MIN_SECONDS = 60;
+
+// Between the first ETA and the promised time, so that a small delay does not make the order late (D24).
+export const PROMISE_MARGIN_MS = 5 * 60_000;
 
 // Roads are longer than the straight line.
 const ROAD_FACTOR = 1.3;

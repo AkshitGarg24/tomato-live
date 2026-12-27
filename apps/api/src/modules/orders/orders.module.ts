@@ -6,6 +6,7 @@ import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { RidersModule } from '../riders/riders.module';
 import { AfterStatusChange } from './after-status-change';
 import { CreateOrderService } from './create-order.service';
+import { OrderDelayService } from './order-delay.service';
 import { OrderDispatchService } from './order-dispatch.service';
 import { OrderStatusService } from './order-status.service';
 import { OrdersController } from './orders.controller';
@@ -19,6 +20,7 @@ import { StatusMessages } from './status-messages';
   providers: [
     AfterStatusChange,
     CreateOrderService,
+    OrderDelayService,
     OrderDispatchService,
     OrdersService,
     OrderStatusService,
@@ -27,6 +29,7 @@ import { StatusMessages } from './status-messages';
   exports: [
     AfterStatusChange,
     CreateOrderService,
+    OrderDelayService,
     OrderDispatchService,
     OrdersService,
     OrderStatusService,

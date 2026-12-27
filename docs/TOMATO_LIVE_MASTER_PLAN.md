@@ -692,7 +692,7 @@ Bonus features add their own columns by migration when they are built (§18).
 | `riders:last_seen` | sorted set (score = epoch ms) | last ping time per rider (eval riders: first the time of creation) | location ping, eval hook; removed by offline sweeper |
 | `rider:{id}:loc` | hash | `lat, lng, speed, heading, ts` (`ts` in epoch ms; `speed` and `heading` are missing while unknown) | location ping, eval hook |
 | `rider:{id}:orders` | set | ids of orders the rider currently carries — used **only** to route pings to tracking channels | accept (add), DELIVERED/CANCELLED (remove); rebuilt from Postgres by the stuck-state sweeper |
-| `rider:{id}:stop` | hash, expires after 2 min | `lat, lng, since`: where a rider with an order has not moved away from, and since when (§16.4) | delay check |
+| `rider:{id}:stop` | hash, expires after 2 min | `lat, lng, since, seen`: where a rider with an order has not moved away from, since when, and the last ping seen there (§16.4) | delay check |
 | `chan:order:{id}` | pub/sub channel | tracking events | any process, after a status change, a dispatch step or a new delay reason of the order; location ping |
 | `chan:ops` | pub/sub channel | events for the ops dashboard | any process, after a status change, a dispatch step or a new delay reason (not for a new order); offline sweeper |
 | `bull:*` | BullMQ | queues | — |
@@ -1561,7 +1561,7 @@ Runs on every support request, and in a job every 30 s for all active orders. Th
 | `RIDER_SLOW_TO_PICKUP` | Assigned more than 15 min ago, not picked up |
 | `TRAFFIC_OR_DISTANCE` | The ride lost the most time (step 3) |
 
-3. If no rule matches, the stage that lost the most time gives the reason, compared with the first ETA: payment → `PAYMENT_PENDING`, kitchen → `KITCHEN_DELAY`, search → `NO_RIDER_AVAILABLE` (or `OFFERS_NOT_ACCEPTED` after 3 failed offers), pickup → `RIDER_SLOW_TO_PICKUP`, the rest → `TRAFFIC_OR_DISTANCE`. So an order that the kitchen has delayed keeps this reason on the way, and delivered orders have a reason too.
+3. If no rule matches, the stage that lost the most time gives the reason, compared with the first ETA: payment → `PAYMENT_PENDING`, kitchen → `KITCHEN_DELAY`, search → `NO_RIDER_AVAILABLE` (or `OFFERS_NOT_ACCEPTED` after 3 failed offers), pickup → `RIDER_SLOW_TO_PICKUP`, the rest → `TRAFFIC_OR_DISTANCE` (the rest counts only once a rider is assigned). So an order that the kitchen has delayed keeps this reason on the way, and delivered orders have a reason too.
 
 The job remembers in Redis where a rider with an order has stopped, so pings do not change. It removes a reason only when the arrival is 1 minute or more before the promised time, and writes at most one event in 2 minutes, so that an order at the limit does not fill the timeline. If Redis fails during a run, orders with a rider keep their reason.
 
@@ -1843,7 +1843,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
-4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (at most 5 s for each of the two worker modules, 10 s in total), then exits. In the role `all`, the jobs finish first, and streams stay open until then.
+4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (at most 3 s for each of the three worker modules, 9 s in total), then exits. In the role `all`, the jobs finish first, and streams stay open until then.
 5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. From Section 8, its tracking stream must show every step in time. From Section 9, a question to the AI support must get the right status, with or without OpenAI. Section 10 adds the audit.
 
 ### 25.4 Local

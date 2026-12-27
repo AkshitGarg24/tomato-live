@@ -4,6 +4,7 @@ import { IsIn, IsOptional } from 'class-validator';
 import { Page, PageQuery } from '../../common/pagination/page';
 import { IsText } from '../../common/validation/is-text.decorator';
 import { dispatchStatus, orderStatus, paymentStatus } from '../../database/schema/orders';
+import { DELAY_REASONS } from '../support/delay-classifier';
 import { ETA_STAGES } from '../tracking/eta';
 
 export type OrderStatus = (typeof orderStatus.enumValues)[number];
@@ -190,7 +191,13 @@ export class OrderDto {
   @ApiProperty({ description: 'Whether the order arrives, or arrived, after the promised time.' })
   is_late!: boolean;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      `Only for a late order: ${DELAY_REASONS.join(', ')}. Checked every 30 seconds, so it can be ` +
+      'null for a moment although "is_late" is true.',
+  })
   delay_reason!: string | null;
 
   @ApiProperty({ type: OrderRiderDto, nullable: true })
