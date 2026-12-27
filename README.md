@@ -93,6 +93,7 @@ It is a stream of server-sent events (SSE). Without `-N`, `curl` would hold the 
 | `assignment` | A rider has accepted                                                                  |
 | `location`   | For each location of the rider, with the new ETA                                      |
 | `eta`        | The ETA has changed without a new location                                            |
+| `delay`      | The order is late, or late for another reason: `reason_code`                          |
 | `end`        | After DELIVERED or CANCELLED. Then the server closes the stream                       |
 
 Each event has an `id`. To get everything that happened after a lost connection, open the stream again with the last `id` in the header `Last-Event-ID: <id>`. The missed events come first, then a new `snapshot`. Most SSE libraries do this by themselves. They also connect again after the last event, so a client must close its stream when it gets `end`. The token goes only into the `Authorization` header, never into the URL. The `EventSource` of browsers cannot send this header; use `fetch` or a library there.

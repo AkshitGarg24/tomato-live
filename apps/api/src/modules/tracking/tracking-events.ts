@@ -1,7 +1,12 @@
 import type { MessageEvent } from '@nestjs/common';
 import type { OrderRiderDto, OrderStatus } from '../orders/orders.dto';
 import type { OrderRows } from '../orders/to-order-dto';
-import type { AssignmentEventDto, DispatchEventDto, StatusEventDto } from './tracking.dto';
+import type {
+  AssignmentEventDto,
+  DelayEventDto,
+  DispatchEventDto,
+  StatusEventDto,
+} from './tracking.dto';
 
 /**
  * What a customer sees of a row of the timeline, or nothing. The only place that decides it: before
@@ -30,6 +35,11 @@ export function toTrackingEvent(
     case 'RIDER_ASSIGNED': {
       const data: AssignmentEventDto = { ...common, rider: rider! };
       return { id: String(id), type: 'assignment', data };
+    }
+    case 'DELAYED': {
+      const { reason_code } = payload as DelayEventDto;
+      const data: DelayEventDto = { ...common, reason_code };
+      return { id: String(id), type: 'delay', data };
     }
     default:
       return undefined;

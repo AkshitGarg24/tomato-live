@@ -1126,7 +1126,7 @@ Details in §16. **Body:** `{ "question": "where is my order?", "order_id": "opt
 |---|---|
 | `GET /api/admin/orders?status=&late=true` | All orders with filters |
 | `GET /api/admin/riders?online=true` | Riders with load, position, last seen |
-| `GET /api/admin/delays?since=` | Orders with a stored delay reason, created since then (default: the last 24 hours), newest first, also ended ones. `{ counts, data: [{ order_id, status, restaurant_id, rider_id, reason_code, minutes_past_promise, promised_delivery_at, created_at }], next_cursor }`; `counts` per reason covers all pages. Built in Section 9 |
+| `GET /api/admin/delays?since=` | Orders with a stored delay reason, created since then (a time with a time zone; default: the last 24 hours), newest first, also ended ones. `{ counts, data: [{ order_id, status, restaurant_id, rider_id, reason_code, minutes_past_promise, promised_delivery_at, created_at }], next_cursor }`; `counts` per reason covers all pages, `minutes_past_promise` is rounded up. Built in Section 9 |
 | `GET /api/admin/audit` | Invariant audit (§19.1) |
 | `GET /api/admin/stats` | KPIs: orders by status, time-to-assign p50/p95, expired offers, online riders |
 

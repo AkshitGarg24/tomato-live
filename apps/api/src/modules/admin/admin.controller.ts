@@ -1,5 +1,5 @@
-import { Body, Controller, Post } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ApiNeedsToken } from '../../common/auth/api-needs-token.decorator';
 import {
   ApiErrorResponse,
@@ -9,13 +9,18 @@ import { UserResponse } from '../auth/auth.dto';
 import { Roles } from '../auth/roles.decorator';
 import { NewUserDto } from './admin.dto';
 import { AdminService } from './admin.service';
+import { DelaysQuery, DelaysResponse, SINCE_ISSUE } from './delays.dto';
+import { DelaysService } from './delays.service';
 
 @ApiTags('Admin')
 @ApiNeedsToken()
 @Controller('api/admin')
 @Roles('admin')
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly delays: DelaysService,
+  ) {}
 
   @Post('users')
   @ApiOperation({ summary: 'Create a user of any role' })
@@ -26,5 +31,18 @@ export class AdminController {
   })
   async createUser(@Body() body: NewUserDto): Promise<UserResponse> {
     return { user: await this.admin.createUser(body) };
+  }
+
+  @Get('delays')
+  @ApiOperation({
+    summary: 'List late orders with their reasons',
+    description:
+      'Every order with a stored reason, newest first, also delivered and cancelled ones. The reasons ' +
+      'are checked every 30 seconds.',
+  })
+  @ApiOkResponse({ type: DelaysResponse })
+  @ApiInvalidInput('since', SINCE_ISSUE)
+  listDelays(@Query() query: DelaysQuery): Promise<DelaysResponse> {
+    return this.delays.list(query);
   }
 }

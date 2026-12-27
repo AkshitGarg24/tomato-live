@@ -12,6 +12,7 @@ import { createLogger } from '../../src/common/logger/logger';
 import { connectDatabase, type Database } from '../../src/database/connect-database';
 import { databaseTime } from '../../src/database/database-time';
 import { orderEvents, orders } from '../../src/database/schema/orders';
+import type { DelaysResponse } from '../../src/modules/admin/delays.dto';
 import { LocationService } from '../../src/modules/location/location.service';
 import { RiderStopsService } from '../../src/modules/location/rider-stops.service';
 import { OrderDelayService } from '../../src/modules/orders/order-delay.service';
@@ -19,8 +20,9 @@ import type { OrderDto, OrdersResponse } from '../../src/modules/orders/orders.d
 import { DELAY_CHECK_QUEUE, DelaySweeper } from '../../src/modules/support/delay-sweeper';
 import { DelayModule } from '../../src/modules/support/delay.module';
 import { DelayService } from '../../src/modules/support/delay.service';
-import { customer, rider, staffOf } from '../support/callers';
-import { bearerOf } from '../support/event-stream';
+import { TrackingTimes } from '../../src/modules/tracking/tracking-times';
+import { admin, customer, rider, staffOf } from '../support/callers';
+import { bearerOf, openStream } from '../support/event-stream';
 import { createTestApp, createTestModule, createTestWorker, TestApp } from '../support/test-app';
 import { createTestDatabase } from './setup/test-database';
 import { connectTestRedis, recordMessages, testRedisUrl } from './setup/test-redis';
@@ -55,6 +57,9 @@ beforeAll(async () => {
   await redis.flushdb();
   modules = await createTestModule(DelayModule, { database, redis });
   testApp = await createTestApp([], {}, await connect());
+  // So long that a stream learns of a delay only from the message.
+  Object.assign(testApp.app.get(TrackingTimes, { strict: false }), { checkEveryMs: 600_000 });
+  await testApp.app.listen(0, '127.0.0.1');
   messages = await recordMessages();
   // The tests call process() themselves, so nothing is ever added to a queue.
   const queue = { name: 'test', on: () => undefined } as unknown as Queue;
@@ -479,6 +484,201 @@ it('shows the reason only while the order is late, alone and in both lists', asy
     .where(eq(orders.id, id));
   const onTime = { id, is_late: false, delay_reason: null };
   expect(await read()).toMatchObject([onTime, onTime, onTime]);
+});
+
+describe('the tracking stream', () => {
+  const dataOf = async (id: string) =>
+    (await delayedEvents(id)).map((event) => ({
+      id: String(event.id),
+      type: 'delay',
+      data: {
+        order_id: id,
+        reason_code: (event.payload as { reason_code: string }).reason_code,
+        at: event.createdAt.toISOString(),
+      },
+    }));
+
+  it('sends each new reason', async () => {
+    const { id, customerId } = await unpaid();
+    const stream = await openStream(testApp.app, customer(customerId), id);
+    try {
+      await stream.next('snapshot');
+      await sweeper.process();
+      await stream.next('delay');
+
+      await ageEvents(id, 3);
+      await database
+        .update(orders)
+        .set({ status: 'ACCEPTED', acceptedAt: ago(30) })
+        .where(eq(orders.id, id));
+      await sweeper.process();
+      const second = await stream.next('delay', 2);
+
+      const [, expected] = await dataOf(id);
+      expect(second).toEqual(expected);
+      expect(stream.of('delay').map(({ data }) => data.reason_code)).toEqual([
+        'PAYMENT_PENDING',
+        'KITCHEN_DELAY',
+      ]);
+      expect(stream.types).toEqual(['snapshot', 'delay', 'delay']);
+    } finally {
+      stream.leave();
+    }
+  });
+
+  it('sends a reason that the client has missed, before the snapshot', async () => {
+    const { id, customerId } = await unpaid();
+    const [placed] = await database
+      .insert(orderEvents)
+      .values({ orderId: id, type: 'ORDER_PLACED', actorType: 'customer' })
+      .returning();
+    await sweeper.process();
+    const stream = await openStream(testApp.app, customer(customerId), id, {
+      lastEventId: String(placed!.id),
+    });
+    try {
+      const snapshot = await stream.next('snapshot');
+
+      expect(stream.events).toEqual([...(await dataOf(id)), snapshot]);
+      expect(snapshot.data).toMatchObject({ is_late: true, delay_reason: 'PAYMENT_PENDING' });
+    } finally {
+      stream.leave();
+    }
+  });
+});
+
+describe('GET /api/admin/delays', () => {
+  // The orders of other tests must not be in the list.
+  beforeEach(() => database.update(orders).set({ delayReason: null }));
+
+  const get = (query: object = {}, user: AuthUser = admin) =>
+    request(testApp.app.getHttpServer())
+      .get('/api/admin/delays')
+      .query(query)
+      .set('Authorization', bearerOf(testApp.app, user));
+  const list = async (query?: object) => (await get(query).expect(200)).body as DelaysResponse;
+  const idsOf = ({ data }: DelaysResponse) => data.map(({ order_id }) => order_id);
+  const delayed = (changes: Changes = {}) => unpaid({ delayReason: 'KITCHEN_DELAY', ...changes });
+
+  it.each([customer(randomUUID()), staffOf(randomUUID()), rider(randomUUID())])(
+    'refuses a $role',
+    async (user) => {
+      expect((await get({}, user).expect(403)).body).toMatchObject({
+        error: { code: 'FORBIDDEN' },
+      });
+    },
+  );
+
+  it('shows active and ended orders with a reason, newest first', async () => {
+    const { id: riderId } = await createRider(database);
+    const cancelled = await delayed({
+      status: 'CANCELLED',
+      createdAt: ago(50),
+      promisedDeliveryAt: ago(20),
+      cancelledAt: ago(15),
+    });
+    const delivered = await delayed({
+      status: 'DELIVERED',
+      riderId,
+      delayReason: 'TRAFFIC_OR_DISTANCE',
+      createdAt: ago(40),
+      promisedDeliveryAt: new Date(ago(10).getTime() - 1_000),
+      deliveredAt: ago(10),
+    });
+    const active = await delayed({ createdAt: ago(30), promisedDeliveryAt: ago(8.5) });
+    const expectedLate = await delayed({ createdAt: ago(20), promisedDeliveryAt: inMinutes(5) });
+    await unpaid();
+
+    const { counts, data, next_cursor } = await list();
+    expect(counts).toEqual({ KITCHEN_DELAY: 3, TRAFFIC_OR_DISTANCE: 1 });
+    expect(next_cursor).toBeNull();
+    expect(data.map((item) => [item.order_id, item.minutes_past_promise])).toEqual([
+      [expectedLate.id, 0],
+      [active.id, 9],
+      // 1 second.
+      [delivered.id, 1],
+      [cancelled.id, 5],
+    ]);
+    expect(data[2]).toEqual({
+      order_id: delivered.id,
+      status: 'DELIVERED',
+      restaurant_id: delivered.restaurantId,
+      rider_id: riderId,
+      reason_code: 'TRAFFIC_OR_DISTANCE',
+      minutes_past_promise: 1,
+      promised_delivery_at: delivered.promisedDeliveryAt.toISOString(),
+      created_at: delivered.createdAt.toISOString(),
+    });
+  });
+
+  it('is empty without late orders', async () => {
+    expect(await list()).toEqual({ counts: {}, data: [], next_cursor: null });
+  });
+
+  it('returns every order once across pages, with the counts of all pages', async () => {
+    const created = [];
+    for (const minutes of [30, 20, 20, 20, 10]) {
+      created.push(await delayed({ createdAt: ago(minutes) }));
+    }
+    const pages: DelaysResponse[] = [];
+    let cursor: string | null = null;
+    do {
+      const page = await list({ limit: 2, ...(cursor && { cursor }) });
+      pages.push(page);
+      cursor = page.next_cursor;
+    } while (cursor && pages.length < 10);
+
+    expect(pages.map(({ data }) => data.length)).toEqual([2, 2, 1]);
+    for (const { counts } of pages) expect(counts).toEqual({ KITCHEN_DELAY: 5 });
+    const [oldest, ...equal] = created.map(({ id }) => id);
+    const newest = equal.pop();
+    expect(pages.flatMap(idsOf)).toEqual([newest, ...equal.sort().reverse(), oldest]);
+  });
+
+  it('continues after an order that is no longer late, and has no page after an unknown one', async () => {
+    const older = await delayed({ createdAt: ago(30) });
+    const onTime = await unpaid({ createdAt: ago(20) });
+    await delayed({ createdAt: ago(10) });
+
+    expect(idsOf(await list({ cursor: onTime.id }))).toEqual([older.id]);
+    expect(await list({ cursor: randomUUID() })).toMatchObject({ data: [], next_cursor: null });
+  });
+
+  it('covers the last 24 hours, or the time since the given one', async () => {
+    const dayOld = await delayed({ createdAt: ago(25 * 60) });
+    const recent = await delayed({ createdAt: ago(23 * 60) });
+    expect(idsOf(await list())).toEqual([recent.id]);
+
+    const since = dayOld.createdAt.toISOString();
+    const both = await list({ since });
+    expect(idsOf(both)).toEqual([recent.id, dayOld.id]);
+    expect(both.counts).toEqual({ KITCHEN_DELAY: 2 });
+
+    const inIndia = new Date(dayOld.createdAt.getTime() + 330 * 60_000).toISOString();
+    expect(idsOf(await list({ since: inIndia.replace('Z', '+05:30') }))).toEqual(idsOf(both));
+    expect(idsOf(await list({ since: inMinutes(1).toISOString() }))).toEqual([]);
+  });
+
+  it.each([
+    ['since', '2026-12-27T08:00:00'],
+    ['since', '2026-12-27'],
+    ['since', '2026-02-31T08:00:00Z'],
+    ['since', '2026-12-27T23:59:60Z'],
+    ['since', '2026-W52-1T08:00:00Z'],
+    ['since', ''],
+    ['since', ['2026-12-27T08:00:00Z', '2026-12-26T08:00:00Z']],
+    ['limit', '0'],
+    ['cursor', 'abc'],
+  ])('refuses %s = %j', async (field, value) => {
+    const { body } = (await get({ [field]: value }).expect(400)) as {
+      body: { error: { code: string; details: { fields: { field: string }[] } } };
+    };
+
+    expect(body.error.code).toBe('VALIDATION_FAILED');
+    expect(new Set(body.error.details.fields.map((problem) => problem.field))).toEqual(
+      new Set([field]),
+    );
+  });
 });
 
 it('runs every 30 seconds in the worker, and not in the API', async () => {

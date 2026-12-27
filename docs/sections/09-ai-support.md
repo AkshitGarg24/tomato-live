@@ -429,7 +429,7 @@ Published messages: `{ "type": "delay", "event_id", "reason_code", "at" }` to `c
 
 ### `GET /api/admin/delays`
 
-Admins only. `since` (ISO time, default 24 hours ago) applies to `created_at`; `limit` and `cursor` as in all lists. It contains every order with a stored reason, newest first, also cancelled ones, and delivered ones that were late.
+Admins only. `since` (ISO time with a time zone, otherwise 400; default 24 hours ago) applies to `created_at`; `limit` and `cursor` as in all lists. It contains every order with a stored reason, newest first, also cancelled ones, and delivered ones that were late.
 
 ```json
 {
@@ -445,7 +445,7 @@ Admins only. `since` (ISO time, default 24 hours ago) applies to `created_at`; `
 }
 ```
 
-`counts` covers all orders since that time, not only this page. `minutes_past_promise` is the delivery, the cancellation or now, minus the promised time, and never below 0. An order that is only expected to be late has 0.
+`counts` covers all orders since that time, not only this page. `minutes_past_promise` is the delivery, the cancellation or now, minus the promised time, rounded up, and never below 0. An order that is only expected to be late has 0.
 
 ### Methods
 
@@ -776,7 +776,7 @@ Decided with the comparison:
 ## Batches
 
 - [x] **B1** — 9.1, 9.2, 9.3: the reasons. They work without any question, and the answers need them.
-- [ ] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
+- [x] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
 - [ ] **B3** — 9.6, 9.7: a complete endpoint without OpenAI. M7 then already gives correct answers on the live server.
 - [ ] **B4** — 9.8, 9.9: OpenAI. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
 - [ ] **B5** — 9.10: proof and delivery.
@@ -843,3 +843,13 @@ Answers of the owner with the batch plan, and changes to the design:
 - Review (`docs/reviews/section-09/B1-code-review.md`), both minor, both accepted by the owner and fixed with tests:
   - 1 (a silence counted as standing at the first ping after it): the key also stores the last ping seen. After more than `RIDER_OFFLINE_SECONDS`, the standing time starts again.
   - 2 (no test for a failure of the standing times during a run): two cases added, failure and no answer.
+
+**B2 (2026-12-27)**
+
+- 9.4 done: the tracking stream sends `delay` for each new reason, also after a lost connection. Tests: `tracking-events.spec.ts`, "the tracking stream" in `delays.int-spec.ts`.
+- 9.5 done: `GET /api/admin/delays` with the number of orders per reason. Test: "GET /api/admin/delays" in `delays.int-spec.ts`.
+- Answers of the owner with the batch plan: `since` needs a time zone, `minutes_past_promise` is rounded up, and the README names `delay` now instead of in B5.
+- Proof that the tests find mistakes, then undone: without the event, two stream tests fail; if the order of the cursor must still have a reason, one list test fails.
+- Not tried by hand with `npm run dev`. The live check of the section covers it (unpaid order, stream and list).
+- Review (`docs/reviews/section-09/B2-code-review.md`), one minor finding:
+  - 1 (`since=9999-12-31T23:59:59-23:00` is the year 10000 in UTC, which Postgres refuses, so the answer would be a 500 instead of a 400): **rejected** by the owner. Only an admin can send it, and nothing is changed or lost.

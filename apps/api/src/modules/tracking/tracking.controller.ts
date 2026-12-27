@@ -20,6 +20,7 @@ import { IdParam } from '../../common/pipes/id-param.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
   AssignmentEventDto,
+  DelayEventDto,
   DispatchEventDto,
   EndEventDto,
   EtaEventDto,
@@ -41,6 +42,7 @@ const EVENTS = [
   AssignmentEventDto,
   LocationEventDto,
   EtaEventDto,
+  DelayEventDto,
   EndEventDto,
 ];
 
@@ -56,9 +58,10 @@ export class TrackingController {
     description:
       'For everyone who may read the order. A new stream starts with "snapshot": the order and the ' +
       'position of its rider. Then "status", "dispatch" (the search for a rider), "assignment" (a ' +
-      'rider has accepted), "location" (each new position of the rider, with the ETA) and "eta" (the ' +
-      'ETA has changed without a new position) follow. After "end", the order is delivered or ' +
-      'cancelled and the server closes the connection: do not connect again. ' +
+      'rider has accepted), "location" (each new position of the rider, with the ETA), "eta" (the ' +
+      'ETA has changed without a new position) and "delay" (the order is late, or late for another ' +
+      'reason) follow. After "end", the order is delivered or cancelled and the server closes the ' +
+      'connection: do not connect again. ' +
       'After a lost connection, send the id of the last event as Last-Event-ID, and you first get ' +
       'everything you have missed, and then a new "snapshot". A comment ": ping" comes every 15 s. The token is only accepted ' +
       'in the Authorization header, so use fetch or curl -N, not EventSource of the browser. ' +

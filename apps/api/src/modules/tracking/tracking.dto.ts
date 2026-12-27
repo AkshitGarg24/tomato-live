@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { dispatchStatus, orderStatus } from '../../database/schema/orders';
 import { EtaDto, OrderDto, OrderRiderDto, type OrderStatus } from '../orders/orders.dto';
+import { DELAY_REASONS, type DelayReason } from '../support/delay-classifier';
 
 export class RiderLocationDto {
   @ApiProperty({ example: 12.9712 })
@@ -71,6 +72,12 @@ export class LocationEventDto extends RiderLocationDto {
 export class EtaEventDto extends TrackingEventDto {
   @ApiProperty()
   eta!: EtaDto;
+}
+
+/** Event "delay". */
+export class DelayEventDto extends TrackingEventDto {
+  @ApiProperty({ enum: DELAY_REASONS })
+  reason_code!: DelayReason;
 }
 
 /** Event "end". */

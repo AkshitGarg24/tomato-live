@@ -47,6 +47,14 @@ it('shows the rider after the accept', () => {
   });
 });
 
+it('shows why the order is late, and nothing else of the event', () => {
+  expect(eventOf('DELAYED', { reason_code: 'KITCHEN_DELAY', internal: 'x' })).toEqual({
+    id: '7',
+    type: 'delay',
+    data: { ...common, reason_code: 'KITCHEN_DELAY' },
+  });
+});
+
 it.each(['ORDER_PLACED', 'PAYMENT_SUCCEEDED', 'PAYMENT_REFUNDED', 'SOMETHING_NEW'])(
   '%s shows nothing',
   (type) => expect(eventOf(type, { to: 'READY' })).toBeUndefined(),
