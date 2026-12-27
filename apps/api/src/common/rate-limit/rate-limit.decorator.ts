@@ -3,12 +3,11 @@ import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { ApiErrorResponse } from '../errors/api-error-response.decorator';
 import { clientAddress } from './client-address';
+import { HIGH_LIMIT } from './rate-limit-store';
 
 export const MINUTE_MS = 60_000;
 /** For every endpoint without one of the decorators below. */
 export const DEFAULT_LIMIT = 600;
-// Ten times what the judges send in total, even if one user sends everything (D28).
-const HIGH_LIMIT = 1_500;
 
 interface Options {
   /** Counts the requests with the same email and address together. */
@@ -28,7 +27,10 @@ export function RateLimit(limit: number, { byEmail }: Options = {}): MethodDecor
   );
 }
 
-/** For endpoints that riders and customers use all the time. */
+/**
+ * For endpoints that riders and customers use all the time. Ten times what the judges send in total,
+ * even if one user sends everything (D28).
+ */
 export const HighRateLimit = () => Throttle({ default: { limit: HIGH_LIMIT, ttl: MINUTE_MS } });
 
 export const NoRateLimit = () => SkipThrottle();

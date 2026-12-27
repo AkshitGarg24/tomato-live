@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { createLogger } from '../../src/common/logger/logger';
 import { BEHIND_PROXY } from '../../src/common/rate-limit/client-address';
+import { HIGH_LIMIT, RateLimitStore } from '../../src/common/rate-limit/rate-limit-store';
 import { connectRedis } from '../../src/redis/connect-redis';
 import { customer, rider } from '../support/callers';
 import { bearerOf } from '../support/event-stream';
@@ -143,6 +144,17 @@ describe('rate limits', () => {
         .set('Authorization', bearerOf(testApp.app, user));
       expect([path, headers['ratelimit-limit']]).toEqual([path, '1500']);
     }
+  });
+
+  it('of 1,500 also hold, without a request to Redis', async () => {
+    const store = new RateLimitStore(redis);
+    const count = (key: string, ttlMs: number) => store.increment(key, ttlMs, HIGH_LIMIT);
+    for (let index = 0; index < HIGH_LIMIT; index++) await count('first', 60_000);
+    expect(await count('first', 60_000)).toMatchObject({ isBlocked: true, timeToExpire: 60 });
+    expect(await count('second', 20)).toMatchObject({ isBlocked: false, totalHits: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(await count('second', 20)).toMatchObject({ totalHits: 1 });
+    expect(await redis.keys('*')).toEqual([]);
   });
 
   it('do not exist for webhooks, the eval hook and the health check', async () => {
