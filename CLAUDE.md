@@ -85,7 +85,7 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 
 - **Postgres is the source of truth.** Correctness (no double assignment, no over-capacity, legal transitions, idempotency) is enforced by **DB constraints + conditional `UPDATE ... WHERE` in transactions**, not by app-level checks alone. Redis locks are optimisations only.
 - **All expiry/time comparisons use the DB clock**, never `Date.now()` across processes. Offers use `clock_timestamp()`, because `now()` is the start of the transaction. Two exceptions (master plan §8) use the server clock: the time window of the webhook signature, so that a forged request is rejected without a query, and the last-seen times of riders, so that a ping needs no query. The order of two pings and the ETA after a ping use the server clock too, but only decide what is shown.
-- **No dispatch or slow work inside HTTP requests** — use the queue/worker.
+- **No dispatch or slow work inside HTTP requests** — use the queue/worker. One exception: `POST /api/support/ask` waits for OpenAI (at most 8 s), because the caller needs this answer. It holds no database connection in the meantime.
 - **Location pings never write to Postgres** (one Redis pipeline). Every valid ping is applied; no speed/timestamp filtering.
 - **State changes write an `order_events` row in the same transaction** (timeline). Publishing to Redis and enqueueing jobs happen **after commit**; sweepers recover anything missed (no outbox relay).
 - **Global lock order for orders/offers/riders: order → offer → rider**, through one helper; retry on deadlock (`40P01`). Offer inserts use `ON CONFLICT DO NOTHING RETURNING`.
