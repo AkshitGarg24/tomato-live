@@ -273,7 +273,10 @@ describe('the connection', () => {
   it('is never opened by a worker', async () => {
     const shared = await connectTestRedis(DATABASE_NUMBER);
     const duplicate = jest.spyOn(shared, 'duplicate');
-    const worker = await createTestWorker({}, { ...fakeStores(), redis: shared });
+    const worker = await createTestWorker(
+      { REDIS_URL: testRedisUrl(DATABASE_NUMBER) },
+      { ...fakeStores(), redis: shared },
+    );
     await worker.init();
 
     // BullMQ copies the connection too. Only ours does not subscribe again itself.

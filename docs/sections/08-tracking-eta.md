@@ -733,3 +733,4 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Finding 1 (a test of B4 can fail at random): accepted, it now writes a status and its event in one transaction, also in the test of the Redis outage.
 - Finding 2 (T2 with 10 rounds is not recorded): accepted, recorded here and under "Definition of done". The number stays.
 - Finding 3 (a line stands twice): accepted, removed.
+- After the push, CI failed in a test of B2: its worker had no `REDIS_URL`, and on the laptop the Redis of `docker compose` hid this. Fixed. The default address in tests is now one where nothing listens, so such a mistake also fails on the laptop.

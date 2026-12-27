@@ -29,7 +29,8 @@ const testConfig = (env: NodeJS.ProcessEnv) =>
     // Without background jobs. The default role would also connect BullMQ to Redis.
     PROCESS_ROLE: 'api',
     DATABASE_URL: 'postgres://localhost/unused',
-    REDIS_URL: 'redis://localhost',
+    // Nothing listens there. On the usual port, the Redis of docker compose would hide a missing URL.
+    REDIS_URL: 'redis://localhost:1',
     JWT_SECRET: 'a'.repeat(32),
     WEBHOOK_SECRET: 'webhook-secret',
     ...env,
