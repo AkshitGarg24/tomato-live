@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 13 — Polish ⬜ not started. Next: final check of the documents (P11). Sections 1 to 10 are done (`docs/sections/`). Of Section 11, rate limiting is live; of Section 12, the ops dashboard is live. **Skipped because of the deadline:** `simulate.ts` (Section 10), three live checks by hand (end of the Section 9 file). **Open for the owner:** Hobby plan, uptime monitor
+- **Current section:** 13 — Polish 🟨 in progress: README, `ARCHITECTURE.md`, demo users and ADRs are written. Next: publish, create the demo users on the live server, submit. Sections 1 to 10 are done (`docs/sections/`). Of Section 11, rate limiting is live; of Section 12, the ops dashboard is live. **Skipped because of the deadline:** `simulate.ts` (Section 10), three live checks by hand (end of the Section 9 file). **Open for the owner:** Hobby plan, uptime monitor
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -25,7 +25,7 @@
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ✅ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | 🟨 |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | 🟨 |
-| 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
+| 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | 🟨 |
 
 Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + deployed)
 

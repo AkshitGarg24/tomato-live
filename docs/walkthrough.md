@@ -302,7 +302,7 @@ The model only writes the sentence. Everything else comes from our code:
 
 ### How good is the real model?
 
-`npm run evaluate:support` asks the real Gemini the 32 questions in [`support-scenarios.ts`](../apps/api/test/support/support-scenarios.ts). They cover each status, each reason for a delay, difficult questions and attacks. The result is in the [README](../README.md#ask-the-ai-support).
+`npm run evaluate:support` asks the real Gemini the 32 questions in [`support-scenarios.ts`](../apps/api/test/support/support-scenarios.ts). They cover each status, each reason for a delay, difficult questions and attacks. The result is in the [README](../README.md#results).
 
 ### Can a customer trick the assistant?
 
