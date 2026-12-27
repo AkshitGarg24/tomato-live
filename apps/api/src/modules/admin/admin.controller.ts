@@ -9,6 +9,8 @@ import { UserResponse } from '../auth/auth.dto';
 import { Roles } from '../auth/roles.decorator';
 import { NewUserDto } from './admin.dto';
 import { AdminService } from './admin.service';
+import { AuditResponse } from './audit.dto';
+import { AuditService } from './audit.service';
 import { DelaysQuery, DelaysResponse, SINCE_ISSUE } from './delays.dto';
 import { DelaysService } from './delays.service';
 
@@ -20,6 +22,7 @@ export class AdminController {
   constructor(
     private readonly admin: AdminService,
     private readonly delays: DelaysService,
+    private readonly audits: AuditService,
   ) {}
 
   @Post('users')
@@ -44,5 +47,17 @@ export class AdminController {
   @ApiInvalidInput('since', SINCE_ISSUE)
   listDelays(@Query() query: DelaysQuery): Promise<DelaysResponse> {
     return this.delays.list(query);
+  }
+
+  @Get('audit')
+  @ApiOperation({
+    summary: 'Check that no rule was ever broken',
+    description:
+      'Ten checks of all stored data, such as "no order has two riders" and "no rider carries too many ' +
+      'orders". The answer is also 200 if a check fails.',
+  })
+  @ApiOkResponse({ type: AuditResponse })
+  audit(): Promise<AuditResponse> {
+    return this.audits.run();
   }
 }

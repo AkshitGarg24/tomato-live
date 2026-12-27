@@ -25,7 +25,8 @@
     "image:build": "docker build --tag tomato-live .",
     "check:image": "node scripts/check-image.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "sign-webhook": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sign-webhook.ts"
+    "sign-webhook": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sign-webhook.ts",
+    "eval-scenario": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/eval-scenario.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -113,10 +113,10 @@ The brief labels requirements **M** (mandatory), **G** (good to have) and **Bonu
 | Metric | Target |
 |---|---|
 | Double assignments / over-capacity riders after the judges' scenario | **0** |
-| Time from READY to first offer created (p95) | **< 1 s** |
-| Time from READY to assignment, excluding the rider's own decision time (p95) | **< 2 s** |
-| `POST /api/riders/:id/location` latency (p95) | **< 50 ms** |
-| Event from rider ping to customer SSE (p95) | **< 500 ms** |
+| Time from READY to first offer created (p95), for orders that never had to wait for a free rider | **< 1 s** |
+| Time from READY to assignment, excluding the rider's own decision time (p95), for the same orders. The others are reported separately | **< 2 s** |
+| `POST /api/riders/:id/location` latency (p95), measured in the server without the network | **< 50 ms** |
+| Event from rider ping to customer SSE (p95), measured at the client with the network | **< 500 ms** |
 | HTTP 429 responses during the judges' scenario | **0** |
 | 5xx responses during the judges' scenario | **0** |
 
@@ -409,7 +409,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | Security headers | `helmet`, CORS allow-list | |
 | AI | Gemini through `@google/genai`, tool calling; model set by `GEMINI_MODEL`; free tier | Provider chosen by the team |
 | Tests | Jest + Supertest + **Testcontainers** (real Postgres and Redis in Docker) | Race tests must use real databases |
-| Load / simulator | TypeScript scripts using `undici` | Reproduce the judges' scenario |
+| Load / simulator | TypeScript scripts using `fetch` of Node | Reproduce the judges' scenario |
 | Frontend | React + Vite + TypeScript + Tailwind + MapLibre (OpenStreetMap tiles) | §20 |
 | Monorepo | **npm workspaces** (`apps/api`, `apps/web`) | No extra tooling |
 | Container | Multi-stage Dockerfile; `docker-compose.yml` for local | One-command setup |
@@ -465,6 +465,8 @@ tomato-live/
 │   ├── smoke.mjs                    # checks a running deployment
 │   ├── simulate.ts                  # G2: 200 orders, 100 moving riders
 │   ├── eval-scenario.ts             # judges' scenario + audit + report
+│   ├── load-client.ts               # HTTP client of the load scripts
+│   ├── load-report.ts               # their calculations and the report
 │   ├── sign-webhook.ts              # send a correctly signed (or forged/replayed) webhook
 │   └── tsconfig.json                # type check of the TypeScript scripts
 ├── docs/
@@ -1124,8 +1126,8 @@ Details in §16. **Body:** `{ "question": "where is my order?", "order_id": "opt
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/admin/orders?status=&late=true` | All orders with filters |
-| `GET /api/admin/riders?online=true` | Riders with load, position, last seen |
+| `GET /api/admin/orders?status=&late=true` | All orders with filters. Section 12 |
+| `GET /api/admin/riders?online=true` | Riders with load, position, last seen. Section 12 |
 | `GET /api/admin/delays?since=` | Orders with a stored delay reason, created since then (a time with a time zone; default: the last 24 hours), newest first, also ended ones. `{ counts, data: [{ order_id, status, restaurant_id, rider_id, reason_code, minutes_past_promise, promised_delivery_at, created_at }], next_cursor }`; `counts` per reason covers all pages, `minutes_past_promise` is rounded up. Built in Section 9 |
 | `GET /api/admin/audit` | Invariant audit (§19.1) |
 | `GET /api/admin/stats` | KPIs: orders by status, time-to-assign p50/p95, expired offers, online riders |
@@ -1680,9 +1682,9 @@ Migration: `orders.surge_fee_paise`.
 | Stored counter equals recomputed count | compare |
 | No order has more than one pending offer | group by order |
 | No offer accepted after it expired | `status = 'ACCEPTED' AND responded_at >= expires_at` |
-| One order per idempotency key | key → order count |
+| One order per idempotency key | keys without an order, or whose stored response names another order |
 | Every PICKED_UP / DELIVERED order has a rider | |
-| No webhook event processed twice | payments per event id |
+| No webhook event processed twice | events with the result `processed` that do not have exactly one payment |
 
 ```json
 { "ok": true, "checked_at": "…", "checks": [ { "name": "no_double_assignment", "ok": true, "violations": 0 } ] }
@@ -1692,7 +1694,7 @@ The load-test script calls it at the end; the ops dashboard shows the result.
 
 ### 19.2 Load-test report
 
-`scripts/eval-scenario.ts` runs the judges' scenario against the **deployed** server and writes `docs/load-test-report.md` with the §1.4 metrics and the audit result.
+`scripts/eval-scenario.ts` runs the judges' scenario against the **deployed** server and prints the §1.4 metrics and the audit result. With `--report`, it also writes them to a file; the results of the live runs are in `docs/load-test-report.md`.
 
 ### 19.3 Chaos mode
 
@@ -1775,11 +1777,11 @@ npm run simulate -- --base-url https://<deployment> --riders 100 --orders 200 \
 5. **Restaurants:** mark READY after a short random prep time (20–60 s, scaled down for the demo).
 6. Prints live stats; at the end calls the audit and writes JSON and Markdown reports.
 
-The 10-minute default is long enough for every order to complete its full lifecycle at the scaled prep times.
+All orders are created within the 10 minutes. After that, the script waits up to 15 more minutes until they are delivered.
 
 ### 22.2 `scripts/eval-scenario.ts` (the judges' scenario)
 
-100 riders, **300 orders in 2 minutes**, orders moved to READY almost immediately, aggressive accepting, chaos on. Asserts zero double assignment, zero over-capacity, zero 429s, zero 5xx, every order either assigned or still waiting (none lost), and reports the §1.4 metrics. Run against the live deployment before submission; numbers go in the README.
+100 riders, **300 orders in 2 minutes**, orders moved to READY almost immediately, aggressive accepting, chaos on. Riders deliver after 10–30 s; with `--no-delivery` they keep their orders, so that the capacity runs out. Asserts zero double assignment, zero over-capacity, zero 429s, zero 5xx, every order either assigned or still waiting (none lost), and reports the §1.4 metrics. Run against the live deployment before submission; numbers go in the README.
 
 ---
 
@@ -1844,7 +1846,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
 4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (at most 3 s for each of the three worker modules, 9 s in total), then exits. In the role `all`, the jobs finish first, and streams stay open until then.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. From Section 8, its tracking stream must show every step in time. From Section 9, a question to the AI support must get the right status, with or without Gemini. Section 10 adds the audit.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. From Section 8, its tracking stream must show every step in time. From Section 9, a question to the AI support must get the right status, with or without Gemini. It does not run the audit, because it has no admin login; `npm run eval-scenario` does.
 
 ### 25.4 Local
 

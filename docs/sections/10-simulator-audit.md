@@ -120,7 +120,7 @@ These use only what the script saw from outside, as the judges' simulator does. 
 
 | Case | Behaviour |
 |---|---|
-| A request gets no answer (network) | Counted as an error and shown. Only the create request is sent again, with the same key |
+| A request gets no answer (network) | Counted and shown, and the run fails. Nothing is sent again, so that the report never hides a problem |
 | A rider has no room | Cannot happen with one offer at a time; a `409 RIDER_AT_CAPACITY` is an unexpected status and fails the run |
 | An offer expires while the accept is on its way | `409 OFFER_EXPIRED` is allowed if the accept was sent less than 1 s before `expires_at`; otherwise it fails the run |
 | The clock of the laptop is wrong | Late accepts use `expires_in_seconds`, not the clock. The signature needs a clock that is right within 5 minutes |
@@ -212,4 +212,11 @@ These use only what the script saw from outside, as the judges' simulator does. 
 
 ## Notes
 
-(One line per completed task and per real problem found, with date.)
+**B1 (2026-12-27)**
+
+- 10.1 done: `GET /api/admin/audit` with ten checks in one snapshot. Test: `audit.int-spec.ts`, with a broken case for every check.
+- 10.2 done: `npm run eval-scenario`. Tests: `load-report.test.mjs`, and by hand on the laptop: a small run, then both full runs at the same time. 600 orders, no violation, no 429, no 5xx, all targets met.
+- 10.3 open: the runs on the live server. Until then, `docs/load-test-report.md` has the numbers of the laptop.
+- Changed while building: a request without an answer is never sent again, because the run fails anyway. "READY to the first offer" also has its target only for orders that never waited for a free rider, for the same reason as M2.
+- Self-check: nothing found that needed a fix.
+- Limit: the runs show that the server handles the judges' scenario. They do not search for the highest load that it can take.

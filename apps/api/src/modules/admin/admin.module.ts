@@ -4,11 +4,12 @@ import { RestaurantsModule } from '../restaurants/restaurants.module';
 import { RidersModule } from '../riders/riders.module';
 import { AdminController } from './admin.controller';
 import { AdminService } from './admin.service';
+import { AuditService } from './audit.service';
 import { DelaysService } from './delays.service';
 
 @Module({
   imports: [AuthModule, RestaurantsModule, RidersModule],
   controllers: [AdminController],
-  providers: [AdminService, DelaysService],
+  providers: [AdminService, AuditService, DelaysService],
 })
 export class AdminModule {}

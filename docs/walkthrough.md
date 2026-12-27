@@ -119,7 +119,7 @@ A ping never writes to Postgres, and does not read from it either: the token alo
 
 - **Old positions are replaced.** The data grows with the number of riders, not with the number of pings.
 - **More API servers can be added,** because they keep no positions in their own memory.
-- **Our estimate for today's peak** is about 5,000 riders online, each sending every 5 s: about 1,000 pings per second. Ten times that is about 10,000. The assumptions are in the [master plan, §13.3](TOMATO_LIVE_MASTER_PLAN.md#133-how-location-writes-scale). These numbers are calculated, not measured; the load test of Section 10 measures them.
+- **Our estimate for today's peak** is about 5,000 riders online, each sending every 5 s: about 1,000 pings per second. Ten times that is about 10,000. The assumptions are in the [master plan, §13.3](TOMATO_LIVE_MASTER_PLAN.md#133-how-location-writes-scale). These numbers are calculated, not measured. The [load test](load-test-report.md) measured only the scale of the judges' scenario: 100 riders, about 20 pings per second.
 - **When one Redis is no longer enough,** each city gets its own, because an order is never offered to a rider in another city. Riders without an order can also send less often.
 
 **Test:** [`location.int-spec.ts`](../apps/api/test/integration/location.int-spec.ts) runs with a database that answers no query, and records the commands that Redis receives.
@@ -201,7 +201,7 @@ Each order becomes a job in a queue. A worker runs up to 20 of these jobs at onc
 - **Two jobs for the same order:** the queue ignores the second one while the first one waits, and starts it afterwards if the first one is running. If both ran at once, the order lock would let only one create an offer.
 - **More orders than free riders:** the order waits as `NO_RIDER_AVAILABLE`. When a rider becomes free, a job looks for a waiting order for them: [`matcher.service.ts`](../apps/api/src/modules/dispatch/matcher.service.ts).
 
-**Test:** race D5. 100 orders are READY at once for 10 riders with room for 2, with a real worker. 20 orders are assigned, 80 wait, and nobody has too many. The judges' scenario with 100 riders and 300 orders follows with the load test of Section 10.
+**Test:** race D5. 100 orders are READY at once for 10 riders with room for 2, with a real worker. 20 orders are assigned, 80 wait, and nobody has too many. The judges' scenario with 100 riders and 300 orders is `npm run eval-scenario`, with its results in the [load-test report](load-test-report.md).
 
 ### What if the server crashes between the commit and the job?
 
@@ -281,7 +281,7 @@ The same users who may read it: the customer, the restaurant, the rider and admi
 
 An open stream needs a connection and little memory. At most 3 streams of one process read from Postgres at the same time, and the others wait. So at least 7 of the 10 database connections stay free for orders and accepts. More API servers can be added.
 
-**Test:** race T2: 100 streams of one order, 10 changes directly after each other, and 20 accepts of other orders at the same time. All streams show all 10 events in order, never more than 3 read at once, and all accepts succeed. The load test of Section 10 measures more.
+**Test:** race T2: 100 streams of one order, 10 changes directly after each other, and 20 accepts of other orders at the same time. All streams show all 10 events in order, never more than 3 read at once, and all accepts succeed. In the [load test](load-test-report.md), 50 customers watch their orders at the same time.
 
 ### What happens to open streams during a deploy?
 
@@ -341,3 +341,20 @@ Rules in our code decide, not the model: [`delay-classifier.ts`](../apps/api/src
 A job in the worker checks all active orders every 30 s: [`delay-sweeper.ts`](../apps/api/src/modules/support/delay-sweeper.ts). It stores a new reason and its event in the timeline in one transaction. Admins see the list and the number of orders per reason in `GET /api/admin/delays`, and an open stream gets the event `delay`. The delivery stores the final reason.
 
 **Test:** [`delays.int-spec.ts`](../apps/api/test/integration/delays.int-spec.ts). Race S1 in [`delays.race-spec.ts`](../apps/api/test/races/delays.race-spec.ts) runs the job 10 times at once: each order gets one event.
+
+## Proof under load (Section 10)
+
+### How do you know that no order was assigned twice?
+
+Two independent checks, both after the judges' scenario on the live server ([results](load-test-report.md)):
+
+- **From the outside:** [`eval-scenario.ts`](../scripts/eval-scenario.ts) notes which rider got a `200` for which order, and how many orders each rider carries at any moment. It knows nothing about our database.
+- **In the database:** `GET /api/admin/audit`, in [`audit.service.ts`](../apps/api/src/modules/admin/audit.service.ts), runs ten checks. It counts the orders of each rider again instead of trusting the counter that the accept uses.
+
+The audit reads everything in one snapshot. An accept that commits between two of its queries would otherwise look like a mistake.
+
+**Test:** [`audit.int-spec.ts`](../apps/api/test/integration/audit.int-spec.ts) removes the rules of the tables, writes broken data for each of the ten checks, and expects the audit to find it.
+
+### Why do you check data that the database already protects?
+
+Some rules are not protected by a constraint, for example that the counter of a rider equals the number of their orders. The audit also shows that the constraints really exist on the live server and that no code goes around them.
