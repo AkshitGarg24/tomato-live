@@ -1,8 +1,9 @@
 import { DynamicModule, Global, Inject, Module, OnApplicationShutdown } from '@nestjs/common';
 import type { Redis } from 'ioredis';
+import { ChannelListener, ListenerTimes } from './channel-listener';
 import { REDIS } from './connect-redis';
 
-/** Makes the Redis connection injectable everywhere and closes it when the app closes. */
+/** Makes the Redis connections injectable everywhere and closes the shared one when the app closes. */
 @Global()
 @Module({})
 export class RedisModule implements OnApplicationShutdown {
@@ -11,8 +12,8 @@ export class RedisModule implements OnApplicationShutdown {
   static forRoot(redis: Redis): DynamicModule {
     return {
       module: RedisModule,
-      providers: [{ provide: REDIS, useValue: redis }],
-      exports: [REDIS],
+      providers: [{ provide: REDIS, useValue: redis }, ChannelListener, ListenerTimes],
+      exports: [REDIS, ChannelListener],
     };
   }
 

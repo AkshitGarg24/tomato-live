@@ -4,6 +4,7 @@ import { afterCommit } from '../../queue/after-commit';
 import { JobsService } from '../../queue/jobs.service';
 import { LocationService } from '../location/location.service';
 import type { OrderStatus } from './orders.dto';
+import { StatusMessages } from './status-messages';
 
 /** What a change has saved, for the work after the commit. */
 export interface StatusChange {
@@ -21,13 +22,16 @@ export interface StatusChange {
 @Injectable()
 export class AfterStatusChange {
   constructor(
+    private readonly messages: StatusMessages,
     private readonly jobs: JobsService,
     private readonly location: LocationService,
   ) {}
 
-  /** Must be called after the commit: a job can start at once, and must see the change. */
-  async run({ order, to, releasedRiderId }: StatusChange): Promise<void> {
-    const steps: Promise<void>[] = [];
+  /** Must be called after the commit: a job can start at once, and must see the change. Never throws. */
+  async run(change: StatusChange): Promise<void> {
+    const { order, to, releasedRiderId } = change;
+    // Before the jobs, because a job soon causes the next message.
+    const steps = [this.messages.send(change)];
     if (to === 'READY') steps.push(this.jobs.dispatchOrder(order.id));
     if (releasedRiderId) {
       steps.push(

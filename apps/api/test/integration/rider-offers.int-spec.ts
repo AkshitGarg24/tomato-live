@@ -236,6 +236,12 @@ const messagesAbout = (orderId: string) =>
       (channel === 'chan:ops' && message.order_id === orderId),
   );
 
+/** Without those about a change of the status. */
+const dispatchMessagesAbout = (orderId: string) =>
+  messagesAbout(orderId).filter(
+    ({ message }) => !['status', 'STATUS_CHANGED'].includes(message.type as string),
+  );
+
 const logsOf = (message: string) =>
   testApp.logLines
     .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -470,7 +476,7 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
     expect(await carried()).toEqual([]);
     expect(await jobsIn('match-rider')).toEqual([]);
     await sleep(100);
-    expect(messagesAbout(orderId)).toHaveLength(2);
+    expect(dispatchMessagesAbout(orderId)).toHaveLength(2);
   });
 
   it('can also be repeated after a cancellation', async () => {
@@ -646,7 +652,7 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
     expect(await saved(orderId)).toEqual(cancelled);
 
     await sleep(100);
-    expect(messagesAbout(orderId)).toHaveLength(2);
+    expect(dispatchMessagesAbout(orderId)).toHaveLength(2);
     expect(await jobsIn('dispatch')).toEqual([]);
     expect(await jobsIn('match-rider')).toEqual([]);
   });
@@ -798,6 +804,10 @@ describe('POST /api/orders/:id/status without Redis', () => {
     expect(duration).toBeLessThan(limitMs);
     expect(order).toMatchObject({ status: 'PICKED_UP', eta: { stage: 'TO_CUSTOMER' } });
     expect(logsOf('order.position_failed')).toMatchObject([{ level: 'warn', count: 1 }]);
+    await waitUntil(() => logsOf('order.publish_failed').length === 1);
+    expect(logsOf('order.publish_failed')).toMatchObject([
+      { level: 'warn', order_id: id, status: 'PICKED_UP' },
+    ]);
   });
 
   const createOrderFor = {

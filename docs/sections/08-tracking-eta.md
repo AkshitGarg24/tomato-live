@@ -128,6 +128,7 @@ The app itself needs no new package. Nest 11 has SSE built in, with comments for
 | `src/modules/payments/webhook.service.ts` | Passes the change of `acceptPaid()` out of the transaction, and calls `after-status-change` after the commit |
 | `src/modules/location/location.service.ts` | Reads the latest positions of several riders, also of riders who are offline |
 | `src/common/metrics/http-metrics.ts` | Leaves out streams. A refused request to `/track`, such as a 404, still counts |
+| `src/redis/redis.module.ts` | Provides the listener to the whole app |
 | `src/api.module.ts` | Loads `TrackingModule` |
 | `apps/api/package.json`, `package-lock.json` | `eventsource` for tests |
 | `scripts/smoke.mjs` | Reads the stream of the order that it delivers |
@@ -174,7 +175,7 @@ order-timeouts.sweeper ─► order-status ─► after-status-change ─► sta
 ### Points to know
 
 - **A message about a status change or a dispatch step is only a signal.** The stream does not copy it to the customer. It reads all events after the last one it has sent from Postgres, and sends those. The same step serves a live message, a reconnect, the check every 30 s and a Redis connection that is back. So there is one code path, no event is sent twice, and the order is always right, because changes of one order wait for each other (§12.4). It costs a few short queries for each change and open stream. Only `location` messages go directly to the customer, without Postgres.
-- **A second Redis connection is necessary,** because with our settings a connection that listens cannot send normal commands. It is a copy of the shared connection with the same settings, and opens with the first stream. So the worker never opens it, and unit tests still need no Redis.
+- **The listener has a Redis connection of its own.** It subscribes again itself after a loss, and when it is dead, it can be closed without breaking the commands of all requests. (With ioredis 6, one connection could do both; corrected in batch B2.) It is a copy of the shared connection with the same settings, and opens with the first stream. So the worker never opens it, and unit tests still need no Redis.
 - **Order JSON after the commit:** today, a status change and an accept build their answer inside the transaction, while the order is locked. With the ETA, this needs Redis. If Redis is slow, the lock would be held for up to 5 s, and other requests for the order would wait. So the rows are read inside the transaction as before, and position and ETA are added after the commit. This runs at the same time as the other work after the commit, so both together take at most about 1 s when Redis hangs. A new order has no rider, so creating one needs no Redis.
 - **Shutdown:** Nest first tells the modules, then closes the HTTP server and waits for open requests, then closes the stores. The streams must end in the first step, otherwise the server would wait for them until the limit of 15 s.
 - **The log has one line per stream,** written when it ends, with its duration.
@@ -364,6 +365,8 @@ They start before the job of the same change, because the job soon causes the ne
 | `sse_connections` | Gauge, open streams of this process. For the whole system, a dashboard adds up all API processes |
 | `http_request_duration_seconds` | Without responses of the type `text/event-stream` |
 | Log `order.publish_failed` | Level `warn`: a status change could not be published. Open streams find it with their next check |
+| Log `redis.listener_lost`, `redis.listener_back` | Levels `warn` and `info`, once per outage of the listening connection |
+| Log `redis.listener_failed` | Level `error`: one listener could not handle a message. The others go on |
 | Log `order.position_failed` | Level `warn`, with the number of riders: an Order JSON was built without the position of the rider, because Redis failed or needed more than 1 s |
 | Log `tracking.read_failed` | Level `warn`: a stream could not read from Postgres or Redis. It stays open, and the next signal tries again |
 
@@ -637,7 +640,7 @@ Decided with the comparison:
 ## Batches
 
 - [x] **B1** — 8.1, 8.2: the ETA. Useful without a stream, and the stream needs it.
-- [ ] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
+- [x] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
 - [ ] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
 - [ ] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
 - [ ] **B5** — 8.9, 8.10: proof and delivery.
@@ -688,3 +691,12 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Race test D5 (Section 7): the comparison of the times of two offers is removed, because it could fail without a mistake in the code. Shown with the code before this batch and a gap of 20 ms between clock and `INSERT`: 37 differences in one run, and all other checks passed.
 - Finding 1 (no test that the speed of a ping reaches the Order JSON): accepted, a ping with 10 m/s in `read-orders.int-spec.ts`.
 - Finding 2 (the change of D5 is not recorded): accepted, in `PROGRESS.md` and here.
+
+**Batch B2 (2026-12-27)** — report: `docs/reviews/section-08/B2-code-review.md`. All decided by the owner.
+
+- 8.3 done: `StatusMessages` publishes every status change after its commit, as the first step of `AfterStatusChange`. The webhook takes the change from the result of its transaction. Tests: `order-status`, `payment-webhook` and `rider-offers.int-spec.ts`.
+- 8.4 done: `ChannelListener`, with a connection of its own that opens with the first listener. The times are in `ListenerTimes`. Test: `channel-listener.int-spec.ts`.
+- Corrected in part 2: with ioredis 6, a connection that listens can also send other commands. The second connection stays, for the reasons given there.
+- Finding 1 (no webhook test for a Redis that does not answer): accepted, a test with the proxy.
+- Finding 2 (a listener that was just stopped gets one more call): accepted, checked before each call, with a test. B3 can rely on it: after `stop()`, nothing arrives.
+- Finding 3 (a test helper never removes its handlers): accepted, fixed.

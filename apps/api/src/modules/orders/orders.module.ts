@@ -11,6 +11,7 @@ import { OrderStatusService } from './order-status.service';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { RestaurantOrdersController } from './restaurant-orders.controller';
+import { StatusMessages } from './status-messages';
 
 @Module({
   imports: [JobsModule, LocationModule, OffersModule, RestaurantsModule, RidersModule],
@@ -21,7 +22,14 @@ import { RestaurantOrdersController } from './restaurant-orders.controller';
     OrderDispatchService,
     OrdersService,
     OrderStatusService,
+    StatusMessages,
   ],
-  exports: [CreateOrderService, OrderDispatchService, OrdersService, OrderStatusService],
+  exports: [
+    AfterStatusChange,
+    CreateOrderService,
+    OrderDispatchService,
+    OrdersService,
+    OrderStatusService,
+  ],
 })
 export class OrdersModule {}

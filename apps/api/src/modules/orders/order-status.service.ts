@@ -71,7 +71,8 @@ export class OrderStatusService {
 
   /**
    * Marks the order as paid and accepts it, in the transaction that records the payment. The caller
-   * locks the order and handles all orders that are not waiting for a payment itself.
+   * locks the order, handles all orders that are not waiting for a payment itself, and runs
+   * AfterStatusChange after the commit.
    */
   async acceptPaid(tx: DatabaseOrTransaction, locked: LockedOrder): Promise<StatusChange> {
     if (!isWaitingForPayment(locked.order)) {

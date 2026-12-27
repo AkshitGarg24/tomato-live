@@ -13,10 +13,10 @@ import { TokenService } from '../../src/modules/auth/token.service';
 import { OrderStatusService } from '../../src/modules/orders/order-status.service';
 import { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
 import { OrdersService } from '../../src/modules/orders/orders.service';
+import { StatusMessages } from '../../src/modules/orders/status-messages';
 import { LocationService } from '../../src/modules/location/location.service';
 import { JobsService } from '../../src/queue/jobs.service';
 import { admin, customer, rider, staffOf } from '../support/callers';
-import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
 import {
   connectTestDatabase,
@@ -28,18 +28,29 @@ import {
   waitForLocks,
   withOneConnection,
 } from './setup/test-rows';
+import { connectTestRedis, recordMessages } from './setup/test-redis';
+
+const DATABASE_NUMBER = 18;
 
 let testApp: TestApp;
 let database: Database;
+let messages: Awaited<ReturnType<typeof recordMessages>>;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
   // Not the default of 15 minutes, to prove that the setting is used.
   const env = { UNPAID_ORDER_TIMEOUT_MINUTES: '10' };
-  testApp = await createTestApp([], env, { ...fakeStores(), database });
+  testApp = await createTestApp([], env, {
+    database,
+    redis: await connectTestRedis(DATABASE_NUMBER),
+  });
+  messages = await recordMessages();
 });
-// Also closes the database.
-afterAll(() => testApp.app.close());
+afterAll(async () => {
+  messages.close();
+  // Also closes the database and Redis.
+  await testApp.app.close();
+});
 
 /** Sends the request at once, also when nobody waits for the response yet. */
 async function send(user: AuthUser, id: string, body?: object) {
@@ -380,6 +391,84 @@ describe('the work after the commit', () => {
     await cancelUnpaid(unpaid.id);
 
     expect(work).toEqual([]);
+  });
+});
+
+describe('the messages about a change', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  /** One for the customer and one for ops, with the id and the time of the event. */
+  async function expectAnnounced(id: string, from: OrderStatus, to: OrderStatus) {
+    const event = (await readRows(id)).events.at(-1)!;
+    const at = event.createdAt.toISOString();
+    expect(event).toMatchObject({ type: 'STATUS_CHANGED', payload: { from, to } });
+    expect(await messages.about(id)).toEqual([
+      {
+        channel: `chan:order:${id}`,
+        message: { type: 'status', event_id: event.id, status: to, at },
+      },
+      {
+        channel: 'chan:ops',
+        message: { type: 'STATUS_CHANGED', order_id: id, from, to, at },
+      },
+    ]);
+  }
+
+  it.each([
+    ['ACCEPTED', 'READY'],
+    ['READY', 'PICKED_UP'],
+    ['PICKED_UP', 'DELIVERED'],
+    ['READY', 'CANCELLED'],
+  ] as const)('are sent once for %s to %s', async (from, to) => {
+    const { id } = await createAssignedOrder({ status: from });
+    await change(admin, id, to);
+    await change(admin, id, to);
+
+    await expectAnnounced(id, from, to);
+  });
+
+  it('are sent when the system cancels an order', async () => {
+    const unpaid = await createUnpaidOrder(database, 11);
+    const unassigned = await waitingFor(31);
+    await cancelUnpaid(unpaid.id);
+    await cancelUnassigned(unassigned.id);
+
+    await expectAnnounced(unpaid.id, 'PLACED', 'CANCELLED');
+    await expectAnnounced(unassigned.id, 'READY', 'CANCELLED');
+  });
+
+  it('are sent after the commit and before the job', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    const started: string[] = [];
+    let committed: OrderStatus | undefined;
+    jest
+      .spyOn(testApp.app.get(StatusMessages, { strict: false }), 'send')
+      .mockImplementation(async () => {
+        started.push('messages');
+        // On another connection, so it sees only what is committed.
+        committed = (await readRows(id)).order.status;
+      });
+    jest
+      .spyOn(testApp.app.get(JobsService, { strict: false }), 'dispatchOrder')
+      .mockImplementation(() => {
+        started.push('job');
+        return Promise.resolve();
+      });
+    await change(admin, id, 'READY');
+
+    expect(started).toEqual(['messages', 'job']);
+    expect(committed).toBe('READY');
+  });
+
+  it('are not sent when the change is refused or undone', async () => {
+    const { id } = await createOrder(database, { status: 'ACCEPTED' });
+    await expectRefused(admin, id, { status: 'DELIVERED' }, 409, 'INVALID_TRANSITION');
+    jest
+      .spyOn(testApp.app.get(OrdersService), 'read')
+      .mockRejectedValueOnce(new Error('Test failure'));
+    await expectRefused(admin, id, { status: 'READY' }, 500, 'INTERNAL_ERROR');
+
+    expect(await messages.about(id)).toEqual([]);
   });
 });
 

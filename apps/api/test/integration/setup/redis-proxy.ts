@@ -27,13 +27,17 @@ export class RedisProxy {
     });
   }
 
-  /** Returns the URL of Redis through this proxy. */
-  async listen(): Promise<string> {
-    this.server.listen(0, '127.0.0.1');
+  get port(): number {
+    return (this.server.address() as AddressInfo).port;
+  }
+
+  /** Returns the URL of Redis through this proxy. The port is only needed to start again. */
+  async listen(port = 0): Promise<string> {
+    this.server.listen(port, '127.0.0.1');
     await once(this.server, 'listening');
     const proxied = new URL(this.url);
     proxied.hostname = '127.0.0.1';
-    proxied.port = String((this.server.address() as AddressInfo).port);
+    proxied.port = String(this.port);
     return proxied.toString();
   }
 

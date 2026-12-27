@@ -11,6 +11,7 @@ import {
 } from '../../database/connect-database';
 import { payments, webhookEvents } from '../../database/schema/payments';
 import { inTransaction } from '../../database/transaction';
+import { AfterStatusChange, type StatusChange } from '../orders/after-status-change';
 import { OrderStatusService } from '../orders/order-status.service';
 import { type LockedOrder, OrdersService } from '../orders/orders.service';
 import { verify } from './signature';
@@ -32,6 +33,14 @@ type Outcome = Extract<
   WebhookResult,
   'processed' | 'unknown_type' | 'unknown_order' | 'duplicate_event'
 >;
+
+/** What the transaction has saved. */
+interface Result {
+  outcome: Outcome;
+  /** Only if the payment has accepted the order. */
+  change?: StatusChange;
+}
+
 type Payment = NonNullable<WebhookEvent['payment']>;
 
 /** Receives the events of the payment provider (master plan §15). */
@@ -43,6 +52,7 @@ export class WebhookService {
     @Inject(DATABASE) private readonly database: Database,
     private readonly orders: OrdersService,
     private readonly orderStatus: OrderStatusService,
+    private readonly afterStatusChange: AfterStatusChange,
     private readonly metrics: WebhookMetrics,
     private readonly config: AppConfig,
   ) {}
@@ -52,14 +62,17 @@ export class WebhookService {
     const signedAt = this.checkSignature(header, rawBody);
     const event = await this.read(rawBody);
 
-    // Logged and counted afterwards, because the transaction can run several times.
-    const outcome = await inTransaction(this.database, (tx) => this.process(tx, event, signedAt));
+    // Logged, counted and published afterwards, because the transaction can run several times.
+    const { outcome, change } = await inTransaction(this.database, (tx) =>
+      this.process(tx, event, signedAt),
+    );
     if (outcome === 'duplicate_event') {
       this.noteRejection('DUPLICATE_EVENT', event.id);
       throw new AppException('DUPLICATE_EVENT', 'This event was already processed.');
     }
 
     this.metrics.count(outcome);
+    if (change) await this.afterStatusChange.run(change);
     if (outcome === 'processed') return { received: true, result: 'processed' };
     if (outcome === 'unknown_type') return { received: true, result: 'ignored' };
     this.logUnknownOrder(event);
@@ -96,60 +109,65 @@ export class WebhookService {
     tx: DatabaseOrTransaction,
     event: WebhookEvent,
     signedAt: Date,
-  ): Promise<Outcome> {
+  ): Promise<Result> {
     // Of several equal events, all others wait here until the first one is saved or undone.
     const [created] = await tx
       .insert(webhookEvents)
       .values({ id: event.id, type: event.type, signatureTimestamp: signedAt })
       .onConflictDoNothing({ target: webhookEvents.id })
       .returning({ id: webhookEvents.id });
-    if (!created) return 'duplicate_event';
+    if (!created) return { outcome: 'duplicate_event' };
 
-    const outcome = event.payment ? await this.pay(tx, event, event.payment) : 'unknown_type';
+    const result: Result = event.payment
+      ? await this.pay(tx, event, event.payment)
+      : { outcome: 'unknown_type' };
     await tx
       .update(webhookEvents)
       .set({
         processedAt: sql`clock_timestamp()`,
-        result: outcome === 'processed' ? 'processed' : 'ignored',
+        result: result.outcome === 'processed' ? 'processed' : 'ignored',
       })
       .where(eq(webhookEvents.id, event.id));
-    return outcome;
+    return result;
   }
 
   private async pay(
     tx: DatabaseOrTransaction,
     event: WebhookEvent,
     { orderId, amount }: Payment,
-  ): Promise<'processed' | 'unknown_order'> {
+  ): Promise<Result> {
     // Postgres refuses to compare an id with a text that is not a UUID.
     const locked = isUUID(orderId) ? await this.orders.lock(tx, orderId) : undefined;
-    if (!locked) return 'unknown_order';
+    if (!locked) return { outcome: 'unknown_order' };
 
     const { order, now } = locked;
     const amountPaise = toPaise(amount);
+    const { status, change } = await this.changeOrder(tx, locked);
     await tx.insert(payments).values({
       orderId: order.id,
       providerEventId: event.id,
       amountPaise,
       amountMismatch: amountPaise !== order.totalPaise,
-      status: await this.changeOrder(tx, locked),
+      status,
       raw: event.raw,
       createdAt: now,
     });
-    return 'processed';
+    return { outcome: 'processed', change };
   }
 
-  /** Every case of §15.4 for a known order. Returns the status of the payment. */
+  /** Every case of §15.4 for a known order. Returns the status of the payment, and the change of the order. */
   private async changeOrder(
     tx: DatabaseOrTransaction,
     locked: LockedOrder,
-  ): Promise<'SUCCEEDED' | 'DUPLICATE_PAYMENT'> {
+  ): Promise<{ status: 'SUCCEEDED' | 'DUPLICATE_PAYMENT'; change?: StatusChange }> {
     const { paymentStatus, status } = locked.order;
-    if (paymentStatus !== 'PENDING') return 'DUPLICATE_PAYMENT';
+    if (paymentStatus !== 'PENDING') return { status: 'DUPLICATE_PAYMENT' };
 
-    if (status === 'CANCELLED') await this.orderStatus.refundLatePayment(tx, locked);
-    else await this.orderStatus.acceptPaid(tx, locked);
-    return 'SUCCEEDED';
+    if (status === 'CANCELLED') {
+      await this.orderStatus.refundLatePayment(tx, locked);
+      return { status: 'SUCCEEDED' };
+    }
+    return { status: 'SUCCEEDED', change: await this.orderStatus.acceptPaid(tx, locked) };
   }
 
   private noteRejection(reason: keyof typeof REJECTIONS, eventId?: string): void {

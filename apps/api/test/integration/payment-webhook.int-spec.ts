@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 import { asc, eq, sql } from 'drizzle-orm';
+import type { Redis } from 'ioredis';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
 import { Database } from '../../src/database/connect-database';
 import { orderEvents, orders } from '../../src/database/schema/orders';
 import { payments, webhookEvents } from '../../src/database/schema/payments';
+import { createLogger } from '../../src/common/logger/logger';
+import { connectRedis } from '../../src/redis/connect-redis';
 import { TokenService } from '../../src/modules/auth/token.service';
 import type { OrderStatus } from '../../src/modules/orders/orders.dto';
 import { customer, staffOf } from '../support/callers';
-import { fakeStores } from '../support/fake-stores';
 import { paymentOf, sendWebhook, signatureOf, unixNow } from '../support/signed-webhook';
 import { createTestApp, TestApp } from '../support/test-app';
 import {
@@ -20,6 +23,10 @@ import {
   waitForLocks,
   withOneConnection,
 } from './setup/test-rows';
+import { RedisProxy, timeWhileDisconnected, timeWhileSilent } from './setup/redis-proxy';
+import { recordMessages, testRedisUrl } from './setup/test-redis';
+
+const DATABASE_NUMBER = 19;
 
 // The total of createOrder(), in rupees.
 const TOTAL = 438;
@@ -28,13 +35,24 @@ const FORGED = `t=${unixNow()},v1=${'0'.repeat(64)}`;
 
 let testApp: TestApp;
 let database: Database;
+/** Between the app and Redis. */
+let proxy: RedisProxy;
+let redis: Redis;
+let messages: Awaited<ReturnType<typeof recordMessages>>;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
-  testApp = await createTestApp([], {}, { ...fakeStores(), database });
+  proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
+  redis = await connectRedis(await proxy.listen(), createLogger({ write: () => undefined }));
+  testApp = await createTestApp([], {}, { database, redis });
+  messages = await recordMessages();
 });
-// Also closes the database.
-afterAll(() => testApp.app.close());
+afterAll(async () => {
+  messages.close();
+  // Also closes the database and Redis.
+  await testApp.app.close();
+  proxy.close();
+});
 
 const send = (body: object | string, options?: Parameters<typeof sendWebhook>[2]) =>
   sendWebhook(testApp.app, body, options);
@@ -201,6 +219,66 @@ describe('a payment', () => {
     });
     expect(after.timeline).toMatchObject([...before.timeline, { type: 'PAYMENT_SUCCEEDED' }]);
     expect(after.payments).toMatchObject([{ status: 'SUCCEEDED' }]);
+  });
+});
+
+describe('the messages about a payment', () => {
+  it('tell once that the order is accepted', async () => {
+    const { id } = await createOrder(database);
+    const event = paymentOf(id, TOTAL);
+    await send(event);
+    // The same event again, and a second payment.
+    await send(event);
+    await send(paymentOf(id, TOTAL));
+
+    const { timeline } = await readRows(id);
+    const { id: event_id, type, createdAt } = timeline.at(-1)!;
+    const at = createdAt.toISOString();
+    expect(type).toBe('STATUS_CHANGED');
+    expect(await messages.about(id)).toEqual([
+      {
+        channel: `chan:order:${id}`,
+        message: { type: 'status', event_id, status: 'ACCEPTED', at },
+      },
+      {
+        channel: 'chan:ops',
+        message: { type: 'STATUS_CHANGED', order_id: id, from: 'PLACED', to: 'ACCEPTED', at },
+      },
+    ]);
+  });
+
+  it('are not sent for a late payment and an unknown order', async () => {
+    const { id } = await createOrder(database, { status: 'CANCELLED' });
+    const unknown = randomUUID();
+    await send(paymentOf(id, TOTAL));
+    await send(paymentOf(unknown, TOTAL));
+
+    expect((await readRows(id)).order.paymentStatus).toBe('REFUND_PENDING');
+    expect(await messages.about(id)).toEqual([]);
+    expect(await messages.about(unknown)).toEqual([]);
+  });
+
+  it.each([
+    ['is not connected', (work: () => Promise<unknown>) => timeWhileDisconnected(redis, work), 900],
+    [
+      'does not answer',
+      (work: () => Promise<unknown>) => timeWhileSilent(proxy, redis, work),
+      1_500,
+    ],
+  ])('do not hold back the payment when Redis %s', async (_name, whileFailing, limitMs) => {
+    const { id } = await createOrder(database);
+    const failures = () =>
+      testApp.logLines
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .filter((line) => line.message === 'order.publish_failed' && line.order_id === id);
+    const duration = await whileFailing(async () =>
+      expectPaid(id, await send(paymentOf(id, TOTAL))),
+    );
+
+    expect(duration).toBeLessThan(limitMs);
+    // The command fails later than the request ends.
+    while (failures().length === 0) await sleep(10);
+    expect(failures()).toMatchObject([{ level: 'warn', status: 'ACCEPTED' }]);
   });
 });
 
@@ -567,6 +645,7 @@ describe('when the last write of the transaction fails', () => {
     expect(added).toEqual({ processed: 1 });
     const { payments: rows, timeline } = await readRows(id);
     expect([rows.length, timeline.length]).toEqual([1, 2]);
+    expect(await messages.about(id)).toHaveLength(2);
   });
 });
 

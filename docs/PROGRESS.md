@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batch B1 (the ETA) is done, but not committed yet. Next: commit B1, `/clear`, then prompt P6 for batch B2. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
+- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA) and B2 (messages about status changes, listening connection) are done; B2 is not committed yet. Next: commit B2, `/clear`, then prompt P6 for batch B3. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 8, batch B2**, approved by the owner: §23 (log lines `redis.listener_lost`, `redis.listener_back`, `redis.listener_failed`). No decision of §26 changed.
 - **2026-12-27 — Section 8, batch B1**, approved by the owner: §23 (log line `order.position_failed`). Race test D5 of Section 7 no longer compares the times of two offers of a rider, because it failed now and then, also with the code before this batch: an offer reads the clock before it waits for the accept of the one before, so its `created_at` can be some milliseconds earlier than that `responded_at`. The unique index `offers_one_pending_per_rider` still prevents two open offers, and D5 still checks that a rider never sees more than one. No decision of §26 changed.
 - **2026-12-27 — Section 8 design**, approved by the owner part by part. Part 1: §14.2 (an open stream checks its order every 30 s; the `delay` event comes with Section 9). Part 2: §14.1 (`location` and `eta` repeat the id of the latest timeline event, because Nest would number them itself). Part 3: §14.1, §14.2 (`snapshot` on every connect, also after missed events; it is the Order JSON plus `order_id` and `rider_location`). Part 4: §10.3, §10.4, §11.6 (503 for a new stream while Redis is down), §14.1 (the stream of a rider closes when their offer ends without an accept). Comparison with the plan (M1–M14): §5.1, §5.4, §14.1 (messages other than positions are a signal to read from Postgres; missed messages are found within 30 s), §8 and `CLAUDE.md` (server clock for the order of pings and the ETA after a ping), §11.6 (`Cache-Control`, errors), §12.4 (position and ETA are added to an answer after the commit), §14.2 (`order_id` and `at` in every event, meaning of `status: READY`), §14.3 (smoothing, speed, rider without a position), §23, §25.3 (log lines, metric, shutdown, smoke check). Design review (`docs/reviews/section-08/`, 19 findings, all resolved with the owner): §11.6 (503 during the shutdown), §14.1 (no rider position for an order that has ended; at most 3 reads of streams at a time), §14.2 (`location` right after `assignment`). No decision of §26 changed.
 - **2026-12-27 — Master plan matched to Section 7** after the drift check (`docs/reviews/section-07/drift.md`), approved by the owner: §5.5 (`riders` calls no module), §12.4, §28 (deadlocks are rare and repeated; refunds lock orders themselves), §12.5, §28 (at most one of accept and expiry succeeds), §12.7 (locked orders wait for the next refund run). No design decision changed.
@@ -158,6 +159,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 8 batch B2 done (tasks 8.3–8.4: messages about every status change, the listening Redis connection). Review: three minor findings, all fixed. Report: `docs/reviews/section-08/B2-code-review.md`.
+  - **Stopped at:** B2 closed, not committed; the owner commits it.
+  - **Next:** commit B2 (it can be pushed; nothing listens before B3). Then `/clear` and P6 for B3 (tasks 8.5–8.6: the stream with its timeline).
+  - **Remember later:** B3 uses `ChannelListener.listen()`; messages can arrive a moment before it resolves.
+  - **Open questions:** none.
 - 2026-12-27: Section 8 design written part by part with the owner (10 tasks, 5 batches), reviewed twice by `design-reviewer` (19 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-08/`.
   - **Stopped at:** the section file, the reports and the changes of the master plan and `CLAUDE.md` are not committed; the owner commits them.
   - **Next:** commit them, `/clear`, then P6 for B1 (tasks 8.1–8.2: the ETA for all stages, also in every Order JSON).
