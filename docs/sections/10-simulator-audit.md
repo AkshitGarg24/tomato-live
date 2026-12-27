@@ -216,7 +216,7 @@ These use only what the script saw from outside, as the judges' simulator does. 
 
 - 10.1 done: `GET /api/admin/audit` with ten checks in one snapshot. Test: `audit.int-spec.ts`, with a broken case for every check.
 - 10.2 done: `npm run eval-scenario`. Tests: `load-report.test.mjs`, and by hand on the laptop: a small run, then both full runs at the same time. 600 orders, no violation, no 429, no 5xx, all targets met.
-- 10.3 open: the runs on the live server. Until then, `docs/load-test-report.md` has the numbers of the laptop.
+- 10.3 done except for the audit on the live server, which needs the admin login of the owner. Live runs: the scenario met every target. Without deliveries, one was missed: 93.6 % of the locations within 50 ms instead of 95 %.
 - Changed while building: a request without an answer is never sent again, because the run fails anyway. "READY to the first offer" also has its target only for orders that never waited for a free rider, for the same reason as M2.
 - Self-check: nothing found that needed a fix.
 - Limit: the runs show that the server handles the judges' scenario. They do not search for the highest load that it can take.

@@ -1,12 +1,15 @@
 # Load-test report
 
-The scenario of the judges, played by `npm run eval-scenario` ([source](../scripts/eval-scenario.ts)). How each number is measured: [Section 10, part 3](sections/10-simulator-audit.md#how-each-number-of-14-is-measured).
+The scenario of the judges, played by `npm run eval-scenario` ([source](../scripts/eval-scenario.ts)) against the live server in Singapore, from a laptop in India. How each number is measured: [Section 10, part 3](sections/10-simulator-audit.md#how-each-number-of-14-is-measured).
 
-**These are results of a laptop, not of the live server.** The app, Postgres, Redis and the script shared one computer, and both runs ran at the same time, so the server had twice the load of the scenario. The runs on the live server follow.
+- **The scenario itself (run 1) met every target:** 300 orders delivered, no order with two riders, no rider with too many orders.
+- **Run 2 is harder on purpose** and missed one target: 93.6 % of the locations were answered within 50 ms instead of 95 %. The assignments were correct there too.
+- **The audit of the database is missing in both runs**, because they ran without the admin login. On a laptop, with both runs at the same time, all ten checks found no violation.
+- Both runs were made before rate limiting was added, which costs each request one more round trip to Redis.
 
 ## Run 1: with deliveries
 
-**Passed** · 2026-12-27T15:10:53.896Z · <http://localhost:3000>
+**Passed** · 2026-12-27T15:25:49.617Z · <https://api-production-30caa016.up.railway.app>
 
 100 riders with a capacity of 2, 300 orders in 120 s, delivered after 10 to 30 s.
 
@@ -26,39 +29,28 @@ The scenario of the judges, played by `npm run eval-scenario` ([source](../scrip
 
 | Number | Target | Measured | Result |
 | --- | --- | --- | --- |
-| READY to the first offer, p95 | < 1000 ms | 22 ms (300 values) | passed |
-| READY to the assignment without the time of the riders, p95 | < 2000 ms | 41 ms (300 values) | passed |
+| READY to the first offer, p95 | < 1000 ms | 182 ms (300 values) | passed |
+| READY to the assignment without the time of the riders, p95 | < 2000 ms | 245 ms (300 values) | passed |
 | The same for orders that had to wait for a free rider | – | no values |  |
-| Locations answered by the server within 50 ms | ≥ 95 % | 100 % | passed |
-| Location as seen by this computer, with the network | – | p50 2 ms, p95 6 ms (3313 values) |  |
-| Location to the customer, with the network, p95 | < 500 ms | 5 ms (192 values) | passed |
+| Locations answered by the server within 50 ms | ≥ 95 % | 96.6 % | passed |
+| Location as seen by this computer, with the network | – | p50 92 ms, p95 161 ms (4585 values) |  |
+| Location to the customer, with the network, p95 | < 500 ms | 191 ms (214 values) | passed |
 
 #### Audit of the database
 
-| Check | Violations |
-| --- | --- |
-| `no_double_assignment` | 0 |
-| `rider_matches_accepted_offer` | 0 |
-| `no_rider_over_capacity` | 0 |
-| `no_rider_over_capacity_recounted` | 0 |
-| `rider_load_is_correct` | 0 |
-| `one_pending_offer_per_order` | 0 |
-| `no_late_accept` | 0 |
-| `one_order_per_idempotency_key` | 0 |
-| `delivered_orders_have_a_rider` | 0 |
-| `webhook_events_processed_once` | 0 |
+The audit was skipped.
 
 #### Disturbances
 
 | What | Times |
 | --- | --- |
-| Order created twice with the same key | 13 |
-| Payment sent twice | 14 |
+| Order created twice with the same key | 14 |
+| Payment sent twice | 10 |
 | Forged payment | 10 |
 | Stale payment | 10 |
-| Accept sent 5 times at once | 28 |
+| Accept sent 5 times at once | 35 |
 | Offer declined | 19 |
-| Offer ignored | 44 |
+| Offer ignored | 37 |
 | Offer accepted too late | 9 |
 | Rider silent for more than 65 s | 5 |
 
@@ -68,27 +60,25 @@ The times are those of the computer that ran the script, so they include the net
 
 | Request | Number | p50 | p95 | Statuses |
 | --- | --- | --- | --- | --- |
-| login | 1 | 45 ms | 45 ms | 200: 1 |
-| audit | 2 | 10 ms | 16 ms | 200: 2 |
-| create actors | 1 | 30 ms | 30 ms | 201: 1 |
-| read menu | 20 | 34 ms | 35 ms | 200: 20 |
-| location | 3313 | 2 ms | 6 ms | 202: 3313 |
-| read offers | 16712 | 2 ms | 5 ms | 200: 16712 |
-| create order | 313 | 17 ms | 22 ms | 201: 313 |
-| webhook | 334 | 11 ms | 15 ms | 200: 300, 400: 20, 409: 14 |
-| open stream | 50 | 7 ms | 11 ms | 200: 50 |
-| READY | 300 | 11 ms | 15 ms | 200: 300 |
-| accept | 421 | 17 ms | 41 ms | 200: 412, 409: 9 |
-| decline | 19 | 10 ms | 16 ms | 200: 19 |
-| PICKED_UP | 300 | 13 ms | 18 ms | 200: 300 |
-| DELIVERED | 300 | 14 ms | 21 ms | 200: 300 |
-| read order | 300 | 21 ms | 39 ms | 200: 300 |
+| create actors | 1 | 359 ms | 359 ms | 201: 1 |
+| read menu | 20 | 376 ms | 425 ms | 200: 20 |
+| location | 4585 | 92 ms | 161 ms | 202: 4585 |
+| read offers | 23409 | 94 ms | 145 ms | 200: 23409 |
+| create order | 314 | 164 ms | 412 ms | 201: 314 |
+| webhook | 330 | 139 ms | 315 ms | 200: 300, 400: 20, 409: 10 |
+| open stream | 50 | 116 ms | 297 ms | 200: 50 |
+| READY | 300 | 144 ms | 284 ms | 200: 300 |
+| accept | 449 | 204 ms | 509 ms | 200: 440, 409: 9 |
+| decline | 19 | 167 ms | 274 ms | 200: 19 |
+| PICKED_UP | 300 | 158 ms | 337 ms | 200: 300 |
+| DELIVERED | 300 | 170 ms | 356 ms | 200: 300 |
+| read order | 300 | 171 ms | 611 ms | 200: 300 |
 
 ## Run 2: without deliveries
 
 100 riders have room for 200 of the 300 orders, so the others must wait. Riders who went silent can have free places left.
 
-**Passed** · 2026-12-27T15:10:53.927Z · <http://localhost:3000>
+**FAILED** · 2026-12-27T15:29:54.157Z · <https://api-production-30caa016.up.railway.app>
 
 100 riders with a capacity of 2, 300 orders in 120 s, never delivered.
 
@@ -108,40 +98,29 @@ The times are those of the computer that ran the script, so they include the net
 
 | Number | Target | Measured | Result |
 | --- | --- | --- | --- |
-| READY to the first offer, p95 | < 1000 ms | 18 ms (184 values) | passed |
-| READY to the assignment without the time of the riders, p95 | < 2000 ms | 33 ms (184 values) | passed |
-| The same for orders that had to wait for a free rider | – | p50 13229 ms, p95 26863 ms (9 values) |  |
-| Locations answered by the server within 50 ms | ≥ 95 % | 99.9 % | passed |
-| Location as seen by this computer, with the network | – | p50 3 ms, p95 7 ms (3561 values) |  |
-| Location to the customer, with the network, p95 | < 500 ms | 6 ms (1580 values) | passed |
+| READY to the first offer, p95 | < 1000 ms | 253 ms (183 values) | passed |
+| READY to the assignment without the time of the riders, p95 | < 2000 ms | 278 ms (183 values) | passed |
+| The same for orders that had to wait for a free rider | – | p50 8659 ms, p95 66423 ms (10 values) |  |
+| Locations answered by the server within 50 ms | ≥ 95 % | 93.6 % | **FAILED** |
+| Location as seen by this computer, with the network | – | p50 115 ms, p95 209 ms (3565 values) |  |
+| Location to the customer, with the network, p95 | < 500 ms | 190 ms (1602 values) | passed |
 
 #### Audit of the database
 
-| Check | Violations |
-| --- | --- |
-| `no_double_assignment` | 0 |
-| `rider_matches_accepted_offer` | 0 |
-| `no_rider_over_capacity` | 0 |
-| `no_rider_over_capacity_recounted` | 0 |
-| `rider_load_is_correct` | 0 |
-| `one_pending_offer_per_order` | 0 |
-| `no_late_accept` | 0 |
-| `one_order_per_idempotency_key` | 0 |
-| `delivered_orders_have_a_rider` | 0 |
-| `webhook_events_processed_once` | 0 |
+The audit was skipped.
 
 #### Disturbances
 
 | What | Times |
 | --- | --- |
-| Order created twice with the same key | 11 |
+| Order created twice with the same key | 4 |
 | Payment sent twice | 15 |
 | Forged payment | 10 |
 | Stale payment | 10 |
-| Accept sent 5 times at once | 18 |
-| Offer declined | 11 |
-| Offer ignored | 34 |
-| Offer accepted too late | 6 |
+| Accept sent 5 times at once | 17 |
+| Offer declined | 10 |
+| Offer ignored | 37 |
+| Offer accepted too late | 7 |
 | Rider silent for more than 65 s | 5 |
 
 #### Requests
@@ -150,16 +129,14 @@ The times are those of the computer that ran the script, so they include the net
 
 | Request | Number | p50 | p95 | Statuses |
 | --- | --- | --- | --- | --- |
-| login | 1 | 45 ms | 45 ms | 200: 1 |
-| audit | 2 | 10 ms | 28 ms | 200: 2 |
-| create actors | 1 | 33 ms | 33 ms | 201: 1 |
-| read menu | 20 | 25 ms | 30 ms | 200: 20 |
-| location | 3561 | 3 ms | 7 ms | 202: 3561 |
-| read offers | 18061 | 2 ms | 6 ms | 200: 18061 |
-| create order | 311 | 15 ms | 20 ms | 201: 311 |
-| webhook | 335 | 9 ms | 13 ms | 200: 300, 409: 15, 400: 20 |
-| open stream | 50 | 6 ms | 8 ms | 200: 50 |
-| READY | 300 | 9 ms | 12 ms | 200: 300 |
-| accept | 271 | 17 ms | 42 ms | 200: 265, 409: 6 |
-| decline | 11 | 9 ms | 16 ms | 200: 11 |
-| read order | 300 | 19 ms | 33 ms | 200: 300 |
+| create actors | 1 | 296 ms | 296 ms | 201: 1 |
+| read menu | 20 | 275 ms | 282 ms | 200: 20 |
+| location | 3565 | 115 ms | 209 ms | 202: 3565 |
+| read offers | 18060 | 115 ms | 183 ms | 200: 18060 |
+| create order | 304 | 207 ms | 429 ms | 201: 304 |
+| webhook | 335 | 170 ms | 336 ms | 200: 300, 400: 20, 409: 15 |
+| open stream | 50 | 159 ms | 305 ms | 200: 50 |
+| READY | 300 | 182 ms | 357 ms | 200: 300 |
+| decline | 10 | 185 ms | 327 ms | 200: 10 |
+| accept | 268 | 263 ms | 676 ms | 200: 261, 409: 7 |
+| read order | 300 | 173 ms | 242 ms | 200: 300 |
