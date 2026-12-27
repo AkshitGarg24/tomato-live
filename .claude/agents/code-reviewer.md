@@ -30,7 +30,7 @@ Use Bash **only** for read-only commands and for running checks: `git status`, `
 - **Correctness:** race conditions, transaction boundaries, error handling, retries and idempotency, resource cleanup (connections, timers, listeners).
 - **Tests:** do the tests actually prove the task's behaviour, including failure cases? Run them and report the result.
 - **Security:** authorisation and ownership checks, secrets in code or logs, injection, unsafe defaults.
-- **Independence:** no Expedia Group or other company-internal tool, registry, package scope, URL or credential anywhere in the change (including `package-lock.json` and config files).
+- **Independence:** no company-internal tool, registry, package scope, URL or credential anywhere in the change (including `package-lock.json` and config files).
 - **Cross-platform:** LF line endings, no bash-only syntax in npm scripts, import paths match file-name case.
 
 ## Rules
