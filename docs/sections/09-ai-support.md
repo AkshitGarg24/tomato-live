@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** medium
 **Master plan sections:** §16, §11.12 (plus §4.3 for who may ask, §8.2 for `support_interactions` and `orders.delay_reason`, §11.13 for `GET /api/admin/delays`, §12.7 for sweepers, §14.2 for the `delay` event, §23 for logs and metrics, §24 for the settings)
-**Status:** in progress (approved by the owner on 2026-12-27)
+**Status:** done on 2026-12-27 (three checks by hand skipped by the owner because of the deadline, see "Closing" at the end of this file)
 
 ## Goal
 
@@ -816,10 +816,10 @@ Every batch can be pushed when it is closed. Between B1 and B2, the timeline of 
 - [x] Coverage of `src/modules/support/` at least 85 % (statements), as §21 asks for the delay classifier: 91.7 % with the integration tests alone
 - [x] Evaluation with the real Gemini: result, date and model in the README. The target was missed (28 of 32, 87.5 %), accepted by the owner on 2026-12-27
 - [x] B1 and B2: code review report saved in `docs/reviews/section-09/` and resolved. B3 to B5: self-check done (`docs/WORKFLOW.md` §5)
-- [ ] Deployed; live check passed, with an answer of `mode: "llm"`, and with the key removed once
-- [ ] README, `.env.example` and `/docs` match the code
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
+- [x] Deployed; live check passed, with an answer of `mode: "llm"`, and once before the key was set
+- [x] README, `.env.example` and `/docs` match the code
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
 
 An ADR is not required here: the section is not high risk, and "rule-based delay classification" is written in Section 13 (§19.5).
 
@@ -923,6 +923,14 @@ Answers of the owner with the batch plan:
 - Smoke check against the built app on the laptop, without a key: 9 of 9, twice `fallback (NO_API_KEY)`.
 - Self-check: nothing found.
 - Changed with the batch plan: the live check without a key comes before the key is set, instead of removing it later. Whether Railway reaches Google is tested with the key itself.
+
+**Closing (2026-12-27)**
+
+- Live, commit `149fbcd`: CI green, smoke check 9 of 9, without the key (twice `NO_API_KEY`) and with it.
+- Railway reaches Google. With the key, Gemini wrote 2 of 3 answers, one of them in 2.4 s. The third had `LLM_ERROR`; its log line was not looked at, so the cause is not known. Our own answer replaced it.
+- An unpaid order got the event `delay` with `PAYMENT_PENDING` 302 s after it was created.
+- The deploy that set the key closed an open stream without `end`. The client connected again with `Last-Event-ID` and got a new `snapshot`. This was the check still open from Section 8.
+- **Not done, skipped by the owner because of the deadline:** `GET /api/admin/delays` on the live server (tested only by `delays.int-spec.ts`), the search for secrets in the live log, and the log line `Shutting down` of the old version. Steps: `docs/deployment.md`, step 8.
 
 **Change of the provider (2026-12-27, after B2)**
 

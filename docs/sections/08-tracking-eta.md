@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** medium
 **Master plan sections:** §14, §11.6 (plus §4.3 for who may track, §5.4 for work after the commit, §8.3 for the channels, §10.5 for `eta` in the Order JSON, §23 for metrics, §25.3 for shutdown and smoke check)
-**Status:** done on 2026-12-27 (one live check by hand still open, see the end of this file)
+**Status:** done on 2026-12-27 (the last live check was done with Section 9)
 
 ## Goal
 
@@ -654,7 +654,7 @@ Every batch can be pushed when it is closed. Between B3 and B4, a stream on the 
 - [x] All batch tests green, full suite green; race tests pass 50 times each (T2: 10 rounds in the suite, and 50 once by hand)
 - [x] Coverage of `src/modules/tracking/` and `src/redis/` at least 85 % (statements)
 - [x] Code review report saved in `docs/reviews/section-08/` and resolved for every batch
-- [ ] Deployed; live check passed, including a stream of more than 15 minutes and a deploy with an open stream
+- [x] Deployed; live check passed, including a stream of more than 15 minutes and a deploy with an open stream
 - [x] Drift check run and resolved
 - [x] PROGRESS.md updated
 - [x] Owner given explanation + judge questions
@@ -746,4 +746,4 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Live: CI green, smoke check 9 of 9, including the stream and the reconnect.
 - Four live streams stayed open for 75 s without a problem. One other stream was cut after 15 s with `ECONNRESET`, while the server process went on running. The client connected again with `Last-Event-ID`. It did not happen again, and the cause is not known.
 - Railway ends a stream after exactly 900 s (15 minutes), without the event `end`. The client connected again within 0.3 s with `Last-Event-ID` and got a new `snapshot`.
-- **Still open, moved by the owner to a later moment:** a deploy with an open stream. Steps: `docs/deployment.md`, step 8.
+- A deploy with an open stream was checked later, on 2026-12-27 with Section 9: the stream closed without `end`, and connecting again with `Last-Event-ID` worked.

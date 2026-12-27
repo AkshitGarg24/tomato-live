@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). All 5 batches are done. Next: the live checks, first without the key, then with `GEMINI_API_KEY` on Railway (only on `api`), then P10. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 10 — Simulator, load test, invariant audit, admin stats ⬜ not started (Track B). Next: `/clear`, then P2 for Section 10. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -21,7 +21,7 @@
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
-| 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | 🟨 |
+| 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | ✅ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
@@ -169,6 +169,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 ## Session notes
 
 (Newest first.)
+
+- 2026-12-27: **Section 9 closed.** Live on commit `149fbcd`: smoke check 9 of 9 without and with the Gemini key, Gemini answers on Railway, the `delay` event arrives, and a deploy with an open stream works (still open from Section 8).
+  - **Stopped at:** the closing notes are committed, not pushed. They change only documents.
+  - **Next:** `/clear`, then P2 for Section 10 (simulator, judges' scenario, audit).
+  - **Remember later:** three live checks were skipped (end of the Section 9 file). Before judging: Hobby plan, uptime monitor. No evaluation of Gemini on the day of judging. One smoke check uses 4 to 6 of the 500 free requests per day.
+  - **Open questions:** none.
 
 - 2026-12-27: Section 9 batch B5 done (task 9.10: contract test, smoke check, documents). Evaluation of the final prompt: 28 of 32 (87.5 %), below the target of 90 %, accepted by the owner; no wrong status. Details: the B5 notes in `docs/sections/09-ai-support.md`.
   - **Stopped at:** B5 committed and pushed. 1,130 API unit tests, 856 integration, race and contract tests and 40 script tests pass.
