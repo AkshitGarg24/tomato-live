@@ -1,5 +1,6 @@
 import { types } from 'node:util';
 import { DrizzleQueryError } from 'drizzle-orm/errors';
+import { DatabaseError } from 'pg';
 
 const CODES = new Set<unknown>([
   // From Postgres: no lock within the time limit; a deadlock or serialization error, which
@@ -24,6 +25,9 @@ const MESSAGES = new Set([
   'Connection terminated due to connection timeout',
 ]);
 
+// From Postgres: stopped by the time limit of a query; shut down or restarted during a query.
+const STOPPED_CODES = new Set<unknown>(['57014', '57P01', '57P02']);
+
 /** The pool gave no connection for a transaction. Drizzle wraps this error only for single queries. */
 export class NoConnectionError extends Error {
   constructor(cause: unknown) {
@@ -45,4 +49,15 @@ export function isDatabaseUnavailable(error: unknown): boolean {
     if (MESSAGES.has(current.message)) return true;
   }
   return false;
+}
+
+/**
+ * Only for work that writes nothing, which a client can always repeat. Also true when a query got no
+ * answer, was stopped, or lost its connection.
+ */
+export function isReadUnavailable(error: unknown): boolean {
+  if (isDatabaseUnavailable(error) || error instanceof NoConnectionError) return true;
+  if (!(error instanceof DrizzleQueryError)) return false;
+  const { cause } = error;
+  return !(cause instanceof DatabaseError) || STOPPED_CODES.has(cause.code);
 }

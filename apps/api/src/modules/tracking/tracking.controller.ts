@@ -23,6 +23,7 @@ import {
   DispatchEventDto,
   EndEventDto,
   EtaEventDto,
+  LocationEventDto,
   SnapshotEventDto,
   StatusEventDto,
 } from './tracking.dto';
@@ -38,6 +39,7 @@ const EVENTS = [
   StatusEventDto,
   DispatchEventDto,
   AssignmentEventDto,
+  LocationEventDto,
   EtaEventDto,
   EndEventDto,
 ];
@@ -54,8 +56,9 @@ export class TrackingController {
     description:
       'For everyone who may read the order. The first event is "snapshot": the order and the ' +
       'position of its rider. Then "status", "dispatch" (the search for a rider), "assignment" (a ' +
-      'rider has accepted) and "eta" follow. After "end", the order is delivered or cancelled and the ' +
-      'server closes the connection: do not connect again. ' +
+      'rider has accepted), "location" (each new position of the rider, with the ETA) and "eta" (the ' +
+      'ETA has changed without a new position) follow. After "end", the order is delivered or ' +
+      'cancelled and the server closes the connection: do not connect again. ' +
       'After a lost connection, send the id of the last event as Last-Event-ID, and you first get ' +
       'everything you have missed. A comment ": ping" comes every 15 s. The token is only accepted ' +
       'in the Authorization header, so use fetch or curl -N, not EventSource of the browser. ' +

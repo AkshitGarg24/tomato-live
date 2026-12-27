@@ -2,7 +2,11 @@ import { once } from 'node:events';
 import { AddressInfo, createServer, Server, Socket } from 'node:net';
 import { DrizzleQueryError } from 'drizzle-orm/errors';
 import { DatabaseError, Pool } from 'pg';
-import { isDatabaseUnavailable, NoConnectionError } from '../../src/database/unavailable';
+import {
+  isDatabaseUnavailable,
+  isReadUnavailable,
+  NoConnectionError,
+} from '../../src/database/unavailable';
 
 const TIMEOUT_MS = 200;
 
@@ -96,5 +100,28 @@ describe('isDatabaseUnavailable', () => {
     ['nothing', undefined],
   ])('is false for %s', (_name, error) => {
     expect(isDatabaseUnavailable(error)).toBe(false);
+  });
+});
+
+describe('isReadUnavailable', () => {
+  it.each([
+    ['a refused connection', wrapped(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))],
+    ['no connection', new NoConnectionError(new Error('Connection terminated unexpectedly'))],
+    ['a query without an answer', wrapped(new Error('Query read timeout'))],
+    ['a lost connection', wrapped(new Error('Connection terminated unexpectedly'))],
+    ['the time limit of a query', wrapped(postgresError('57014'))],
+    ['a Postgres that stops', wrapped(postgresError('57P01'))],
+    ['a Postgres that crashes', wrapped(postgresError('57P02'))],
+    ['too many connections', wrapped(postgresError('53300'))],
+  ])('is true for %s', (_name, error) => {
+    expect(isReadUnavailable(error)).toBe(true);
+  });
+
+  it.each([
+    ['a wrong query', wrapped(postgresError('42703'))],
+    ['a bug', new TypeError('x is undefined')],
+    ['nothing', undefined],
+  ])('is false for %s', (_name, error) => {
+    expect(isReadUnavailable(error)).toBe(false);
   });
 });

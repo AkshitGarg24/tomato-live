@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA), B2 (messages about status changes, listening connection) and B3 (the stream with its timeline) are done. Next: `/clear`, then prompt P6 for batch B4. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
+- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA), B2 (messages about status changes, listening connection), B3 (the stream with its timeline) and B4 (positions, regular check, outages) are done. Next: commit B4, `/clear`, then prompt P6 for batch B5. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 8, batch B4**, approved by the owner: only the section file changed (a ping does not wait for a reading; more failures of Postgres give a new stream a 503). The master plan and the decisions of §26 did not change.
 - **2026-12-27 — Section 8, batch B3**, approved by the owner: §23 (log line `tracking.stream_failed`), §14.1 (a new stream that waits more than 5 s for its turn to read gets a 503). No decision of §26 changed.
 - **2026-12-27 — Section 8, batch B2**, approved by the owner: §23 (log lines `redis.listener_lost`, `redis.listener_back`, `redis.listener_failed`). No decision of §26 changed.
 - **2026-12-27 — Section 8, batch B1**, approved by the owner: §23 (log line `order.position_failed`). Race test D5 of Section 7 no longer compares the times of two offers of a rider, because it failed now and then, also with the code before this batch: an offer reads the clock before it waits for the accept of the one before, so its `created_at` can be some milliseconds earlier than that `responded_at`. The unique index `offers_one_pending_per_rider` still prevents two open offers, and D5 still checks that a rider never sees more than one. No decision of §26 changed.
@@ -160,6 +161,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 8 batch B4 done (tasks 8.7–8.8: positions, check every 30 s, outages). Review: two minor findings, both fixed with tests. Report: `docs/reviews/section-08/B4-code-review.md`.
+  - **Stopped at:** B4 closed, not committed; the owner commits it. 790 API unit tests, 763 integration, race and contract tests and 37 script tests pass. The built app was also tried by hand with `curl -N`.
+  - **Next:** commit B4 (it can be pushed; streams on the live server then show the moving rider). Then `/clear` and P6 for B5 (tasks 8.9–8.10: many streams, two API processes, contract test, smoke check, README, live checks).
+  - **Remember later:** see the B4 notes in the section file.
+  - **Open questions:** none.
 - 2026-12-27: Section 8 batch B2 done (tasks 8.3–8.4: messages about every status change, the listening Redis connection). Review: three minor findings, all fixed. Report: `docs/reviews/section-08/B2-code-review.md`.
   - **Stopped at:** B2 closed, not committed; the owner commits it.
   - **Next:** commit B2 (it can be pushed; nothing listens before B3). Then `/clear` and P6 for B3 (tasks 8.5–8.6: the stream with its timeline).

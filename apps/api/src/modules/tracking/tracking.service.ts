@@ -4,6 +4,7 @@ import { EMPTY, type Observable } from 'rxjs';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { AppException } from '../../common/errors/app.exception';
 import { withTimeout } from '../../common/with-timeout';
+import { isReadUnavailable } from '../../database/unavailable';
 import { ChannelListener } from '../../redis/channel-listener';
 import { orderChannel } from '../../redis/channels';
 import { type LatestPosition, LocationService } from '../location/location.service';
@@ -61,8 +62,9 @@ export class TrackingService implements BeforeApplicationShutdown {
     const stream = new OrderStream({
       orderId,
       lastEventId,
-      heartbeatMs: this.times.heartbeatMs,
+      times: this.times,
       read: () => this.read(user, orderId, signal),
+      readPosition: (rows) => this.positionFor(rows),
       onEnd: () => this.closeAfterLastEvent(response),
       onStop: () => {
         this.streams.delete(stream);
@@ -74,13 +76,15 @@ export class TrackingService implements BeforeApplicationShutdown {
 
     try {
       const turnLimit = AbortSignal.timeout(this.times.turnWithinMs);
-      const first = await this.read(
-        user,
-        orderId,
-        AbortSignal.any([signal, this.shutdown.signal, turnLimit]),
-      );
+      const giveUp = AbortSignal.any([signal, this.shutdown.signal, turnLimit]);
+      const first = await this.read(user, orderId, giveUp).catch((error: unknown) => {
+        throw isReadUnavailable(error) ? unavailable(NOT_AVAILABLE, error) : error;
+      });
       if (!first) throw orderNotFound();
-      const position = await this.positionFor(first.rows);
+      // Without a position, the client would believe that none is known.
+      const position = await this.positionFor(first.rows).catch((error: unknown) => {
+        throw unavailable(NOT_AVAILABLE, error);
+      });
       this.refuseDuringShutdown();
       // Nest never subscribes when the client has already left.
       if (signal.aborted) {
@@ -110,11 +114,14 @@ export class TrackingService implements BeforeApplicationShutdown {
   private async listen(orderId: string, stream: OrderStream): Promise<() => void> {
     try {
       return await this.listener.listen(orderChannel(orderId), {
-        // A message is only a signal. The events come from Postgres, in the right order.
+        // Only positions are sent on. Any other message is a signal: the events come from Postgres, in
+        // the right order.
         onMessage: (content) => {
-          if ((content as { type?: string } | null)?.type !== 'location') stream.signal();
+          const position = toPosition(content);
+          if (position) stream.move(position);
+          else stream.signal();
         },
-        onBack: () => stream.signal(),
+        onBack: () => stream.checkSoon(),
       });
     } catch (error) {
       throw unavailable(NOT_AVAILABLE, error);
@@ -162,13 +169,8 @@ export class TrackingService implements BeforeApplicationShutdown {
   private async positionFor({ order }: OrderRows): Promise<LatestPosition | undefined> {
     const { riderId, status } = order;
     if (!riderId || status === 'DELIVERED' || status === 'CANCELLED') return undefined;
-    try {
-      const positions = this.location.latestPositions([riderId]);
-      return (await withTimeout(positions, POSITION_LIMIT_MS)).get(riderId);
-    } catch (error) {
-      // Without a position, the client would believe that none is known.
-      throw unavailable(NOT_AVAILABLE, error);
-    }
+    const positions = this.location.latestPositions([riderId]);
+    return (await withTimeout(positions, POSITION_LIMIT_MS)).get(riderId);
   }
 
   /**
@@ -189,6 +191,14 @@ export class TrackingService implements BeforeApplicationShutdown {
     this.closing.add(closed);
     void closed.then(() => this.closing.delete(closed));
   }
+}
+
+/** The position in a message of LocationService, or nothing for any other message. */
+function toPosition(content: unknown): LatestPosition | undefined {
+  const message = content as (Omit<LatestPosition, 'at'> & { type?: string; at: string }) | null;
+  if (message?.type !== 'location') return undefined;
+  const { lat, lng, heading, speed, at } = message;
+  return { lat, lng, heading, speed, at: new Date(at) };
 }
 
 function unavailable(message: string, cause?: unknown): AppException {

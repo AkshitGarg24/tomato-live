@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { eq, sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { EventSource } from 'eventsource';
 import type { Redis } from 'ioredis';
+import { Pool } from 'pg';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { createLogger } from '../../src/common/logger/logger';
-import { connectDatabase, type Database } from '../../src/database/connect-database';
+import { connectDatabase, DATABASE, type Database } from '../../src/database/connect-database';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orders } from '../../src/database/schema/orders';
 import { OfferResponseService } from '../../src/modules/dispatch/offer-response.service';
@@ -18,6 +20,7 @@ import { OrderStream } from '../../src/modules/tracking/order-stream';
 import { TrackingTimes } from '../../src/modules/tracking/tracking-times';
 import { ChannelListener } from '../../src/redis/channel-listener';
 import { orderChannel } from '../../src/redis/channels';
+import { connectRedis } from '../../src/redis/connect-redis';
 import { admin, customer, rider, staffOf } from '../support/callers';
 import {
   bearerOf,
@@ -28,6 +31,7 @@ import {
 } from '../support/event-stream';
 import { paymentOf, sendWebhook } from '../support/signed-webhook';
 import { createTestApp, createTestWorker, TestApp } from '../support/test-app';
+import { RedisProxy } from './setup/redis-proxy';
 import { createTestDatabase } from './setup/test-database';
 import { connectTestRedis, testRedisUrl } from './setup/test-redis';
 import { createOrder, createRider, createUnpaidOrder, offerOf } from './setup/test-rows';
@@ -43,14 +47,20 @@ let database: Database;
 let redis: Redis;
 let streams: EventStream[] = [];
 
+const silentLogger = createLogger({ write: () => undefined });
+
 /** Connections of their own to the same Postgres and Redis. */
 const connect = async () => ({
-  database: await connectDatabase(databaseUrl, createLogger({ write: () => undefined })),
+  database: await connectDatabase(databaseUrl, silentLogger),
   redis: await connectTestRedis(DATABASE_NUMBER),
 });
 
-async function startApp(): Promise<TestApp> {
-  const started = await createTestApp([], {}, await connect());
+// So long that no check runs in a test that does not ask for it.
+const TIMES = { ...new TrackingTimes(), checkEveryMs: 600_000 };
+
+async function startApp(stores?: Awaited<ReturnType<typeof connect>>): Promise<TestApp> {
+  const started = await createTestApp([], {}, stores ?? (await connect()));
+  Object.assign(started.app.get(TrackingTimes, { strict: false }), TIMES);
   await started.app.listen(0, '127.0.0.1');
   return started;
 }
@@ -65,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   jest.restoreAllMocks();
+  Object.assign(service(TrackingTimes), TIMES);
   streams.forEach((stream) => stream.leave());
   streams = [];
   await until(async () => (await gauge()) === 0);
@@ -171,6 +182,22 @@ const addEvent = async (orderId: string, type: string, payload: unknown = {}): P
     .returning();
   return row!.id;
 };
+
+/** As the API publishes a ping. */
+const publishPing = (orderId: string, ping: object) =>
+  redis.publish(
+    orderChannel(orderId),
+    JSON.stringify({ type: 'location', heading: null, speed: null, ...ping }),
+  );
+
+/** Changes the ETA without an event, as the clock does in reality. */
+const moveCustomerAway = (orderId: string) =>
+  database.update(orders).set({ dropoffLat: 13.2 }).where(eq(orders.id, orderId));
+
+const secondsOf = ({ data }: { data: Record<string, unknown> }) =>
+  (data.eta as { eta_seconds: number }).eta_seconds;
+const arrivalOf = ({ data }: { data: Record<string, unknown> }) =>
+  Date.parse((data.eta as { eta_at: string }).eta_at);
 
 const signal = (orderId: string) => redis.publish(orderChannel(orderId), '{"type":"status"}');
 
@@ -372,9 +399,9 @@ describe('live events', () => {
       await stream.next('eta', 2);
       const [offer] = await database.select().from(offers).where(eq(offers.orderId, order.id));
       await accept(riderId, offer!.id).expect(200);
-      await stream.next('eta', 3);
+      await stream.next('location');
       await change(rider(riderId), order.id, 'PICKED_UP');
-      await stream.next('eta', 4);
+      await stream.next('eta', 3);
       await change(rider(riderId), order.id, 'DELIVERED');
       await stream.closed();
 
@@ -402,7 +429,10 @@ describe('live events', () => {
           type: 'assignment',
           data: { ...common, rider: { id: riderId, name, vehicle: 'bike' } },
         },
-        eta('TO_RESTAURANT'),
+        {
+          type: 'location',
+          data: { ...eta('TO_RESTAURANT').data, lat: 12.971, lng: 77.591, heading: null },
+        },
         status('PICKED_UP'),
         eta('TO_CUSTOMER'),
         status('DELIVERED'),
@@ -411,7 +441,7 @@ describe('live events', () => {
 
       let last = Number(stream.events[0]!.id);
       for (const { id, type } of stream.events.slice(1)) {
-        if (type === 'eta' || type === 'end') expect(Number(id)).toBe(last);
+        if (['eta', 'location', 'end'].includes(type)) expect(Number(id)).toBe(last);
         else expect(Number(id)).toBeGreaterThan(last);
         last = Number(id);
       }
@@ -508,7 +538,12 @@ describe('live events', () => {
   });
 
   it('sends a comment regularly', async () => {
-    expect(new TrackingTimes()).toEqual({ heartbeatMs: 15_000, turnWithinMs: 5_000 });
+    expect(new TrackingTimes()).toEqual({
+      heartbeatMs: 15_000,
+      turnWithinMs: 5_000,
+      checkEveryMs: 30_000,
+      backWithinMs: 5_000,
+    });
     const times = service(TrackingTimes);
     const order = await createOrder(database);
     Object.assign(times, { heartbeatMs: 50 });
@@ -519,6 +554,398 @@ describe('live events', () => {
       expect(stream.types).toEqual(['snapshot']);
     } finally {
       Object.assign(times, { heartbeatMs: 15_000 });
+    }
+  });
+});
+
+describe('positions', () => {
+  it('are sent with a smoothed ETA', async () => {
+    const { order, riderId } = await assignedOrder();
+    const newest = await addEvent(order.id, 'RIDER_ASSIGNED');
+    const location = service(LocationService);
+    await location.addCarried(riderId, order.id);
+    await location.recordPing(riderId, { lat: 12.96, lng: 77.58 });
+    const stream = await trackOwn(order);
+    // About 11 km further away.
+    await location.recordPing(riderId, { lat: 12.86, lng: 77.58, heading: 90, speed: 6 });
+    const event = await stream.next('location');
+
+    expect(event.id).toBe(String(newest));
+    expect(event.data).toEqual({
+      order_id: order.id,
+      lat: 12.86,
+      lng: 77.58,
+      heading: 90,
+      at: ISO,
+      eta: { eta_at: ISO, eta_seconds: expect.any(Number) as number, stage: 'TO_RESTAURANT' },
+    });
+    const json = await get(customer(order.customerId), `/api/orders/${order.id}`);
+    const before = arrivalOf(stream.events[0]!);
+    const change = (arrivalOf(event) - before) / (arrivalOf({ data: json }) - before);
+    expect(change).toBeCloseTo(0.3, 1);
+    expect(stream.types).toEqual(['snapshot', 'location']);
+  });
+
+  it('are not smoothed in a new stage, and the ETA after a status uses the newest one', async () => {
+    const { order, riderId } = await assignedOrder();
+    const stream = await trackOwn(order);
+    await publishPing(order.id, { lat: 12.9, lng: 77.6, at: new Date() });
+    await stream.next('location');
+    await change(rider(riderId), order.id, 'PICKED_UP');
+    const eta = await stream.next('eta');
+
+    // 8.9 km to the customer at 20 km/h, and 120 s for the door.
+    expect(eta.data.eta).toMatchObject({ stage: 'TO_CUSTOMER' });
+    expect(secondsOf(eta)).toBeGreaterThan(2_150);
+    expect(secondsOf(eta)).toBeLessThan(2_250);
+  });
+
+  it('are ignored when they are not newer than the last one', async () => {
+    const { order, riderId } = await assignedOrder();
+    await service(LocationService).recordPing(riderId, { lat: 12.96, lng: 77.58 });
+    const stream = await trackOwn(order);
+    const { at } = stream.events[0]!.data.rider_location as { at: string };
+    const later = (ms: number) => new Date(Date.parse(at) + ms);
+    await publishPing(order.id, { lat: 1, lng: 1, at });
+    await publishPing(order.id, { lat: 12.97, lng: 77.58, at: later(2_000) });
+    await publishPing(order.id, { lat: 1, lng: 1, at: later(1_000) });
+    await publishPing(order.id, { lat: 12.98, lng: 77.58, at: later(3_000) });
+    await stream.next('location', 2);
+
+    expect(stream.of('location').map(({ data }) => data.lat)).toEqual([12.97, 12.98]);
+  });
+
+  it('reach the customers of both orders of a rider, without a query', async () => {
+    const { order, riderId } = await assignedOrder();
+    const other = await createOrder(database, {
+      status: 'READY',
+      riderId,
+      dispatchStatus: 'ASSIGNED',
+      readyAt: new Date(),
+      assignedAt: new Date(),
+    });
+    const both = [await trackOwn(order), await trackOwn(other)];
+    const location = service(LocationService);
+    for (const { id } of [order, other]) await location.addCarried(riderId, id);
+    const pool = testApp.app.get<Database>(DATABASE, { strict: false }).$client;
+    const queries = [jest.spyOn(pool, 'connect'), jest.spyOn(pool, 'query')];
+    for (let count = 1; count <= 10; count++) {
+      await http()
+        .post(`/api/riders/${riderId}/location`)
+        .set('Authorization', bearerOf(testApp.app, rider(riderId)))
+        .send({ lat: 12.96 + count / 1_000, lng: 77.58 })
+        .expect(202);
+      for (const stream of both) await stream.next('location', count);
+    }
+
+    for (const query of queries) expect(query).not.toHaveBeenCalled();
+  });
+
+  it('come after the assignment', async () => {
+    const order = await createOrder(database, { status: 'READY', dispatchStatus: 'OFFERED' });
+    const { id: riderId } = await createRider(database);
+    const offerId = await offerTo(riderId, order.id);
+    const stream = await trackOwn(order);
+    // No position is stored, so it can only come from this message.
+    const ordersService = service(OrdersService);
+    const findVisible = ordersService.findVisible.bind(ordersService);
+    jest.spyOn(ordersService, 'findVisible').mockImplementationOnce(async (user, id) => {
+      await accept(riderId, offerId).expect(200);
+      return findVisible(user, id);
+    });
+    await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+    await stream.next('location');
+
+    expect(stream.types).toEqual(['snapshot', 'assignment', 'location']);
+  });
+
+  it('are read once after the assignment', async () => {
+    const order = await createOrder(database, { status: 'READY', dispatchStatus: 'OFFERED' });
+    const { id: riderId } = await createRider(database);
+    await service(LocationService).recordPing(riderId, { lat: 12.96, lng: 77.58 });
+    const offerId = await offerTo(riderId, order.id);
+    const stream = await trackOwn(order);
+    const accepted = await accept(riderId, offerId).expect(200);
+    const location = await stream.next('location');
+
+    expect(stream.types).toEqual(['snapshot', 'assignment', 'location']);
+    expect(location.data).toMatchObject({ lat: 12.96, lng: 77.58 });
+    const { order: answer } = accepted.body as { order: Record<string, unknown> };
+    expect(secondsOf(location)).toBe(secondsOf({ data: answer }));
+  });
+
+  it('are replaced by an ETA when Redis fails after the assignment', async () => {
+    const { order, riderId } = await assignedOrder();
+    await database
+      .update(orders)
+      .set({ riderId: null, assignedAt: null, dispatchStatus: 'SEARCHING' })
+      .where(eq(orders.id, order.id));
+    const stream = await trackOwn(order);
+    jest
+      .spyOn(service(LocationService), 'latestPositions')
+      .mockRejectedValueOnce(new Error('lost'));
+    await database
+      .update(orders)
+      .set({ riderId, assignedAt: new Date(), dispatchStatus: 'ASSIGNED' })
+      .where(eq(orders.id, order.id));
+    await addEvent(order.id, 'RIDER_ASSIGNED');
+    await signal(order.id);
+    const eta = await stream.next('eta');
+
+    expect(eta.data.eta).toMatchObject({ stage: 'TO_RESTAURANT' });
+    expect(stream.types).toEqual(['snapshot', 'assignment', 'eta']);
+    expect(testApp.logLines.join()).toContain('tracking.read_failed');
+  });
+
+  it('cause no second reading when they come before the snapshot', async () => {
+    const { order } = await assignedOrder();
+    const ordersService = service(OrdersService);
+    const findVisible = ordersService.findVisible.bind(ordersService);
+    const spy = jest
+      .spyOn(ordersService, 'findVisible')
+      .mockImplementationOnce(async (user, id) => {
+        await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+        // The app has another connection, so the ping can take a moment.
+        await sleep(100);
+        return findVisible(user, id);
+      });
+    const stream = await trackOwn(order);
+    await stream.next('location');
+    await sleep(100);
+
+    expect(stream.types).toEqual(['snapshot', 'location']);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('do not wait for a reading', async () => {
+    const { order } = await assignedOrder();
+    const stream = await trackOwn(order);
+    const ordersService = service(OrdersService);
+    const findVisible = ordersService.findVisible.bind(ordersService);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const spy = jest
+      .spyOn(ordersService, 'findVisible')
+      .mockImplementationOnce(async (user, id) => {
+        await released;
+        return findVisible(user, id);
+      });
+    await signal(order.id);
+    await until(() => Promise.resolve(spy.mock.calls.length === 1));
+    await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+    await stream.next('location');
+    release();
+  });
+});
+
+describe('the regular check', () => {
+  const checkEvery = (checkEveryMs: number) =>
+    Object.assign(service(TrackingTimes), { checkEveryMs });
+
+  it('finds changes without a message', async () => {
+    checkEvery(50);
+    const { order } = await assignedOrder();
+    const stream = await trackOwn(order);
+    await database
+      .update(orders)
+      .set({ status: 'PICKED_UP', pickedUpAt: new Date() })
+      .where(eq(orders.id, order.id));
+    await addEvent(order.id, 'STATUS_CHANGED', { from: 'READY', to: 'PICKED_UP' });
+    await stream.next('eta');
+    await database
+      .update(orders)
+      .set({ status: 'DELIVERED', deliveredAt: new Date() })
+      .where(eq(orders.id, order.id));
+    await addEvent(order.id, 'STATUS_CHANGED', { from: 'PICKED_UP', to: 'DELIVERED' });
+    await stream.closed();
+
+    expect(stream.types).toEqual(['snapshot', 'status', 'eta', 'status', 'end']);
+  });
+
+  it('finds a position without a message, and sends none twice', async () => {
+    checkEvery(50);
+    const { order, riderId } = await assignedOrder();
+    const location = service(LocationService);
+    await location.recordPing(riderId, { lat: 12.96, lng: 77.58 });
+    const stream = await trackOwn(order);
+    const reads = jest.spyOn(location, 'latestPositions');
+    await until(() => Promise.resolve(reads.mock.calls.length >= 3));
+    expect(stream.types).toEqual(['snapshot']);
+
+    // The order is not in the list of the rider, so nothing is published.
+    await location.recordPing(riderId, { lat: 12.961, lng: 77.58 });
+    await stream.next('location');
+    const before = reads.mock.calls.length;
+    await until(() => Promise.resolve(reads.mock.calls.length >= before + 3));
+    expect(stream.types).toEqual(['snapshot', 'location']);
+  });
+
+  it('shows an arrival that has moved without a ping, once', async () => {
+    checkEvery(50);
+    const order = await createOrder(database);
+    const stream = await trackOwn(order);
+    const reads = jest.spyOn(service(OrdersService), 'findVisible');
+    await moveCustomerAway(order.id);
+    const eta = await stream.next('eta');
+    const before = reads.mock.calls.length;
+    await until(() => Promise.resolve(reads.mock.calls.length >= before + 3));
+
+    expect(secondsOf(eta)).toBeGreaterThan(secondsOf(stream.events[0]!) + 30);
+    expect(stream.types).toEqual(['snapshot', 'eta']);
+  });
+
+  it('sends no ETA between pings', async () => {
+    checkEvery(300);
+    const { order } = await assignedOrder();
+    const stream = await trackOwn(order);
+    const reads = jest.spyOn(service(OrdersService), 'findVisible');
+    await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+    await stream.next('location');
+    await moveCustomerAway(order.id);
+    while (reads.mock.calls.length < 4) {
+      await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+      await sleep(20);
+    }
+    expect(stream.of('eta')).toEqual([]);
+  });
+
+  it('stops when the client leaves', async () => {
+    checkEvery(50);
+    const order = await createOrder(database);
+    const reads = jest.spyOn(service(OrdersService), 'findVisible');
+    const stream = await trackOwn(order);
+    await until(() => Promise.resolve(reads.mock.calls.length >= 3));
+    stream.leave();
+    await until(async () => (await gauge()) === 0);
+    await sleep(100);
+    const before = reads.mock.calls.length;
+    await sleep(200);
+
+    expect(reads).toHaveBeenCalledTimes(before);
+  });
+});
+
+describe('outages', () => {
+  it('of Redis: an open stream goes on with the checks, a new one is refused', async () => {
+    const proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
+    const url = await proxy.listen();
+    const { port } = proxy;
+    const stores = {
+      database: await connectDatabase(databaseUrl, silentLogger),
+      redis: await connectRedis(url, silentLogger),
+    };
+    const { app } = await startApp(stores);
+    Object.assign(app.get(TrackingTimes), { checkEveryMs: 100, backWithinMs: 100 });
+    try {
+      const { order } = await assignedOrder();
+      const owner = customer(order.customerId);
+      const stream = await openStream(app, owner, order.id);
+      await stream.next('snapshot');
+      proxy.close();
+      await until(() => Promise.resolve(stores.redis.status !== 'ready'));
+
+      const refused = await openStream(app, owner, order.id);
+      await refused.closed();
+      expect(refused.status).toBe(503);
+      expect(JSON.parse(refused.text)).toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } });
+      await database
+        .update(orders)
+        .set({ status: 'PICKED_UP', pickedUpAt: new Date() })
+        .where(eq(orders.id, order.id));
+      await addEvent(order.id, 'STATUS_CHANGED', { from: 'READY', to: 'PICKED_UP' });
+      await stream.next('eta');
+      await moveCustomerAway(order.id);
+      const [first, second] = [await stream.next('eta'), await stream.next('eta', 2)];
+      expect(secondsOf(second)).toBeGreaterThan(secondsOf(first));
+
+      await proxy.listen(port);
+      // Until the app listens again, nobody gets the message.
+      await until(async () => (await subscriptions(order.id)) === 1);
+      await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+      await stream.next('location');
+      expect(stream.isClosed).toBe(false);
+    } finally {
+      await app.close();
+      proxy.close();
+    }
+  });
+
+  it('of Redis: an open stream checks its order soon after the return', async () => {
+    const proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
+    const url = await proxy.listen();
+    const { port } = proxy;
+    const stores = {
+      database: await connectDatabase(databaseUrl, silentLogger),
+      redis: await connectRedis(url, silentLogger),
+    };
+    const { app } = await startApp(stores);
+    // The regular check stays far away, so it cannot find the change.
+    Object.assign(app.get(TrackingTimes), { backWithinMs: 100 });
+    try {
+      const order = await createOrder(database);
+      const stream = await openStream(app, customer(order.customerId), order.id);
+      await stream.next('snapshot');
+      proxy.close();
+      await until(async () => (await subscriptions(order.id)) === 0);
+      await addEvent(order.id, 'STATUS_CHANGED', { from: 'PLACED', to: 'ACCEPTED' });
+      await proxy.listen(port);
+
+      expect((await stream.next('status')).data.status).toBe('ACCEPTED');
+    } finally {
+      await app.close();
+      proxy.close();
+    }
+  });
+
+  it('of Postgres: an open stream still gets positions, a new one is refused', async () => {
+    const proxy = new RedisProxy(new URL(databaseUrl));
+    // As in connectDatabase(), but with short limits.
+    const pool = new Pool({
+      connectionString: await proxy.listen(),
+      connectionTimeoutMillis: 300,
+      query_timeout: 300,
+    });
+    pool.on('error', () => undefined);
+    const { app, logLines } = await startApp({
+      database: drizzle({ client: pool }),
+      redis: await connectTestRedis(DATABASE_NUMBER),
+    });
+    const expectRefused = async (stream: EventStream) => {
+      await stream.closed();
+      expect(stream.status).toBe(503);
+      expect(JSON.parse(stream.text)).toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } });
+    };
+    try {
+      const { order } = await assignedOrder();
+      const owner = customer(order.customerId);
+      const stream = await openStream(app, owner, order.id);
+      await stream.next('snapshot');
+
+      // The connection is lost while a query waits.
+      const held = proxy.hold();
+      const lost = openStream(app, owner, order.id);
+      await held;
+      proxy.cut();
+      await expectRefused(await lost);
+
+      // Postgres does not answer, first on an open connection, then on a new one.
+      (await openStream(app, owner, order.id)).leave();
+      void proxy.hold();
+      await expectRefused(await openStream(app, owner, order.id));
+      await expectRefused(await openStream(app, owner, order.id));
+      await addEvent(order.id, 'STATUS_CHANGED', { from: 'READY', to: 'PICKED_UP' });
+      await signal(order.id);
+      await publishPing(order.id, { lat: 12.96, lng: 77.58, at: new Date() });
+      await stream.next('location');
+      await until(() => Promise.resolve(logLines.join().includes('tracking.read_failed')));
+
+      proxy.cut();
+      expect(stream.types).toEqual(['snapshot', 'location']);
+      await signal(order.id);
+      expect((await stream.next('status')).data.status).toBe('PICKED_UP');
+    } finally {
+      await app.close();
+      proxy.close();
     }
   });
 });
@@ -659,13 +1086,14 @@ describe('clients and connections', () => {
     const nothing = () => undefined;
     const stream = new OrderStream({
       orderId: order.id,
-      heartbeatMs: 15_000,
+      times: new TrackingTimes(),
       read: () => Promise.resolve(undefined),
+      readPosition: () => Promise.resolve(undefined),
       onEnd: nothing,
       onStop: nothing,
       cut: nothing,
     });
-    const setTimer = jest.spyOn(global, 'setInterval');
+    const setTimers = [jest.spyOn(global, 'setInterval'), jest.spyOn(global, 'setTimeout')];
     const types: unknown[] = [];
     stream.start(found!, undefined).subscribe(({ type }) => {
       types.push(type);
@@ -673,7 +1101,7 @@ describe('clients and connections', () => {
     });
 
     expect(types).toEqual(['snapshot']);
-    expect(setTimer).not.toHaveBeenCalled();
+    for (const setTimer of setTimers) expect(setTimer).not.toHaveBeenCalled();
   });
 
   it('disconnects a client that does not read, and serves the others', async () => {

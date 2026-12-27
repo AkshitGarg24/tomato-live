@@ -58,6 +58,15 @@ export class AssignmentEventDto extends TrackingEventDto {
   rider!: OrderRiderDto;
 }
 
+/** Event "location". */
+export class LocationEventDto extends RiderLocationDto {
+  @ApiProperty({ format: 'uuid' })
+  order_id!: string;
+
+  @ApiProperty()
+  eta!: EtaDto;
+}
+
 /** Event "eta". */
 export class EtaEventDto extends TrackingEventDto {
   @ApiProperty()

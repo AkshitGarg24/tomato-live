@@ -269,7 +269,7 @@ A stream looks into Postgres when one of these happens: a message that is not a 
      a. If there is a rider: read the latest position from Redis. Newer than the last position
         → send "location"
      b. Otherwise, if no location was sent since the last check: calculate the ETA, without
-        smoothing. It differs from the shown arrival by 30 s or more → send "eta"
+        smoothing. It differs from the shown arrival by 30 s or more, in whole seconds → send "eta"
 ```
 
 - **One at a time:** a signal that arrives while a stream is reading starts one more reading afterwards, no matter how many signals arrived.
@@ -282,12 +282,14 @@ A stream looks into Postgres when one of these happens: a message that is not a 
 
 ```text
 Message { type: "location", lat, lng, heading, speed, at } arrives:
-1. The stream is reading from Postgres → keep only the newest position, handle it afterwards
-2. The stream does not know a rider yet → treat it as a signal first
+1. The stream has not sent its snapshot yet → keep only the newest position, handle it afterwards
+2. The stream does not know a rider yet → keep only the newest position, treat it as a signal first
 3. "at" is not newer than the last position (also that of the snapshot) → ignore it
 4. Calculate the ETA from this position and the order that the stream has in memory
 5. Smooth it, send "location"
 ```
+
+A position does not wait for a reading from Postgres that is running (changed in batch B4): a silent Postgres would stop the rider on the map. At worst, one `location` has the ETA of the old stage just before `status: PICKED_UP`.
 
 No query to Postgres and none to Redis. Step 2 makes sure that `assignment` always comes before the first `location`.
 
@@ -433,7 +435,7 @@ Could a lower id appear after a higher one, so that a stream misses it? Not for 
 | The listening connection is dead, but nobody notices, because it only receives | While somebody listens, it sends a `PING` every 15 s. No answer within 5 s → it is closed and opened again |
 | Redis restarts and loses its data | Channels are not data, so subscribing again is enough. Positions return with the next ping. The list of carried orders is written again within 10 s (Section 7) |
 | Redis is slow or down, `GET /api/orders/:id` | At most 1 s later, with an ETA without position. Never an error |
-| Postgres is not reachable, new stream | 503 |
+| Postgres is not reachable, does not answer (about 10 s), stops the query at its time limit, shuts down, or the connection is lost, new stream | 503. Other errors stay a 500 (batch B4) |
 | Postgres is not reachable, open stream | `tracking.read_failed`, the stream stays open. Positions go on. The next signal or check reads again from the same last id, so nothing is lost |
 | Crash between commit and publishing | The change is found by the check within 30 s |
 | Publishing a status change fails | The same, plus the log line `order.publish_failed`. The request still succeeds |
@@ -642,7 +644,7 @@ Decided with the comparison:
 - [x] **B1** — 8.1, 8.2: the ETA. Useful without a stream, and the stream needs it.
 - [x] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
 - [x] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
-- [ ] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
+- [x] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
 - [ ] **B5** — 8.9, 8.10: proof and delivery.
 
 Every batch can be pushed when it is closed. Between B3 and B4, a stream on the live server shows no moving rider, its `eta` events use the position from when the stream opened (so they can differ from `GET /api/orders/:id`), and a lost message is found only on reconnect.
@@ -712,3 +714,13 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Finding 2 (`eta` uses an old position until B4): accepted, noted under "Batches", and a test for it in 8.7.
 - Finding 3 (no test of the 3 reads): accepted, a test with slow and failing reads.
 - Second review, because finding 1 added new logic (`B3-code-review-2.md`). Finding 1 (a heartbeat can start after the stream has stopped): accepted, checked before the timer starts, with a test. Finding 2 (500 instead of 503): accepted, named in task 8.8.
+
+**Batch B4 (2026-12-27)** — report: `docs/reviews/section-08/B4-code-review.md`. All decided by the owner.
+
+- 8.7 done: `location` events with a smoothed ETA, for each ping without a query, and once after `assignment`. Tests: `tracking.int-spec.ts` ("positions").
+- 8.8 done: the check every 30 s and after a lost Redis connection, and the outages of Redis and Postgres. A new stream gets a 503 for every failure of `isReadUnavailable()`. Tests: `tracking.int-spec.ts` ("the regular check", "outages"), `database-unavailable.spec.ts`.
+- Changed with the batch plan: a ping does not wait for a reading that is running, and a query stopped by its time limit or by a shutdown of Postgres also gives a 503.
+- Tried by hand with `curl -N` on the built app, from the payment to the delivery, with a silence of 70 s.
+- An `eta` is not smoothed, so after a silence it can correct a `location` that was still catching up. In the manual run it moved by about 2 minutes, because the pings were about 1 km apart.
+- Finding 1 (no test of the check after Redis is back): accepted, a test in which the regular check cannot find the change.
+- Finding 2 (a ping before the snapshot causes a second reading): accepted, it is only stored until the snapshot is sent, with a test.
