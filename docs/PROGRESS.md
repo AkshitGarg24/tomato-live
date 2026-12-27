@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: OpenAI tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 and B2 of 5 are done. Next: commit B2, `/clear`, then P6 for B3 (tasks 9.6–9.7). **Needed from the owner before batch B4:** an OpenAI key with credit, and a check whether Railway can reach OpenAI. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 and B2 of 5 are done. Next: commit the change to Gemini, `/clear`, then P6 for B3 (tasks 9.6–9.7). **Needed from the owner before batch B4:** a Gemini key of the free tier, and a check whether Railway can reach Google. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -21,7 +21,7 @@
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
-| 9 | AI support: OpenAI tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | 🟨 |
+| 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | 🟨 |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Gemini instead of OpenAI**, decided by the owner: §2.3, §5.1, §6, §7, §16.2, §16.3, §16.5, §16.6, §17.4, §21, §23, §24, §25.3, §27, §29, and `CLAUDE.md` (allowed services, tech stack). Package `@google/genai`, model `gemini-3.5-flash-lite`, free tier only. The model no longer gets the first name of the rider, because the terms of the free tier forbid personal information. The settings in the code are renamed in B4. The brief names no provider. No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B2**, approved by the owner: §11.13 (`since` needs a time zone, `minutes_past_promise` is rounded up). The README names the `delay` event now, not only in B5. No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B1**, approved by the owner: §16.4 (the ride can give the reason only once a rider is assigned), §25.3 (running jobs get 3 s per worker module, because there are three now), §8.3 (`rider:{id}:stop` also has the last ping seen, so that a silence never counts as standing still). No decision of §26 changed.
 - **2026-12-27 — Section 9 design**, approved by the owner part by part. Part 1: §11.13 (`GET /api/admin/delays` is built in Section 9), §8.3, §16.4 (the delay check remembers where a rider stopped; pings do not change). Part 3: §24 (default model `gpt-6-luna`), §16.4 (the stage that lost the most time gives the reason if no rule matches; `OFFERS_NOT_ACCEPTED` before `NO_RIDER_AVAILABLE`; `null` instead of `ON_TIME` in the database; only the job stores the reason), §8.2, §11.12, §16.2 (newest order, also if it has ended; `NO_ORDER`; other field names). Part 5: §16.6 (target of the evaluation). Comparison with the plan (M1–M18): §5.5, §7, §12.7 (the delay check belongs to `support`), §8.2, §14.2 (event `DELAYED`, also for another reason), §11.12 (errors, limits, `null`), §12.8 (only late orders get a reason), §16.3 (minutes, what OpenAI gets, settings), §16.5 (passed statuses are allowed), §23, §25.3 (log lines, metric, smoke check); `CLAUDE.md`: a question may wait for OpenAI inside the request. Design review (`docs/reviews/section-09/`, 27 findings, all resolved with the owner): §5.5, §16.4 (the delivery sets the final reason; at most one event in 2 minutes; Redis failure during a run), §16.3 (time limit, cancel reasons), §16.5 (past form, minutes and "on time" are checked too), §11.12, §23. No decision of §26 changed.
@@ -166,6 +167,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: The provider for the AI support is now Gemini instead of OpenAI. Only documents changed. Details: Q11–Q14 and the notes in `docs/sections/09-ai-support.md`.
+  - **Stopped at:** documents changed, not committed; the owner commits them.
+  - **Next:** commit them, `/clear`, then P6 for B3 (tasks 9.6–9.7). B3 needs no key.
+  - **Needed before B4:** the owner's Gemini key of the free tier, only in `.env` and on Railway.
+  - **To prove first in B4:** Railway reaches Google; the forced first tool call; the time and tokens of a question; the limits in AI Studio against the evaluation.
+  - **Open questions:** none.
 - 2026-12-27: Section 9 batch B2 done (tasks 9.4–9.5: `delay` event in the stream, `GET /api/admin/delays`). Review: one minor finding, rejected by the owner. Report: `docs/reviews/section-09/B2-code-review.md`.
   - **Stopped at:** B2 closed, not committed; the owner commits it. 819 API unit tests, 815 integration tests and 38 script tests pass. Not tried by hand.
   - **Next:** commit B2 (it can be pushed). Then `/clear` and P6 for B3 (tasks 9.6–9.7: the parts of an answer, `POST /api/support/ask` with our own answers).

@@ -28,7 +28,7 @@ This is a **personal competition project**. It has **no relationship with Expedi
 
 **No Claude Code plugins are installed or used** (the machine's enterprise policy blocks third-party marketplaces; do not try to work around it — no manual copying of plugin or skill files, no alternative installers). Reviews use the project's own subagents in `.claude/agents/`.
 
-Allowed: public open-source packages from npm, public Docker images, Claude Code's built-in features (plan mode, subagents defined in `.claude/agents/`), GitHub, Railway, and OpenAI with the owner's personal key.
+Allowed: public open-source packages from npm, public Docker images, Claude Code's built-in features (plan mode, subagents defined in `.claude/agents/`), GitHub, Railway, and the Gemini API with the owner's personal key.
 
 ## Source-of-truth documents (read before working on a section)
 
@@ -68,7 +68,7 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 - PostgreSQL 16 via **Drizzle ORM** + drizzle-kit migrations
 - Redis 7 (`maxmemory-policy noeviction`) via `ioredis`; **BullMQ** (`@nestjs/bullmq`) for queues, delayed jobs and repeatable sweeper jobs (no `@nestjs/schedule`)
 - JWT (`@nestjs/jwt`), argon2; `@nestjs/throttler` (Redis storage); `nestjs-pino`; `@prometheus-io/client`; `helmet`
-- OpenAI SDK (tool calling) with a deterministic fallback
+- Gemini through `@google/genai` (tool calling, free tier) with a deterministic fallback
 - Jest + Supertest + Testcontainers
 - Frontend later: React + Vite + TS + Tailwind + MapLibre, served by the same deployable
 - Deploy: Docker image, two services from one image via `PROCESS_ROLE=api|worker|all`; hosting Railway (free trial first, Hobby before judging; D30)
@@ -85,7 +85,7 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 
 - **Postgres is the source of truth.** Correctness (no double assignment, no over-capacity, legal transitions, idempotency) is enforced by **DB constraints + conditional `UPDATE ... WHERE` in transactions**, not by app-level checks alone. Redis locks are optimisations only.
 - **All expiry/time comparisons use the DB clock**, never `Date.now()` across processes. Offers use `clock_timestamp()`, because `now()` is the start of the transaction. Two exceptions (master plan §8) use the server clock: the time window of the webhook signature, so that a forged request is rejected without a query, and the last-seen times of riders, so that a ping needs no query. The order of two pings and the ETA after a ping use the server clock too, but only decide what is shown.
-- **No dispatch or slow work inside HTTP requests** — use the queue/worker. One exception: `POST /api/support/ask` waits for OpenAI (at most 8 s), because the caller needs this answer. It holds no database connection in the meantime.
+- **No dispatch or slow work inside HTTP requests** — use the queue/worker. One exception: `POST /api/support/ask` waits for Gemini (at most 8 s), because the caller needs this answer. It holds no database connection in the meantime.
 - **Location pings never write to Postgres** (one Redis pipeline). Every valid ping is applied; no speed/timestamp filtering.
 - **State changes write an `order_events` row in the same transaction** (timeline). Publishing to Redis and enqueueing jobs happen **after commit**; sweepers recover anything missed (no outbox relay).
 - **Global lock order for orders/offers/riders: order → offer → rider**, through one helper; retry on deadlock (`40P01`). Offer inserts use `ON CONFLICT DO NOTHING RETURNING`.
