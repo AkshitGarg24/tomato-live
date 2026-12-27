@@ -2,9 +2,7 @@
 
 > Claude Code follows this file in every session (`CLAUDE.md` points here). It defines **how** to work. **What** to build is in `docs/TOMATO_LIVE_MASTER_PLAN.md`; **where we are** is in `docs/PROGRESS.md`.
 >
-> **Version 3 (2026-12-22).** No Claude Code plugins are used: the development machine's policy blocks third-party marketplaces. The Elephant-Goldfish idea is kept with Claude Code's built-in features only:
-> - **Elephant** = the main Claude Code session, which holds the context, writes plans and code, and resolves findings with the owner.
-> - **Goldfish** = the project's own **reviewer subagents** in `.claude/agents/` (`design-reviewer`, `code-reviewer`, `drift-checker`). A subagent starts with a fresh context and sees only the files it reads, never the main session's conversation.
+> **Version 4 (2026-12-27).** No reviewer agents are used any more, because the submission is only hours away. Up to Section 9, batch B2, three subagents in `.claude/agents/` reviewed every design and every batch; their reports are in `docs/reviews/`. Now the main session checks its own work (§5). This is faster, but not independent, so the tests matter even more. No Claude Code plugins are used either.
 
 ---
 
@@ -15,11 +13,11 @@ Every section is either **Track A (low risk)** or **Track B (medium / high risk)
 | Track | Sections | Plan the section | Review the plan | Build each batch |
 |---|---|---|---|---|
 | **A — Low** | 1 Foundations · 2 Database schema · 3 Auth & eval hook · 12 Frontend · 13 Polish | **Plan mode** writes the section file | Owner approves | Batch loop (§4) |
-| **B — Medium / High** | 4 Orders · 5 Payments · 6 Locations · 7 Dispatch · 8 Tracking & ETA · 9 AI support · 10 Simulator & audit · 11 Bonus | **Main session drafts** the section design, part by part | **`design-reviewer` ×2** (comprehension + critic) → resolve with owner → owner approves | Batch loop (§4) |
+| **B — Medium / High** | 4 Orders · 5 Payments · 6 Locations · 7 Dispatch · 8 Tracking & ETA · 9 AI support · 10 Simulator & audit · 11 Bonus | **Main session drafts** the section design, part by part | Comparison with the brief and the master plan → owner approves | Batch loop (§4) |
 
 High risk within Track B: **4, 5, 7** (these also get an ADR and walkthrough notes when closed).
 
-**Tests are the final gate everywhere.** Reviews find gaps; passing tests show the code works.
+**Tests are the final gate everywhere.** The self-check finds gaps; passing tests show the code works.
 
 ### Flow
 
@@ -27,19 +25,17 @@ High risk within Track B: **4, 5, 7** (these also get an ADR and walkthrough not
 TRACK A (low)                                  TRACK B (medium / high)
 ─────────────                                  ───────────────────────
 A1  Plan mode → docs/sections/NN-name.md       B1  Draft design, part by part → docs/sections/NN-name.md
-A2  Owner approves                             B2  design-reviewer: comprehension + critic (in parallel)
-                                               B3  Resolve findings with the owner (same session as B1)
-                                               B4  Owner approves
+A2  Owner approves                             B4  Owner approves (B2 and B3 were the agent reviews)
           │                                              │
           └──────────────┬───────────────────────────────┘
                          ▼
 C   For each batch (1–3 tasks), in one session:
       C1  Plan the batch (plan mode)   → assumptions, questions, files, tests → owner approves
       C2  Build (default mode)         → owner sees each diff; tests written and passing
-      C3  code-reviewer subagent       → findings report saved in docs/reviews/
-      C4  Resolve findings with owner  → approved fixes applied, tests green
+      C3  Self-check                   → git diff read once against tasks, brief and rules (§5)
+      C4  Fix                          → clear mistakes at once, decisions with the owner; tests green
       C5  Close batch                  → tick tasks, notes, PROGRESS.md, commit, explanation
-D   Close section → full suite green → deploy → live check → drift-checker → PROGRESS.md ✅ → explanation
+D   Close section → full suite green → deploy → live check → documents match → PROGRESS.md ✅ → explanation
 ```
 
 ---
@@ -62,7 +58,7 @@ D   Close section → full suite green → deploy → live check → drift-check
 | 12 | A | `docs/sections/12-frontend.md` | 20 |
 | 13 | A | `docs/sections/13-polish.md` | 19.5, 28, 29 |
 
-Review reports are saved under `docs/reviews/section-NN/` and committed (they are part of the evidence of how the project was built).
+Review reports exist up to Section 9, batch B2, under `docs/reviews/section-NN/`. They stay in the repository as evidence of how the project was built, and are never edited.
 
 ---
 
@@ -92,42 +88,47 @@ Review reports are saved under `docs/reviews/section-NN/` and committed (they ar
 |---|---|---|
 | **C1 Plan the batch** | Plan mode | List: assumptions (each marked "covered by plan §…" or "**question for owner**"), files to create or change, tests to write, and anything that differs from the section file. Any assumption not covered by the master plan, the section file or `BRIEF.md` → **ask the owner**. Wait for approval |
 | **C2 Build** | Default mode (owner sees each diff) | Implement exactly the approved plan. Write the batch's tests (unit; integration where Postgres / Redis are touched). Run them until green. If something must deviate from the plan, stop and ask |
-| **C3 Code review** | — | Invoke the `code-reviewer` subagent (rules in §5). Save its report verbatim to `docs/reviews/section-NN/BN-code-review.md` |
-| **C4 Resolve** | Default mode | Show the owner every finding with a recommendation (fix / reject, one line why). Nothing is silently ignored. Nothing contradicting `docs/BRIEF.md` or reopening a §26 decision is accepted — flag those for the owner. Apply approved fixes, re-run the tests. If the fixes were substantial (new logic, not just small corrections), run C3 once more |
+| **C3 Self-check** | Default mode | The main session reads `git diff` once and checks the points of §5. No subagent, no report |
+| **C4 Fix** | Default mode | Fix clear mistakes at once and re-run the tests that they touch. Anything that needs a decision, changes the approved plan or touches `docs/BRIEF.md` or a §26 decision → ask the owner. Tell the owner in a few lines what was found and fixed |
 | **C5 Close** | Default mode | See "Closing a batch" below |
 
 **Closing a batch:**
 1. Tick the batch's tasks in the section file, one line per task (what was built, test names).
-2. One line per review finding accepted or rejected, in the section file's Notes.
+2. One line in the section file's Notes for each real problem that the self-check found.
 3. Update `docs/PROGRESS.md`.
 4. Full test suite green.
-5. Commit (Conventional Commits: `feat(orders): …`, `test(dispatch): …`), including the review report.
+5. Commit (Conventional Commits: `feat(orders): …`, `test(dispatch): …`).
 6. Explain to the owner in plain language, no analogies: what was built and why; how to run and verify it; 2–3 judge questions with answers.
 
 **Closing a section:**
 1. Full suite green (unit, integration, race tests where they exist).
 2. Deploy to Railway; run the live smoke check.
-3. Run the `drift-checker` subagent; save the report to `docs/reviews/section-NN/drift.md`; fix or log every item with the owner.
+3. Check that README, `.env.example` and `/docs` match what the section changed; fix or log every mismatch with the owner.
 4. Mark the section ✅ in `docs/PROGRESS.md`; set the next section as current.
 5. Full-section explanation for the owner (what was added, key decisions, judge questions).
 6. High-risk sections (4, 5, 7): write or update the ADR in `docs/adr/` and the matching part of `docs/walkthrough.md`.
 
 ---
 
-## 5. Rules for reviewer subagents (keep the Goldfish fresh)
+## 5. Rules for the self-check
 
-- When invoking a reviewer, pass **only** what its definition lists: the mode and file path (`design-reviewer`), the section file and batch id (`code-reviewer`). **Never** pass a summary of the main session's reasoning, the intended answer, or "known issues to ignore". A reviewer that is told what to think is no longer independent.
-- Reviewers never edit files. The main session saves each report **verbatim**, then resolves it with the owner. One exception: absolute paths of the development machine are shortened to paths inside the repository, because the repository is public.
-- The two `design-reviewer` runs (comprehension and critic) are started in parallel and do not see each other's reports.
-- Reviewer findings are suggestions; the owner decides.
-- If a reviewer subagent cannot be started, stop and tell the owner. Do not review in the main session instead — that would not be a fresh review.
+- **Do not start** `design-reviewer`, `code-reviewer`, `drift-checker` or any other agent for a review. Their files stay in `.claude/agents/` only as history.
+- Read the whole diff once, after the tests are green, and check:
+  1. **Tasks:** everything that the batch's tasks ask for is there, and nothing that nobody asked for.
+  2. **Contract:** paths, field names, status codes and shapes are those of `docs/BRIEF.md`.
+  3. **Core design rules** of `CLAUDE.md`: constraints and conditional updates, database clock, lock order, no slow work in requests, no Postgres in the ping path, one error format.
+  4. **Failures:** two requests at once, a crash between two steps, Redis or Postgres not reachable, resources that are never closed.
+  5. **Security:** who may call it and whose data they see; no secret in code or logs; nothing company-internal.
+  6. **Tests:** they also cover the failures, and would fail without the change.
+- Once per batch, in a few minutes. It does not replace a missing test.
+- Never call it an independent review, neither in documents nor in the walkthrough.
 
 ---
 
 ## 6. Session hygiene
 
 - **Start every section in a fresh session** (`/clear`). Everything needed is in files.
-- **Track B: run B1 → B4 in one session**, because resolving findings needs the context of whoever wrote the design.
+- **Track B: run B1 and B4 in one session.**
 - **Each batch runs C1 → C5 in one session**, then `/clear` before the next batch.
 - **End every session** by updating `docs/PROGRESS.md` (prompt P9).
 
@@ -206,17 +207,7 @@ Write the implementation design for Section 10 (Simulator, load test & audit) fo
 Write the implementation design for Section 11 (Bonus: rate limiting, batching, surge) following docs/WORKFLOW.md step B1, and save it as docs/sections/11-bonus.md. Inputs: CLAUDE.md, docs/BRIEF.md, docs/PROGRESS.md, docs/WORKFLOW.md §3 and §8, and master plan §17.4, §18, §12. The master plan and its decisions (§26) are fixed — don't reopen them. Work one part at a time (scope; files and modules; interfaces and data flow; edge cases and failure modes; test cases; tasks and batches) and pause after each part for my feedback. Before finishing, compare the design with docs/BRIEF.md and the master plan and list every mismatch for me to decide — don't fix them silently. Build order is rate limiting → batching → surge; include the migrations. Don't write code.
 ```
 
-### P3 — Review a Track B design (same session as P2)
-
-```text
-Run docs/WORKFLOW.md step B2 for docs/sections/<NN-name>.md: invoke the design-reviewer subagent twice in parallel, once with mode comprehension and once with mode critic, passing only the mode and the path. Save the reports verbatim to docs/reviews/section-<NN>/design-comprehension.md and docs/reviews/section-<NN>/design-critic.md.
-```
-
-### P4 — Resolve design findings (same session as P2)
-
-```text
-Run docs/WORKFLOW.md step B3: list every finding from both design reports with your recommendation (accept / reject, one line why). Flag anything that contradicts docs/BRIEF.md or reopens a decision in master plan §26 instead of accepting it. Apply only what I approve, and record each accepted or rejected finding in the Notes section of docs/sections/<NN-name>.md.
-```
+P3 and P4 were the prompts for the agent reviews. They no longer exist; after P2 comes P5.
 
 ### P5 — Approve the section plan (both tracks)
 
@@ -231,10 +222,10 @@ Then `/clear`.
 Plan batch <BN> of docs/sections/<NN-name>.md (tasks <N.x–N.y>) following docs/WORKFLOW.md §4 step C1. Read CLAUDE.md and the master plan sections the tasks reference. List assumptions (each marked "covered by plan §…" or "question for owner"), files to create or change, tests to write, and anything that differs from the section file. Ask your questions, then wait for my approval.
 ```
 
-### P7 — Build, review and resolve a batch (steps C2–C4; plan mode off, default mode)
+### P7 — Build and check a batch (steps C2–C4; plan mode off, default mode)
 
 ```text
-Build batch <BN> exactly as approved, following docs/WORKFLOW.md §4 steps C2–C4. Write and run the tests until green. Then invoke the code-reviewer subagent with only section_file docs/sections/<NN-name>.md and batch <BN>, save its report verbatim to docs/reviews/section-<NN>/<BN>-code-review.md, and list every finding for me with your recommendation. Apply only the fixes I approve.
+Build batch <BN> exactly as approved, following docs/WORKFLOW.md §4 steps C2–C4. Write and run the tests until green. Then do the self-check of §5 yourself, without any agent. Fix clear mistakes, ask me about anything that needs a decision, and tell me in a few lines what you found.
 ```
 
 ### P8 — Close a batch (step C5)
@@ -256,17 +247,17 @@ Update docs/PROGRESS.md with where we stopped, what's next, and any open questio
 Close Section <N> following docs/WORKFLOW.md §4 "Closing a section".
 ```
 
-### P11 — Final drift check (before submission)
+### P11 — Final check of the documents (before submission)
 
 ```text
-Invoke the drift-checker subagent for the whole repository and save its report verbatim to docs/reviews/final-drift.md. Then list every item with your recommendation (fix doc / fix code / accept), and apply only what I approve.
+Without any agent: go through the final submission checklist (master plan §29), and compare docs/BRIEF.md, README.md, .env.example and /docs with the code. List every mismatch with your recommendation (fix doc / fix code / accept), contract items of the brief first, and apply only what I approve.
 ```
 
-### P12 — Unsure about a review finding
+### P12 — Unsure about a problem
 
 Bring it to the claude.ai chat, or ask:
 ```text
-Explain this review finding to me in plain language: what the problem is, what happens if we ignore it, and what fixing it costs. <paste finding>
+Explain this problem to me in plain language: what the problem is, what happens if we ignore it, and what fixing it costs. <paste problem>
 ```
 
 ---
@@ -301,13 +292,13 @@ One or two sentences: what exists when this section is done.
 
 ## Definition of done
 - [ ] All batch tests green, full suite green
-- [ ] Code review report saved and resolved for every batch
+- [ ] Self-check done for every batch
 - [ ] Deployed; live check passed
-- [ ] Drift check run and resolved
+- [ ] README, `.env.example` and `/docs` match the code
 - [ ] PROGRESS.md updated
 - [ ] Owner given explanation + judge questions
 - [ ] (High-risk sections) ADR and walkthrough notes written
 
-## Notes and review findings
-(One line per completed task and per review finding accepted / rejected, with date.)
+## Notes
+(One line per completed task and per real problem found, with date.)
 ```

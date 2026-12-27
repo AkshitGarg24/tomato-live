@@ -474,14 +474,14 @@ tomato-live/
 │   ├── WORKFLOW.md                  # how each section is built and reviewed
 │   ├── deployment.md                # Railway steps, live checks, problems
 │   ├── sections/                    # one task checklist per section (01-foundations.md, …)
-│   ├── reviews/                     # reviewer subagent reports, per section
+│   ├── reviews/                     # review reports, until Section 9 batch B2
 │   ├── adr/                         # decision records
 │   ├── walkthrough.md               # answers to the walkthrough questions, with code/test links
 │   └── load-test-report.md          # measured numbers
 ├── docker-compose.yml
 ├── Dockerfile
 ├── .github/workflows/ci.yml
-├── .claude/agents/                 # reviewer subagents: design-reviewer, code-reviewer, drift-checker
+├── .claude/agents/                 # reviewer subagents, not used since 2026-12-27
 ├── .env.example  .gitattributes  .editorconfig  .nvmrc  .npmrc (public registry only)  .gitignore
 └── README.md
 ```
@@ -1958,5 +1958,5 @@ Full answers, with links to the code and tests, live in `docs/walkthrough.md`. S
 - [ ] CI green, coverage report
 - [ ] Frontend demo works end-to-end on the live URL
 - [ ] Gemini key set; fallback verified by temporarily removing it
-- [ ] Final `drift-checker` report run and resolved; docs match the code
+- [ ] Final check of the documents done (`docs/WORKFLOW.md` P11); docs match the code
 - [ ] Uptime monitor on during judging

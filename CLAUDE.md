@@ -26,9 +26,9 @@ This is a **personal competition project**. It has **no relationship with Expedi
 
 **Section 1 must include:** a project `.npmrc` containing `registry=https://registry.npmjs.org/`, and a check that the repository's Git `user.name` / `user.email` are the owner's personal identity (set with `git config` inside this repo only, not globally). Ask the owner for the values; don't guess.
 
-**No Claude Code plugins are installed or used** (the machine's enterprise policy blocks third-party marketplaces; do not try to work around it — no manual copying of plugin or skill files, no alternative installers). Reviews use the project's own subagents in `.claude/agents/`.
+**No Claude Code plugins are installed or used** (the machine's enterprise policy blocks third-party marketplaces; do not try to work around it — no manual copying of plugin or skill files, no alternative installers).
 
-Allowed: public open-source packages from npm, public Docker images, Claude Code's built-in features (plan mode, subagents defined in `.claude/agents/`), GitHub, Railway, and the Gemini API with the owner's personal key.
+Allowed: public open-source packages from npm, public Docker images, Claude Code's built-in features (such as plan mode), GitHub, Railway, and the Gemini API with the owner's personal key.
 
 ## Source-of-truth documents (read before working on a section)
 
@@ -45,9 +45,9 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 
 **Read `docs/WORKFLOW.md` at the start of every section.** Summary:
 - **Track A (low risk — Sections 1, 2, 3, 12, 13):** plan mode writes `docs/sections/NN-name.md` → owner approves.
-- **Track B (medium/high risk — Sections 4–11):** the main session drafts `docs/sections/NN-name.md` part by part → `design-reviewer` subagent twice (comprehension + critic) → resolve findings with the owner (same session) → owner approves.
-- **Every batch (1–3 tasks), both tracks:** plan the batch in plan mode → owner approves → build in default mode with tests → `code-reviewer` subagent → resolve findings with the owner → close (tick tasks, PROGRESS.md, commit, plain-language explanation).
-- **Every section:** deploy, live check, `drift-checker` subagent, then mark done.
+- **Track B (medium/high risk — Sections 4–11):** the main session drafts `docs/sections/NN-name.md` part by part → compares it with the brief and the master plan → owner approves.
+- **Every batch (1–3 tasks), both tracks:** plan the batch in plan mode → owner approves → build in default mode with tests → self-check (WORKFLOW.md §5) → close (tick tasks, PROGRESS.md, commit, plain-language explanation).
+- **Every section:** deploy, live check, check that README, `.env.example` and `/docs` match, then mark done.
 - The owner's copy-paste prompts are in `docs/WORKFLOW.md` §7.
 
 ## Working rules (important)
@@ -73,13 +73,12 @@ If code and the master plan disagree, stop and ask. If the plan must change, upd
 - Frontend later: React + Vite + TS + Tailwind + MapLibre, served by the same deployable
 - Deploy: Docker image, two services from one image via `PROCESS_ROLE=api|worker|all`; hosting Railway (free trial first, Hobby before judging; D30)
 
-## Independent reviews (reviewer subagents in `.claude/agents/`)
+## Reviews
 
-- `design-reviewer` (Track B section designs), `code-reviewer` (every batch), `drift-checker` (closing each section, and before submission). Rules in `docs/WORKFLOW.md` §5.
-- **Keep reviewers independent:** pass them only the inputs their definition lists (mode and path; or section file and batch id). Never pass a summary of your own reasoning or what you expect them to find.
-- Save every report verbatim under `docs/reviews/`; never edit a report.
-- If a subagent can't be started, stop and tell the owner — never review your own work in the main session instead.
-- Review findings are suggestions; the owner decides. Never accept a finding that contradicts `docs/BRIEF.md` or reopens a decision in master plan §26.
+- **No reviewer agents since 2026-12-27**, decided by the owner because of the deadline. Do not start `design-reviewer`, `code-reviewer`, `drift-checker` or any other agent for a review.
+- The main session does the short self-check of `docs/WORKFLOW.md` §5 after the tests of each batch. Never call it an independent review.
+- The reports in `docs/reviews/` (up to Section 9, batch B2) are history. Never edit them.
+- Never accept a change that contradicts `docs/BRIEF.md` or reopens a decision in master plan §26 without the owner.
 
 ## Core design rules (do not violate)
 

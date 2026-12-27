@@ -25,7 +25,7 @@
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
-| 13 | Polish: README, ADRs, walkthrough doc, drift check, final load test | 19.5, 28, 29 | ⬜ |
+| 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
 
 Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + deployed)
 
@@ -33,12 +33,13 @@ Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + de
 
 **How sections are built:** `docs/WORKFLOW.md`. Each section's plan / design lives in `docs/sections/NN-name.md`.
 - **Track A (low — 1, 2, 3, 12, 13):** plan mode → owner approves.
-- **Track B (medium/high — 4–11; high = 4, 5, 7):** main session drafts part by part → `design-reviewer` ×2 (comprehension + critic) → resolve → owner approves.
-- **Every batch:** plan (plan mode) → build (default mode) → `code-reviewer` → resolve → close.
+- **Track B (medium/high — 4–11; high = 4, 5, 7):** main session drafts part by part → owner approves.
+- **Every batch:** plan (plan mode) → build (default mode) → self-check → close.
 
-**Independent reviews:**
+**Independent reviews** (until Section 9, batch B2):
 - ✅ Master plan reviewed with the Elephant-Goldfish plugin (`/egm:egm-review`) — 2026-12-21, outcomes below.
 - From 2026-12-22 the plugin is not used (blocked by the development machine's enterprise policy). Reviews use the project's subagents in `.claude/agents/`: `code-reviewer` every batch, `design-reviewer` for Track B designs, `drift-checker` when closing each section and before submission. Reports go in `docs/reviews/`.
+- From 2026-12-27, after Section 9 batch B2, no reviewer agents are used, because of the deadline. The main session checks its own work (`docs/WORKFLOW.md` §5).
 
 ## Decisions
 
@@ -48,6 +49,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Workflow v4 (no reviewer agents)**, decided by the owner because the submission is a few hours away: `docs/WORKFLOW.md`, `CLAUDE.md`, §7 and §29 of the master plan. A self-check by the main session replaces the three agents. Tests, the owner's approval and the live check stay. No design decision changed.
 - **2026-12-27 — Gemini instead of OpenAI**, decided by the owner: §2.3, §5.1, §6, §7, §16.2, §16.3, §16.5, §16.6, §17.4, §21, §23, §24, §25.3, §27, §29, and `CLAUDE.md` (allowed services, tech stack). Package `@google/genai`, model `gemini-3.5-flash-lite`, free tier only. The model no longer gets the first name of the rider, because the terms of the free tier forbid personal information. The settings in the code are renamed in B4. The brief names no provider. No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B2**, approved by the owner: §11.13 (`since` needs a time zone, `minutes_past_promise` is rounded up). The README names the `delay` event now, not only in B5. No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B1**, approved by the owner: §16.4 (the ride can give the reason only once a rider is assigned), §25.3 (running jobs get 3 s per worker module, because there are three now), §8.3 (`rider:{id}:stop` also has the last ping seen, so that a silence never counts as standing still). No decision of §26 changed.

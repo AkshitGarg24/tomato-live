@@ -814,9 +814,9 @@ Every batch can be pushed when it is closed. Between B1 and B2, the timeline of 
 - [ ] All batch tests green, full suite green; race tests pass 50 times each
 - [ ] Coverage of `src/modules/support/` at least 85 % (statements), as §21 asks for the delay classifier
 - [ ] Evaluation with the real Gemini meets the target; result, date and model in the README
-- [ ] Code review report saved in `docs/reviews/section-09/` and resolved for every batch
+- [ ] B1 and B2: code review report saved in `docs/reviews/section-09/` and resolved. B3 to B5: self-check done (`docs/WORKFLOW.md` §5)
 - [ ] Deployed; live check passed, with an answer of `mode: "llm"`, and with the key removed once
-- [ ] Drift check run and resolved
+- [ ] README, `.env.example` and `/docs` match the code
 - [ ] PROGRESS.md updated
 - [ ] Owner given explanation + judge questions
 
