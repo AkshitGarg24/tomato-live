@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA), B2 (messages about status changes, listening connection), B3 (the stream with its timeline) and B4 (positions, regular check, outages) are done. Next: commit B4, `/clear`, then prompt P6 for batch B5. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
+- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA), B2 (messages about status changes, listening connection), B3 (the stream with its timeline), B4 (positions, regular check, outages) and B5 (many streams, two API processes, smoke check, docs) are done. Next: close the section: live checks by hand (a stream of more than 15 minutes, a deploy with an open stream), then the drift check. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 8, batch B5**, approved by the owner: only the section file changed (race T2 runs 10 rounds in the suite). The master plan and the decisions of §26 did not change.
 - **2026-12-27 — Section 8, batch B4**, approved by the owner: only the section file changed (a ping does not wait for a reading; more failures of Postgres give a new stream a 503). The master plan and the decisions of §26 did not change.
 - **2026-12-27 — Section 8, batch B3**, approved by the owner: §23 (log line `tracking.stream_failed`), §14.1 (a new stream that waits more than 5 s for its turn to read gets a 503). No decision of §26 changed.
 - **2026-12-27 — Section 8, batch B2**, approved by the owner: §23 (log lines `redis.listener_lost`, `redis.listener_back`, `redis.listener_failed`). No decision of §26 changed.

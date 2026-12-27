@@ -4,7 +4,7 @@
 
 Order dispatch and live tracking backend for food delivery, built with NestJS, PostgreSQL and Redis.
 
-**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, rider locations, and dispatch are done. Live tracking and AI support follow; see the [roadmap](docs/PROGRESS.md).
+**Status:** in development. The foundations (configuration, logging, error format, health checks, metrics, Docker image, CI, deployment), the database schema, login and roles, restaurants and menus, the test hook that creates actors, orders with their status changes, payments through a signed webhook, rider locations, dispatch, and live tracking with an ETA are done. AI support follows; see the [roadmap](docs/PROGRESS.md).
 
 **Live URL:** <https://api-production-30caa016.up.railway.app> ([API documentation](https://api-production-30caa016.up.railway.app/docs))
 
@@ -77,7 +77,27 @@ npm run sign-webhook -- http://localhost:3000 --order $ORDER_ID --amount $TOTAL 
 
 Without a terminal, use `POST /api/mock-provider/pay` in `/docs` with the token of the customer: it signs a payment for the order and sends it to the same webhook. It works only while `EVAL_HOOKS_ENABLED` is `true`.
 
-`GET /api/orders/{id}` now shows the status `ACCEPTED`. The next steps bring the order to the customer. Copy the `token` of the restaurant, and the `id` and the `token` of the rider, from the first response:
+`GET /api/orders/{id}` now shows the status `ACCEPTED`. The next steps bring the order to the customer, who can watch them live. Open a second terminal, set `ORDER_ID` and `TOKEN` there too, and leave this command running:
+
+```bash
+curl -N http://localhost:3000/api/orders/$ORDER_ID/track -H "Authorization: Bearer $TOKEN"
+```
+
+It is a stream of server-sent events (SSE). Without `-N`, `curl` would hold the events back.
+
+| Event        | Sent                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------- |
+| `snapshot`   | Once at the start: the whole order, and the location of the rider                     |
+| `status`     | For each new status                                                                   |
+| `dispatch`   | The search for a rider: an offer was made, declined or has expired, or nobody is free |
+| `assignment` | A rider has accepted                                                                  |
+| `location`   | For each location of the rider, with the new ETA                                      |
+| `eta`        | The ETA has changed without a new location                                            |
+| `end`        | After DELIVERED or CANCELLED. Then the server closes the stream                       |
+
+Each event has an `id`. To get everything that happened after a lost connection, open the stream again with the last `id` in the header `Last-Event-ID: <id>`. Most SSE libraries do this by themselves. They also connect again after the last event, so a client must close its stream when it gets `end`. The token goes only into the `Authorization` header, never into the URL. The `EventSource` of browsers cannot send this header; use `fetch` or a library there.
+
+Back in the first terminal, copy the `token` of the restaurant, and the `id` and the `token` of the rider, from the first response:
 
 ```bash
 RESTAURANT_TOKEN='<token of the restaurant>'
@@ -108,6 +128,8 @@ curl -X POST http://localhost:3000/api/riders/$RIDER_ID/offers/$OFFER_ID/accept 
 ```
 
 After 30 seconds, the accept gets `409 OFFER_EXPIRED`, and the order goes to the next rider. If there is no other rider, the same one gets a new offer after about 10 to 20 seconds, or up to about a minute once the order has been READY for 2 minutes. They must be online for this: send another location, and read the offers again.
+
+After the accept, every new location of the rider appears in the stream. Send one with other coordinates to try it.
 
 The rider picks up the order and delivers it:
 

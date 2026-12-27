@@ -222,3 +222,67 @@ No. If it has no rider 30 minutes after READY, the system cancels it with the re
 ### How do you see that dispatch works?
 
 `/metrics` shows the time from READY to the accept, the offers by status and the waiting jobs: [`dispatch-metrics.ts`](../apps/api/src/modules/dispatch/dispatch-metrics.ts). The worker has no port, so the API reports them, and reads them from Postgres and Redis. The offers are counted at most once in 10 s, so many requests of `/metrics` cannot slow down the database.
+
+## Live tracking (Section 8)
+
+### How does the customer see changes live?
+
+The customer opens `GET /api/orders/{id}/track`. The response does not end: the server keeps it open and writes a small text block for each event. This is called server-sent events (SSE). The first event, `snapshot`, has the whole order. Then `status`, `dispatch`, `assignment`, `location` and `eta` follow, and `end` after the last status.
+
+### Why SSE and not WebSocket?
+
+Tracking goes in one direction, from the server to the customer. SSE is normal HTTP, so the token, the error format and the proxies work as for every other request. Reconnecting with the last event id is part of the standard. WebSocket also lets the client send messages all the time; the customer does not need that, and riders send their location with normal requests.
+
+### What if the change happens on another API server?
+
+After the commit, the server that made the change publishes a message to the Redis channel `chan:order:{id}`. Every API server with an open stream of this order listens to that channel: [`channel-listener.ts`](../apps/api/src/redis/channel-listener.ts). It has one Redis connection for all its streams.
+
+- **A location** is sent on directly. It needs no query in Postgres.
+- **Any other message is only a signal.** The stream then reads the new rows of `order_events` from Postgres and sends them in their order. So a message that comes late or twice cannot produce a wrong event.
+
+**Test:** race T3 in [`tracking.race-spec.ts`](../apps/api/test/races/tracking.race-spec.ts), 50 times: the stream is open in one API process, and all changes go to another one.
+
+### What if an event is missed?
+
+- **The connection is lost:** the id of an event is the id of its row in `order_events`. The client sends the last one in `Last-Event-ID`, and gets all later events, then a new `snapshot`.
+- **The message through Redis is lost:** each open stream looks into Postgres every 30 s, and sends what it has missed.
+- **The order changes while the stream opens:** the server first listens, then reads. A change in between is in the data, or causes a signal.
+
+**Test:** race T1 opens a stream while an order goes from PLACED to DELIVERED, 50 times. Each status is shown once. The [smoke check](../scripts/smoke.mjs) connects again with `Last-Event-ID` on the live server.
+
+### How is the ETA calculated?
+
+[`eta.ts`](../apps/api/src/modules/tracking/eta.ts) has three stages:
+
+| Stage | Remaining time |
+|---|---|
+| No rider yet | Rest of the preparation + 2 min to find a rider + 5 min to the restaurant + ride to the customer |
+| Rider on the way to the restaurant | Ride to the restaurant + 2 min + ride to the customer |
+| Order picked up | Ride to the customer + 2 min |
+
+A ride is the straight line × 1.3, because roads are longer, divided by the speed of the rider. The speed counts between 12 and 30 km/h. If it is unknown or the rider stands still, 20 km/h count. In the stream, each location moves the shown ETA only by 30 % of the difference, so that it does not jump.
+
+It does not know traffic or the real roads. A routing service would be more exact, but it would add a request to another company for each location.
+
+**Test:** [`eta.spec.ts`](../apps/api/test/unit/eta.spec.ts).
+
+### Who may follow an order?
+
+The same users who may read it: the customer, the restaurant, the rider and admins. Everybody else gets `404`. The access is checked again with every read from Postgres. A rider with an open offer may watch, and their stream closes when the offer ends without an accept. After the delivery, the stream no longer shows where the rider is.
+
+### What if Redis or Postgres is down?
+
+- **Redis is down:** a new stream gets `503`. An open one stays open. It shows no locations, but still finds status changes within 30 s, because they are in Postgres.
+- **Postgres is down:** a new stream gets `503`. An open one still shows locations, and sends the missed status changes later.
+
+**Test:** "outages" in [`tracking.int-spec.ts`](../apps/api/test/integration/tracking.int-spec.ts).
+
+### What if very many customers watch?
+
+An open stream needs a connection and little memory. At most 3 streams of one process read from Postgres at the same time, and the others wait. So at least 7 of the 10 database connections stay free for orders and accepts. More API servers can be added.
+
+**Test:** race T2: 100 streams of one order, 10 changes directly after each other, and 20 accepts of other orders at the same time. All streams show all 10 events in order, never more than 3 read at once, and all accepts succeed. The load test of Section 10 measures more.
+
+### What happens to open streams during a deploy?
+
+The old version closes them without `end`, together with their connections. The client connects again, reaches the new version and gets what it has missed. A new stream during the shutdown gets `503`. Without this, the old version would wait for the open streams until it is stopped by force.

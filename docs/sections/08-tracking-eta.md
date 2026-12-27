@@ -569,7 +569,7 @@ Integration, race and contract tests use a real Postgres 16 and Redis 7 (Testcon
 | # | Test | Expected |
 |---|---|---|
 | T1 | A stream opens while the order goes from PLACED to DELIVERED, with a different delay in each of 50 rounds | Snapshot and events together show every status once, in the right order. Always `end` |
-| T2 | 100 streams for one order, 10 changes as fast as possible | Every stream has all events in the right order. Never more than 3 reads at a time. Accepts at the same moment get their normal answers, no 503, and their duration is printed |
+| T2 | 100 streams for one order, 10 changes as fast as possible, 10 rounds | Every stream has all events in the right order. Never more than 3 reads at a time. Accepts at the same moment get their normal answers, no 503, and their duration is printed |
 | T3 | Two API processes: the stream is open in one, status changes and pings go to the other | Everything arrives |
 
 ### Contract and end-to-end test
@@ -645,13 +645,13 @@ Decided with the comparison:
 - [x] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
 - [x] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
 - [x] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
-- [ ] **B5** — 8.9, 8.10: proof and delivery.
+- [x] **B5** — 8.9, 8.10: proof and delivery.
 
 Every batch can be pushed when it is closed. Between B3 and B4, a stream on the live server shows no moving rider, its `eta` events use the position from when the stream opened (so they can differ from `GET /api/orders/:id`), and a lost message is found only on reconnect.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each
+- [ ] All batch tests green, full suite green; race tests pass 50 times each (T2: 10 rounds in the suite, and 50 once by hand)
 - [ ] Coverage of `src/modules/tracking/` and `src/redis/` at least 85 % (statements)
 - [ ] Code review report saved in `docs/reviews/section-08/` and resolved for every batch
 - [ ] Deployed; live check passed, including a stream of more than 15 minutes and a deploy with an open stream
@@ -724,3 +724,12 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - An `eta` is not smoothed, so after a silence it can correct a `location` that was still catching up. In the manual run it moved by about 2 minutes, because the pings were about 1 km apart.
 - Finding 1 (no test of the check after Redis is back): accepted, a test in which the regular check cannot find the change.
 - Finding 2 (a ping before the snapshot causes a second reading): accepted, it is only stored until the snapshot is sent, with a test.
+
+**Batch B5 (2026-12-27)** — report: `docs/reviews/section-08/B5-code-review.md`. All decided by the owner.
+
+- 8.9 done: races T2 and T3, and the judges' flow with an open stream. Tests: `tracking.race-spec.ts`, `dispatch.contract-spec.ts`. The accepts next to 100 streams took about 90 ms (median) and at most 174 ms on the laptop.
+- 8.10 done: the smoke check follows the delivery through the stream and connects again with `Last-Event-ID`. README, deployment guide and walkthrough notes have their part. Test: `smoke.test.mjs`. The live checks by hand follow when the section is closed.
+- Changed with the batch plan: T2 runs 10 rounds in the suite, because each one opens 100 connections. It passed once with 50 rounds on 2026-12-27.
+- Finding 1 (a test of B4 can fail at random): accepted, it now writes a status and its event in one transaction, also in the test of the Redis outage.
+- Finding 2 (T2 with 10 rounds is not recorded): accepted, recorded here and under "Definition of done". The number stays.
+- Finding 3 (a line stands twice): accepted, removed.

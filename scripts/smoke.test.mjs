@@ -26,6 +26,9 @@ let savedEvents;
 // The locations that the fake server stored, and what a test can break.
 let locations;
 let locationBug;
+// The timeline and the open streams of each order of the fake server, and what a test can break.
+let tracked;
+let streamBug;
 // Where the check creates its actors and wants its orders.
 let places;
 
@@ -64,7 +67,10 @@ beforeEach(async () => {
   savedEvents = new Set();
   locations = [];
   locationBug = {};
+  tracked = new WeakMap();
+  streamBug = {};
   server = createServer(async (req, res) => {
+    if (req.url.endsWith('/track')) return track(req, res);
     const { status, body, headers } = await answer(req);
     res.writeHead(status, { 'X-Request-Id': REQUEST_ID, ...headers });
     res.end(typeof body === 'string' ? body : JSON.stringify(body));
@@ -92,6 +98,53 @@ function answer(req) {
   return responses[req.url] ?? responses.unknown;
 }
 
+/** Sends the events of an order like the real server, unless a test sets `streamBug`. */
+function track(req, res) {
+  assert.equal(userOf(req)?.role, 'customer');
+  if (streamBug.refused) return res.writeHead(503).end('{"error":{}}');
+  const order = orders.find(({ id }) => id === req.url.split('/')[3]);
+  const { events, clients } = tracked.get(order);
+  res.writeHead(200, { 'Content-Type': streamBug.contentType ?? 'text/event-stream' });
+  res.write(': ping\n\n');
+  const lastId = req.headers['last-event-id'];
+  const missed = lastId ? events.filter(({ id }) => id > Number(lastId)) : [];
+  for (const event of missed) if (streamBug.forgets !== event.name) res.write(textOf(event));
+  const { id, status } = order;
+  const newest = events.at(-1).id;
+  res.write(textOf({ id: newest, type: 'snapshot', data: { id, status } }));
+  if (status !== 'DELIVERED') return clients.add(res);
+  end(res, newest);
+}
+
+const textOf = ({ id, type, data }) =>
+  `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+
+function end(res, id) {
+  if (streamBug.missing !== 'end') {
+    res.write(textOf({ id, type: 'end', data: { status: 'DELIVERED' } }));
+  }
+  if (!streamBug.staysOpen) res.end();
+}
+
+/** An event of the timeline has a new id. The others repeat the last one. */
+function publish(order, type, data, name = data.status ?? type) {
+  if (!tracked.has(order)) tracked.set(order, { events: [], clients: new Set() });
+  const { events, clients } = tracked.get(order);
+  const isInTimeline = ['status', 'dispatch', 'assignment'].includes(type);
+  const event = { id: events.length + (isInTimeline ? 1 : 0), type, data, name };
+  if (isInTimeline) events.push(event);
+  if (streamBug.missing === name) return;
+  for (const res of clients) {
+    // Like a proxy that passes an event on only when the next one arrives.
+    if (streamBug.held === name) res.held = textOf(event);
+    else {
+      res.write((res.held ?? '') + textOf(event));
+      res.held = '';
+    }
+    if (name === 'DELIVERED') end(res, event.id);
+  }
+}
+
 const userOf = (req) => users[req.headers.authorization?.replace('Bearer ', '')];
 
 async function createActors(req) {
@@ -114,9 +167,14 @@ async function offerFlow(req) {
   assert.equal(action, 'accept');
   const offer = offers.find(({ offer_id }) => offer_id === offerId);
   const bug = offer.isAccepted ? offerBug.repeated : offerBug.accepted;
-  offer.isAccepted = true;
   const order = orders.find(({ id }) => id === offer.order_id);
-  order.rider = { id: 'rider-id' };
+  if (!offer.isAccepted) {
+    order.rider = { id: 'rider-id' };
+    publish(order, 'assignment', { rider: { ...order.rider, ...streamBug.rider } });
+    // The stored location, which the check must not take for the next one.
+    publish(order, 'location', locations.at(-1), 'stored location');
+  }
+  offer.isAccepted = true;
   return bug ?? { status: 200, body: { ...offer, status: 'ACCEPTED', order } };
 }
 
@@ -132,6 +190,8 @@ async function storeLocation(req) {
   const id = req.url.split('/')[3];
   if (id !== user.id) return locationBug.otherRider ?? refusal(404, 'NOT_FOUND');
   locations.push({ id, lat, lng });
+  const carried = orders.find(({ rider, status }) => rider && status !== 'DELIVERED');
+  if (carried) publish(carried, 'location', { lat, lng });
   const body = { accepted: true, online: true, server_time: '2026-12-26T00:00:00.000Z' };
   return { status: locationBug.status ?? 202, body: { ...body, ...locationBug.stored } };
 }
@@ -194,10 +254,14 @@ function deliveryStep(order, status, role) {
   }[status];
   assert.deepEqual([order.status, role], [from, by]);
   if (offerBug.refused === status) return refusal(409, 'INVALID_TRANSITION');
-  if (offerBug.ignored !== status) order.status = status;
+  if (offerBug.ignored !== status) {
+    order.status = status;
+    publish(order, 'status', { status });
+  }
   if (status === 'READY') {
     offers.push({ offer_id: `offer-of-${order.id}`, order_id: order.id });
     offers.requests = 0;
+    publish(order, 'dispatch', { dispatch_status: 'OFFERED' });
   }
   return { status: 200, body: order };
 }
@@ -220,6 +284,7 @@ async function payOrder(req) {
   savedEvents.add(id);
   const order = orders.find((candidate) => candidate.id === data.order_id);
   Object.assign(order, { status: 'ACCEPTED', payment_status: 'SUCCEEDED' });
+  publish(order, 'status', { status: 'ACCEPTED' });
   return { status: 200, body: { received: true, result: 'processed', ...orderBug.payment } };
 }
 
@@ -277,10 +342,12 @@ test('passes for a healthy deployment, also with a final slash in the URL', asyn
     const result = await smoke(argument);
     assert.equal(result.status, 0, result.output);
     assert.equal(result.ok, 9);
-    // One place for everything: the actors, both locations and all orders, one of them repeated.
+    // One place for everything: the actors, the first locations and all orders, one of them repeated.
     const [{ lat, lng }] = places;
     assert.deepEqual(places, Array(4).fill({ lat, lng }));
+    const [moved] = locations.splice(2);
     assert.deepEqual(locations, Array(2).fill({ id: 'rider-id', lat, lng }));
+    assert.ok(moved.lat > lat && moved.lng === lng, 'the rider did not move');
     assert.ok(lat >= -10 && lat <= 0 && lng >= -30 && lng <= -20, `wrong place ${lat}, ${lng}`);
     usedPlaces.push(`${lat}, ${lng}`);
     assert.deepEqual(
@@ -318,11 +385,13 @@ test('uses WEBHOOK_SECRET unless it is empty, and never prints it', async () => 
     ['', PUBLIC_SECRET],
   ]) {
     orders = [];
+    offers = [];
     webhookSecret = used;
     const right = await smokeWithSecret(secret, url);
     assert.equal(right.status, 0, right.output);
 
     orders = [];
+    offers = [];
     webhookSecret = 'another-secret';
     const wrong = await smokeWithSecret(secret, url);
     assert.equal(wrong.status, 1);
@@ -432,6 +501,7 @@ test('fails when a part of the order flow is wrong, and names the part', async (
     [{ keepsMoney: true }, /Cancel the order: wrong payment_status/],
   ]) {
     orders = [];
+    offers = [];
     orderBug = bug;
     const result = await smoke(url);
     assert.equal(result.status, 1);
@@ -476,6 +546,29 @@ test('fails when a part of the delivery is wrong, and names the part', async () 
   }
 });
 
+test('fails when the stream of the delivery is wrong, and names the part', async () => {
+  // Each missing event takes the full 5 seconds.
+  for (const [bug, problem] of [
+    [{ refused: true }, /Open the stream: .*got 503/],
+    [{ contentType: 'text/html' }, /Open the stream: wrong Content-Type: text\/html/],
+    [{ missing: 'assignment' }, /Wait for the event assignment .*: nothing within 5 s/],
+    [{ missing: 'location' }, /Wait for the event location .*: nothing within 5 s/],
+    [{ held: 'PICKED_UP' }, /Wait for the event status .*PICKED_UP.*: nothing within 5 s/],
+    [{ rider: { id: 'another-id' } }, /The event assignment has the wrong rider/],
+    [{ missing: 'end' }, /Wait for the event end .*: the stream has ended/],
+    [{ staysOpen: true }, /Wait for the end of the stream: nothing within 5 s/],
+    [{ forgets: 'PICKED_UP' }, /Connect again: .*PICKED_UP.*: got status .*DELIVERED/],
+  ]) {
+    orders = [];
+    offers = [];
+    streamBug = bug;
+    const result = await smoke(url);
+    assert.equal(result.status, 1);
+    assert.match(result.output, problem);
+    assert.equal(result.ok, 8);
+  }
+});
+
 test('fails when a part of the location check is wrong, and names the part', async () => {
   const accepted = { status: 202, body: { accepted: true, online: true } };
   const unnamed = { code: 'VALIDATION_FAILED', details: { fields: [{ field: 'lng' }] } };
@@ -495,6 +588,7 @@ test('fails when a part of the location check is wrong, and names the part', asy
     [{ customer: refusal(403, 'NOT_FOUND') }, /Send a location as a customer: .*NOT_FOUND/s],
   ]) {
     orders = [];
+    offers = [];
     locationBug = bug;
     const result = await smoke(url);
     assert.equal(result.status, 1);

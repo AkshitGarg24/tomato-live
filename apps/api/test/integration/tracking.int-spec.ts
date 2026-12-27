@@ -183,6 +183,23 @@ const addEvent = async (orderId: string, type: string, payload: unknown = {}): P
   return row!.id;
 };
 
+/**
+ * A status change without a message. In one transaction, because the regular check could otherwise read
+ * the new status without its event.
+ */
+const changeSilently = (
+  orderId: string,
+  from: OrderStatus,
+  changes: Partial<Order> & { status: OrderStatus },
+) =>
+  database.transaction(async (tx) => {
+    await tx.update(orders).set(changes).where(eq(orders.id, orderId));
+    const payload = { from, to: changes.status };
+    await tx
+      .insert(orderEvents)
+      .values({ orderId, type: 'STATUS_CHANGED', payload, actorType: 'system' });
+  });
+
 /** As the API publishes a ping. */
 const publishPing = (orderId: string, ping: object) =>
   redis.publish(
@@ -746,17 +763,9 @@ describe('the regular check', () => {
     checkEvery(50);
     const { order } = await assignedOrder();
     const stream = await trackOwn(order);
-    await database
-      .update(orders)
-      .set({ status: 'PICKED_UP', pickedUpAt: new Date() })
-      .where(eq(orders.id, order.id));
-    await addEvent(order.id, 'STATUS_CHANGED', { from: 'READY', to: 'PICKED_UP' });
+    await changeSilently(order.id, 'READY', { status: 'PICKED_UP', pickedUpAt: new Date() });
     await stream.next('eta');
-    await database
-      .update(orders)
-      .set({ status: 'DELIVERED', deliveredAt: new Date() })
-      .where(eq(orders.id, order.id));
-    await addEvent(order.id, 'STATUS_CHANGED', { from: 'PICKED_UP', to: 'DELIVERED' });
+    await changeSilently(order.id, 'PICKED_UP', { status: 'DELIVERED', deliveredAt: new Date() });
     await stream.closed();
 
     expect(stream.types).toEqual(['snapshot', 'status', 'eta', 'status', 'end']);
@@ -848,11 +857,7 @@ describe('outages', () => {
       await refused.closed();
       expect(refused.status).toBe(503);
       expect(JSON.parse(refused.text)).toMatchObject({ error: { code: 'SERVICE_UNAVAILABLE' } });
-      await database
-        .update(orders)
-        .set({ status: 'PICKED_UP', pickedUpAt: new Date() })
-        .where(eq(orders.id, order.id));
-      await addEvent(order.id, 'STATUS_CHANGED', { from: 'READY', to: 'PICKED_UP' });
+      await changeSilently(order.id, 'READY', { status: 'PICKED_UP', pickedUpAt: new Date() });
       await stream.next('eta');
       await moveCustomerAway(order.id);
       const [first, second] = [await stream.next('eta'), await stream.next('eta', 2)];

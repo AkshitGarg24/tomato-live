@@ -11,9 +11,13 @@ const REQUEST_LIMIT_MS = 10_000;
 // The worker needs less than a second. The sweeper repairs a missed job within 10.
 const OFFER_LIMIT_MS = 10_000;
 const OFFER_INTERVAL_MS = 500;
+// An event needs less than a second. A proxy that holds events back would exceed this.
+const EVENT_LIMIT_MS = 5_000;
 // In an empty part of the Atlantic, so that no real order is ever offered to a rider of a check. Another
 // place in every run: the rider of the last run can still be online, and would get the order.
 const TEST_PLACE = { lat: randomBetween(-10, 0), lng: randomBetween(-30, -20) };
+// About 100 m further north, for a rider who moves.
+const NEXT_PLACE = { ...TEST_PLACE, lat: Number((TEST_PLACE.lat + 0.001).toFixed(6)) };
 const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || 'whsec_aiopen_r2_test';
 
 const baseUrl = parseBaseUrl(process.argv[2]);
@@ -33,34 +37,42 @@ function parseBaseUrl(text) {
   return url && ['http:', 'https:'].includes(url.protocol) ? url.origin : null;
 }
 
-/** Sends a GET request, or a POST request if there is a body to send. */
-async function send(path, expectedStatus, { json, token, idempotencyKey, signature } = {}) {
-  let response;
+/** A GET request, or a POST request if there is a body to send. */
+async function request(path, { json, token, idempotencyKey, signature, lastEventId }, signal) {
   try {
-    response = await fetch(baseUrl + path, {
+    return await fetch(baseUrl + path, {
       method: json ? 'POST' : 'GET',
       headers: {
         ...(json && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
         ...(idempotencyKey && { 'Idempotency-Key': idempotencyKey }),
         ...(signature && { 'X-Signature': signature }),
+        ...(lastEventId && { 'Last-Event-ID': lastEventId }),
       },
       body: json && JSON.stringify(json),
       // A redirect would mean that something else answers at this address.
       redirect: 'manual',
-      signal: AbortSignal.timeout(REQUEST_LIMIT_MS),
+      signal,
     });
   } catch (error) {
     // fetch() only says "fetch failed"; the reason is in the cause.
     throw new Error(`No answer: ${error.cause?.code ?? error.message}`, { cause: error });
   }
+}
+
+async function send(path, expectedStatus, options = {}) {
+  const response = await request(path, options, AbortSignal.timeout(REQUEST_LIMIT_MS));
   const body = await response.text();
-  assert.equal(
-    response.status,
-    expectedStatus,
-    `Expected status ${expectedStatus}, got ${response.status}: ${excerpt(body)}`,
-  );
+  assertStatus(response, expectedStatus, body);
   return { headers: response.headers, body };
+}
+
+function assertStatus({ status }, expectedStatus, body) {
+  assert.equal(
+    status,
+    expectedStatus,
+    `Expected status ${expectedStatus}, got ${status}: ${excerpt(body)}`,
+  );
 }
 
 /** The start of a response for an error message. Access tokens, which start with "eyJ", are hidden. */
@@ -169,6 +181,90 @@ async function waitForOffer(rider, orderId) {
     await sleep(OFFER_INTERVAL_MS);
   }
   throw new Error(`no offer within ${OFFER_LIMIT_MS / 1000} s. Is the worker running?`);
+}
+
+/** The events of a stream, without the comments that keep the connection open. */
+async function* eventsOf(body) {
+  let rest = '';
+  for await (const text of body.pipeThrough(new TextDecoderStream())) {
+    const blocks = (rest + text).split('\n\n');
+    rest = blocks.pop();
+    for (const block of blocks) {
+      const fields = Object.fromEntries(
+        block.split('\n').map((line) => line.split(/: ?(.*)/s).slice(0, 2)),
+      );
+      if (!fields.data) continue;
+      yield { id: fields.id, type: fields.event, data: JSON.parse(fields.data) };
+    }
+  }
+}
+
+/**
+ * Opens the tracking stream of an order, runs the work with it, and closes it. An open stream would
+ * keep this process running.
+ */
+async function withStream(orderId, options, work) {
+  const connection = new AbortController();
+  // Only until the headers arrive: the stream itself stays open for longer.
+  const timer = setTimeout(
+    () => connection.abort(new Error(`no headers within ${REQUEST_LIMIT_MS / 1000} s`)),
+    REQUEST_LIMIT_MS,
+  );
+  try {
+    const events = await step('Open the stream', async () => {
+      const response = await request(`/api/orders/${orderId}/track`, options, connection.signal);
+      if (response.status !== 200) assertStatus(response, 200, await response.text());
+      clearTimeout(timer);
+      const type = response.headers.get('Content-Type') ?? '';
+      assert.ok(type.startsWith('text/event-stream'), `wrong Content-Type: ${type}`);
+      return eventsOf(response.body);
+    });
+    return await work(events);
+  } finally {
+    clearTimeout(timer);
+    connection.abort();
+  }
+}
+
+/** The next event, or nothing after the end of the stream. */
+async function nextEvent(events, deadline) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    const fail = () => reject(new Error(`nothing within ${EVENT_LIMIT_MS / 1000} s`));
+    timer = setTimeout(fail, deadline - Date.now());
+  });
+  try {
+    return (await Promise.race([events.next(), late])).value;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Waits for an event of this type with this data. No other event of the order may come before it. */
+function expectEvent(events, type, data) {
+  return step(`Wait for the event ${type} ${JSON.stringify(data)}`, async () => {
+    const deadline = Date.now() + EVENT_LIMIT_MS;
+    const isWanted = (event) =>
+      event.type === type &&
+      Object.entries(data).every(([key, value]) => event.data[key] === value);
+    for (;;) {
+      const event = await nextEvent(events, deadline);
+      assert.ok(event, 'the stream has ended');
+      if (isWanted(event)) return event;
+      // These can come at any time. The stored location of the rider follows the assignment.
+      if (['eta', 'dispatch', 'location'].includes(event.type)) continue;
+      throw new Error(`got ${event.type} ${excerpt(JSON.stringify(event.data))}`);
+    }
+  });
+}
+
+/** The last event, after which the server closes the stream. */
+async function expectEnd(events) {
+  await expectEvent(events, 'end', { status: 'DELIVERED' });
+  await step('Wait for the end of the stream', async () => {
+    const event = await nextEvent(events, Date.now() + EVENT_LIMIT_MS);
+    assert.equal(event, undefined, `got ${event?.type}`);
+  });
 }
 
 const checks = {
@@ -330,51 +426,82 @@ const checks = {
     });
   },
 
-  '/api/riders/:id/offers: a rider gets an order and delivers it': async () => {
-    assert.ok(actors, 'No rider to deliver an order, because the check of the eval hook failed');
-    const { rider, restaurant, customer } = actors;
-    const order = await createOrder(await newOrder('smoke-2'));
-    await pay(paymentOf(order));
+  '/api/riders/:id/offers: a rider gets an order and delivers it, and its stream shows it':
+    async () => {
+      assert.ok(actors, 'No rider to deliver an order, because the check of the eval hook failed');
+      const { token } = actors.customer;
+      const order = await createOrder(await newOrder('smoke-2'));
+      await pay(paymentOf(order));
 
-    const setStatus = (status, { token }) =>
-      step(`Change the status to ${status}`, async () => {
-        const { json } = await sendForJson(`/api/orders/${order.id}/status`, 200, {
-          token,
-          json: { status },
-        });
-        assert.equal(json?.status, status, 'wrong status');
+      const lastEventId = await withStream(order.id, { token }, async (events) => {
+        const { id } = await expectEvent(events, 'snapshot', { id: order.id, status: 'ACCEPTED' });
+        await deliver(order, events);
+        await expectEnd(events);
+        return id;
       });
 
-    // The last location can be too old if the server was slow.
-    await step('Send a location before the order is READY', () =>
-      send(`/api/riders/${rider.id}/location`, 202, { token: rider.token, json: TEST_PLACE }),
-    );
-    await setStatus('READY', restaurant);
-    const offerId = await step('Wait for the offer', () => waitForOffer(rider, order.id));
-
-    for (const name of ['Accept the offer', 'Accept the offer again']) {
-      await step(name, async () => {
-        const path = `/api/riders/${rider.id}/offers/${offerId}/accept`;
-        // The endpoint ignores the body.
-        const { json } = await sendForJson(path, 200, { token: rider.token, json: {} });
-        assert.equal(json?.order_id, order.id, 'wrong order_id');
-        assert.equal(json.status, 'ACCEPTED', 'wrong status');
-      });
-    }
-
-    const readOrder = (name, status) =>
-      step(name, async () => {
-        const { token } = customer;
-        const { json } = await sendForJson(`/api/orders/${order.id}`, 200, { token });
-        assert.equal(json?.status, status, 'wrong status');
-        assert.equal(json.rider?.id, rider.id, 'wrong rider');
-      });
-    await readOrder('Read the assigned order', 'READY');
-    await setStatus('PICKED_UP', rider);
-    await setStatus('DELIVERED', rider);
-    await readOrder('Read the delivered order', 'DELIVERED');
-  },
+      // As after a lost connection: everything that came after the first snapshot.
+      await step('Connect again', () =>
+        withStream(order.id, { token, lastEventId }, async (events) => {
+          await expectEvent(events, 'status', { status: 'READY' });
+          await expectEvent(events, 'assignment', {});
+          await expectEvent(events, 'status', { status: 'PICKED_UP' });
+          await expectEvent(events, 'status', { status: 'DELIVERED' });
+          await expectEvent(events, 'snapshot', { id: order.id, status: 'DELIVERED' });
+          await expectEnd(events);
+        }),
+      );
+    },
 };
+
+/** Brings a paid order to the customer. Each step must be in the stream before the next one starts. */
+async function deliver(order, events) {
+  const { rider, restaurant, customer } = actors;
+  const setStatus = async (status, { token }) => {
+    await step(`Change the status to ${status}`, async () => {
+      const { json } = await sendForJson(`/api/orders/${order.id}/status`, 200, {
+        token,
+        json: { status },
+      });
+      assert.equal(json?.status, status, 'wrong status');
+    });
+    await expectEvent(events, 'status', { status });
+  };
+  const sendLocation = (name, json) =>
+    step(name, () => send(`/api/riders/${rider.id}/location`, 202, { token: rider.token, json }));
+
+  // The last location can be too old if the server was slow.
+  await sendLocation('Send a location before the order is READY', TEST_PLACE);
+  await setStatus('READY', restaurant);
+  const offerId = await step('Wait for the offer', () => waitForOffer(rider, order.id));
+
+  const accept = (name) =>
+    step(name, async () => {
+      const path = `/api/riders/${rider.id}/offers/${offerId}/accept`;
+      // The endpoint ignores the body.
+      const { json } = await sendForJson(path, 200, { token: rider.token, json: {} });
+      assert.equal(json?.order_id, order.id, 'wrong order_id');
+      assert.equal(json.status, 'ACCEPTED', 'wrong status');
+    });
+  await accept('Accept the offer');
+  const { data } = await expectEvent(events, 'assignment', {});
+  assert.equal(data.rider?.id, rider.id, 'The event assignment has the wrong rider');
+  await accept('Accept the offer again');
+
+  const readOrder = (name, status) =>
+    step(name, async () => {
+      const { token } = customer;
+      const { json } = await sendForJson(`/api/orders/${order.id}`, 200, { token });
+      assert.equal(json?.status, status, 'wrong status');
+      assert.equal(json.rider?.id, rider.id, 'wrong rider');
+    });
+  await readOrder('Read the assigned order', 'READY');
+  await sendLocation('Send a location on the way', NEXT_PLACE);
+  await expectEvent(events, 'location', NEXT_PLACE);
+  await setStatus('PICKED_UP', rider);
+  await setStatus('DELIVERED', rider);
+  await readOrder('Read the delivered order', 'DELIVERED');
+}
 
 let failed = false;
 console.log(`Checking ${baseUrl}`);

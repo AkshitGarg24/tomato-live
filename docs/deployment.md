@@ -294,7 +294,7 @@ In a terminal in this repository:
 npm run smoke -- https://api-production-30caa016.up.railway.app
 ```
 
-It must print nine lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and two orders in the live database, at a random place in an empty part of the Atlantic. One order is delivered. The other is paid and then cancelled, and the worker refunds it within an hour. Then check by hand:
+It must print nine lines that start with `ok`. Each run leaves a rider, a restaurant, a customer and two orders in the live database, at a random place in an empty part of the Atlantic. One order is delivered, and the check follows it through its tracking stream: every event must arrive within 5 s, before the next step starts. So it also proves that Railway does not hold events back. The other is paid and then cancelled, and the worker refunds it within an hour. Then check by hand:
 
 | Check | Where |
 |---|---|
@@ -314,6 +314,9 @@ It must print nine lines that start with `ok`. Each run leaves a rider, a restau
 | [ ] The same check left the lines `offer.created` (twice) and `offer.expired`, and there is no line `job.failed` | Deploy log of `worker` |
 | [ ] `dispatch_time_to_assign_seconds_count` is above 0, and `dispatch_offers` and `queue_jobs` show numbers, not `NaN`. The first one starts at 0 with every deploy | `<live URL>/metrics` |
 | [ ] `riders_overdue` is 0: the worker takes silent riders offline | `<live URL>/metrics` |
+| [ ] A stream stays open: open the stream of an order that is not delivered, with the `curl -N` command of the [README](../README.md#try-the-api) and the live URL. `: ping` appears every 15 s. Leave it open for more than 15 minutes, which is the limit of Railway for one request, and note what happens. Then open it again with `-H "Last-Event-ID: <last id>"`. The order is cancelled 15 minutes after it was created if it is not paid, and 30 minutes after READY without a rider, so pay it and leave it ACCEPTED | Terminal |
+| [ ] `sse_connections` is 1 while this stream is open, and 0 after you have closed it, unless other streams are open | `<live URL>/metrics` |
+| [ ] A deploy ends an open stream without the event `end`, and opening it again works. Do it together with the check of the clean shutdown below | Terminal |
 | [ ] No line `job.register_failed` | Deploy log of `worker` |
 | [ ] No secrets in the log: `eyJ`, the start of every access token, is not found, and neither is the admin password | Logs of `api`, including its pre-deploy command |
 | [ ] Clean shutdown: the old version logs `Shutting down`, and not `Shutdown took longer` | `api` → **Deployments** → three dots → **Redeploy**. Then open the log of the **previous** deployment, or search in **Observability** at the top of the project |
@@ -360,6 +363,7 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | Smoke check: `Send a forged webhook` fails with `SIGNATURE_EXPIRED` | The clock of your computer or of the server is wrong by more than 5 minutes |
 | Smoke check: `Pay the order` fails with `INVALID_SIGNATURE` | The secrets differ. `WEBHOOK_SECRET` of `api` must be the value of step 8. If your own shell sets `WEBHOOK_SECRET`, the smoke check uses that value |
 | Smoke check: `Wait for the offer` fails with `no offer within 10 s` | Usually `worker` is not running, or it cannot reach Redis. Look for `job.failed` in its log. If `queue_jobs{queue="dispatch",state="waiting"}` in `/metrics` stays above 0, nobody takes the jobs. The order of the check is cancelled after 30 minutes, once a worker runs |
+| Smoke check: `Wait for the event ...` fails with `nothing within 5 s` | The event was not sent, or something between the server and you holds it back. Open the stream with `curl -N` and change the status of the order. If the event comes only after about 30 s, the messages through Redis are missing: look for `order.publish_failed` and `redis.listener_lost` in the log of `api`. For a missing event, also look for `tracking.read_failed` |
 | `dispatch_offers` or `queue_jobs` is `NaN` | Postgres (`dispatch_offers`) or Redis (`queue_jobs`) did not answer within 5 s. Check `/health/ready` |
 | Everything stopped at once | The trial ended or the credit is spent. Upgrade to Hobby |
 
