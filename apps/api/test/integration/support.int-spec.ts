@@ -15,6 +15,7 @@ import type { SupportResponse } from '../../src/modules/support/support.dto';
 import { connectRedis } from '../../src/redis/connect-redis';
 import { admin as someAdmin, customer, rider, staffOf } from '../support/callers';
 import { bearerOf } from '../support/event-stream';
+import { calls, FakeGemini, isSilent, says } from '../support/fake-gemini';
 import { createTestApp, TestApp } from '../support/test-app';
 import { RedisProxy, timeWhileDisconnected, timeWhileSilent } from './setup/redis-proxy';
 import { createTestDatabase } from './setup/test-database';
@@ -40,6 +41,7 @@ let databaseUrl: string;
 let database: Database;
 /** Between the app and Redis. */
 let proxy: RedisProxy;
+let proxyUrl: string;
 let redis: Redis;
 let now: Date;
 /** With rows of their own, because each question is stored with its user. */
@@ -51,7 +53,8 @@ beforeAll(async () => {
   databaseUrl = await createTestDatabase();
   database = await connectDatabase(databaseUrl, silentLogger);
   proxy = new RedisProxy(new URL(testRedisUrl(DATABASE_NUMBER)));
-  redis = await connectRedis(await proxy.listen(), silentLogger);
+  proxyUrl = await proxy.listen();
+  redis = await connectRedis(proxyUrl, silentLogger);
   await redis.flushdb();
   testApp = await createTestApp([], {}, { database, redis });
   admin = { ...someAdmin, id: (await createUser(database, 'admin')).id };
@@ -74,8 +77,8 @@ const post = (user: AuthUser, body: object, { app } = testApp) =>
     .post('/api/support/ask')
     .set('Authorization', bearerOf(app, user))
     .send(body);
-async function ask(user: AuthUser, body: object = {}): Promise<SupportResponse> {
-  const response = await post(user, { question: QUESTION, ...body }).expect(200);
+async function ask(user: AuthUser, body: object = {}, app = testApp): Promise<SupportResponse> {
+  const response = await post(user, { question: QUESTION, ...body }, app).expect(200);
   return response.body as SupportResponse;
 }
 async function getOrder(user: AuthUser, id: string): Promise<OrderDto> {
@@ -439,6 +442,106 @@ describe('failures', () => {
     } finally {
       await other.app.close();
     }
+  });
+});
+
+describe('with Gemini', () => {
+  const LIMIT_MS = 1_500;
+  const gemini = new FakeGemini();
+  let geminiApp: TestApp;
+  let stores: { database: Database; redis: Redis };
+
+  beforeAll(async () => {
+    stores = {
+      database: await connectDatabase(databaseUrl, silentLogger),
+      redis: await connectRedis(proxyUrl, silentLogger),
+    };
+    geminiApp = await createTestApp([], {}, stores, {
+      url: await gemini.listen(),
+      limitMs: LIMIT_MS,
+    });
+  });
+  afterAll(async () => {
+    await geminiApp.app.close();
+    gemini.close();
+  });
+
+  it('returns, stores and counts the answer of the model', async () => {
+    const { id, customerId } = await late();
+    const user = customer(customerId);
+    const text = 'Your order is being prepared. The restaurant needs longer than planned.';
+    gemini.willReply(calls('get_order'), calls('get_rider_location'), says(text));
+
+    expect(await ask(user, {}, geminiApp)).toMatchObject({
+      answer: text,
+      order_id: id,
+      sources: ['get_order', 'get_rider_location'],
+      mode: 'llm',
+      fallback_reason: null,
+    });
+    expect(await rowsOf(user)).toMatchObject([
+      {
+        answer: text,
+        mode: 'llm',
+        fallbackReason: null,
+        toolsCalled: ['get_order', 'get_rider_location'],
+      },
+    ]);
+    const { text: metrics } = await request(geminiApp.app.getHttpServer()).get('/metrics');
+    expect(metrics).toMatch(/^support_answers_total\{(?=.*mode="llm")(?=.*"none").*\} 1$/m);
+  });
+
+  it('keeps the facts of the database when the model says something else', async () => {
+    const { id, customerId } = await late();
+    const user = customer(customerId);
+    gemini.willReply(calls('get_order'), says('Your order was delivered on time.'));
+    const answer = await ask(user, {}, geminiApp);
+    const order = await getOrder(user, id);
+
+    expect(answer).toMatchObject({
+      answer: expect.stringMatching(/^Your order is accepted/) as string,
+      status: order.status,
+      eta: { stage: order.eta!.stage },
+      delay: { is_late: true, reason_code: 'KITCHEN_DELAY' },
+      sources: ['get_order'],
+      mode: 'fallback',
+      fallback_reason: 'GUARD_REJECTED',
+    });
+    expect(await rowsOf(user)).toMatchObject([
+      { answer: answer.answer, fallbackReason: 'GUARD_REJECTED', toolsCalled: ['get_order'] },
+    ]);
+  });
+
+  it('holds no database connection while it waits', async () => {
+    const { id, customerId } = await onTime();
+    const user = customer(customerId);
+    gemini.willReply(isSilent);
+
+    await withOneConnection(stores.database, async () => {
+      let isAnswered = false;
+      const asking = ask(user, {}, geminiApp).finally(() => (isAnswered = true));
+      while (gemini.requests.length === 0) await sleep(10);
+      await request(geminiApp.app.getHttpServer())
+        .get(`/api/orders/${id}`)
+        .set('Authorization', bearerOf(geminiApp.app, user))
+        .expect(200);
+      expect(isAnswered).toBe(false);
+      expect((await asking).fallback_reason).toBe('LLM_ERROR');
+    });
+  });
+
+  it('has one time limit for Redis and Gemini together', async () => {
+    const { customerId } = await pickedUp();
+    gemini.willReply(isSilent);
+
+    let answer: SupportResponse | undefined;
+    const time = await timeWhileSilent(proxy, stores.redis, async () => {
+      answer = await ask(customer(customerId), {}, geminiApp);
+    });
+    expect(answer!.fallback_reason).toBe('LLM_ERROR');
+    expect(gemini.requests).toHaveLength(1);
+    // Redis alone takes 1 s.
+    expect(time).toBeLessThan(LIMIT_MS + 700);
   });
 });
 

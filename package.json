@@ -17,6 +17,7 @@
     "typecheck": "npm run typecheck -w apps/api && tsc -p scripts",
     "test": "node --test \"scripts/*.test.mjs\" && npm run test -w apps/api",
     "test:integration": "npm run test:integration -w apps/api",
+    "evaluate:support": "npm run evaluate:support -w apps/api --",
     "db:generate": "npm run db:generate -w apps/api --",
     "db:migrate": "npm run db:migrate -w apps/api",
     "check:registry": "node scripts/check-registry.mjs",

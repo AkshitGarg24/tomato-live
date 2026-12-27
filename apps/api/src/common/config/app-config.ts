@@ -80,11 +80,10 @@ export class AppConfig {
 
   @IsOptional()
   @IsString()
-  OPENAI_API_KEY?: string;
+  GEMINI_API_KEY?: string;
 
-  @IsOptional()
   @IsString()
-  OPENAI_MODEL?: string;
+  GEMINI_MODEL: string = 'gemini-3.5-flash-lite';
 
   @Transform(toNumber)
   @IsInt(POSITIVE_INTEGER)

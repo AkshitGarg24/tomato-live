@@ -115,6 +115,7 @@ npm run format:check        # npm run format fixes it
 npm run typecheck
 npm test                    # unit + script tests
 npm run test:integration    # needs Docker; not while npm run dev is running
+npm run evaluate:support    # asks the real Gemini, needs GEMINI_API_KEY in .env; uses up the free daily limit
 npm run db:generate -- --name <name>  # writes a migration after a schema change
 npm run check:migrations    # no migration is missing
 npm run check:registry      # all packages are public

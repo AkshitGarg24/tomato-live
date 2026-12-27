@@ -42,7 +42,7 @@ export class NoConnectionError extends Error {
  * change may have been saved.
  */
 export function isDatabaseUnavailable(error: unknown): boolean {
-  // An unreachable Redis or OpenAI has the same codes, but is not a problem of the database.
+  // An unreachable Redis or Gemini has the same codes, but is not a problem of the database.
   if (!(error instanceof DrizzleQueryError || error instanceof NoConnectionError)) return false;
   for (let current = error.cause; types.isNativeError(current); current = current.cause) {
     if ('code' in current && CODES.has(current.code)) return true;

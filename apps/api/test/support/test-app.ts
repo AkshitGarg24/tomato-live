@@ -15,6 +15,7 @@ import { ExpiredOffersSweeper } from '../../src/modules/dispatch/sweepers/expire
 import { HousekeepingSweeper } from '../../src/modules/dispatch/sweepers/housekeeping.sweeper';
 import { OrderTimeoutsSweeper } from '../../src/modules/dispatch/sweepers/order-timeouts.sweeper';
 import { StuckOrdersSweeper } from '../../src/modules/dispatch/sweepers/stuck-orders.sweeper';
+import { ANSWER_LIMIT, createGemini, GEMINI } from '../../src/modules/support/gemini-client';
 import { DelaySweeper } from '../../src/modules/support/delay-sweeper';
 import { SupportWorkerModule } from '../../src/modules/support/support-worker.module';
 import { fakeStores } from './fake-stores';
@@ -50,6 +51,12 @@ function withoutSweepers(builder: TestingModuleBuilder): TestingModuleBuilder {
   return builder;
 }
 
+/** Where the fake Gemini listens, and how long a question may wait for it. */
+export interface GeminiOptions {
+  url: string;
+  limitMs?: number;
+}
+
 /**
  * Starts the real application setup, plus test-only controllers, with the logs kept in memory.
  * Unit tests use fake stores, so they need no Docker. The role "all" runs without the sweepers of
@@ -59,6 +66,7 @@ export async function createTestApp(
   controllers: Type[] = [],
   env: NodeJS.ProcessEnv = {},
   stores: Stores = fakeStores(),
+  gemini?: GeminiOptions,
 ): Promise<TestApp> {
   const logLines: string[] = [];
   const logger = createLogger({ write: (line) => void logLines.push(line) });
@@ -68,6 +76,10 @@ export async function createTestApp(
     controllers,
   });
   builder.overrideProvider(DelaySweeper).useValue({});
+  if (gemini) {
+    builder.overrideProvider(GEMINI).useValue(createGemini('test-key', gemini.url));
+    if (gemini.limitMs) builder.overrideProvider(ANSWER_LIMIT).useValue(gemini.limitMs);
+  }
   const testingModule = await withoutSweepers(builder).compile();
   const app = testingModule.createNestApplication<NestExpressApplication>();
   configureApp(app, logger);

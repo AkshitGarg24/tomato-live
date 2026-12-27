@@ -24,7 +24,9 @@ export class SupportController {
     summary: 'Ask about an order, such as "Where is my order?" or "Why is it late?"',
     description:
       'The status, the ETA and the delay always come from the database. Customers ask about their ' +
-      'own orders, restaurants about orders of their restaurant.',
+      'own orders, restaurants about orders of their restaurant. An AI model of Google can write the ' +
+      'answer. Google uses the question for its products and people may read it, so do not enter ' +
+      'personal data.',
   })
   @ApiOkResponse({ type: SupportResponse })
   @ApiInvalidInput('question', 'must be a string')

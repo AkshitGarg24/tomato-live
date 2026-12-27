@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 to B3 of 5 are done. Next: commit B3, `/clear`, then P6 for B4 (tasks 9.8–9.9). **Needed from the owner before batch B4:** a Gemini key of the free tier, and a check whether Railway can reach Google. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 to B4 of 5 are done. Next: `/clear`, then P6 for B5 (task 9.10). **Needed from the owner in batch B5:** a check whether Railway can reach Google, then `GEMINI_API_KEY` on Railway (only on `api`). Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -169,6 +169,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 ## Session notes
 
 (Newest first.)
+
+- 2026-12-27: Section 9 batch B4 done (tasks 9.8–9.9: Gemini writes the answers, evaluation). Evaluation: 30 of 32 (93.8 %), each scenario asked once instead of three times because of the deadline. The prompt changed slightly afterwards. Details: the B4 notes in `docs/sections/09-ai-support.md`.
+  - **Stopped at:** B4 closed and committed, not pushed. 1,130 API unit tests, 855 integration, race and contract tests, 38 script tests and the image check pass. Not tried by hand.
+  - **Next:** push, `/clear`, then P6 for B5 (task 9.10: contract test, smoke check, README, deployment guide, live checks). Until the key is on Railway, the live server answers with `NO_API_KEY`.
+  - **Remember later:** the README must say that the recorded evaluation has 32 questions. A full run (96 questions, about 26 minutes, about 210 requests) is optional, but not on the day of judging or the day before. The README must also say what Google does with the questions.
+  - **Open questions:** none.
 
 - 2026-12-27: Section 9 batch B3 done (tasks 9.6–9.7: `POST /api/support/ask` with our own answers, check of an answer). Self-check: two small things, both fixed. See the B3 notes in `docs/sections/09-ai-support.md`.
   - **Stopped at:** B3 closed, not committed; the owner commits it. 1,068 API unit tests, 851 integration, race and contract tests and 38 script tests pass.

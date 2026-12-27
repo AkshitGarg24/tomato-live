@@ -271,6 +271,7 @@ It uses the Interactions API, which Google recommends for new code.
 | Temperature | Not sent | This model ignores it, and later ones may refuse it |
 | Length of the answer | 1,000 tokens | Thinking counts too. 3 sentences need about 100. To measure with the key |
 | Time limit | One `AbortSignal` for all rounds, with what is left of the 8 s | A time limit for each request would add up |
+| `automatic_continuation` | `false` | The SDK could otherwise send more requests on its own |
 | Repetitions by the SDK | 0 | The default is 4, also after a 429 (read in the source of 3.12.0). They would rarely fit into the time, and use up the free limit |
 
 ```text
@@ -463,7 +464,7 @@ Admins only. `since` (ISO time with a time zone, otherwise 400; default 24 hours
 | Method | Contract |
 |---|---|
 | `SupportService.ask(user, { question, orderId })` | The whole flow. Throws only the errors of the endpoint |
-| `AiService.answer(facts, question)` | `{ answer, mode, fallbackReason, sources, toolsCalled }`. Never throws |
+| `AiService.answer(facts, question, signal)` | `{ answer, mode, fallbackReason, sources, toolsCalled }`. Never throws. The signal ends the 8 s, which start before the position is read |
 | `toSupportFacts(rows, checked, role, now)` | The facts as a plain object, with the role of the caller |
 | `checkAnswer(answer, facts)` | The first wrong phrase, or nothing |
 | `templateAnswer(facts, questionType)` | Our own answer |
@@ -795,7 +796,7 @@ Decided with the comparison:
 - [x] **B1** — 9.1, 9.2, 9.3: the reasons. They work without any question, and the answers need them.
 - [x] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
 - [x] **B3** — 9.6, 9.7: a complete endpoint without Gemini. M7 then already gives correct answers on the live server.
-- [ ] **B4** — 9.8, 9.9: Gemini. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
+- [x] **B4** — 9.8, 9.9: Gemini. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
 - [ ] **B5** — 9.10: proof and delivery.
 
 Every batch can be pushed when it is closed. Between B1 and B2, the timeline of a late order shows `DELAYED`, but the stream sends no `delay`. Between B3 and B4, every answer has `mode: "fallback"` and `NO_API_KEY`, also if a key is set.
@@ -894,6 +895,25 @@ Answers of the owner with the batch plan, and changes to the design:
 - Names that could be a sentence stay in the text.
 - Two of our own sentences claimed more than we know, and were changed (READY with a rider, `RIDER_OFFLINE`).
 - Left to B4, because they need Gemini: an answer without a call of `get_order`, the exact text that Gemini gets, a slow Gemini with one free connection, a model that says something else than the facts.
+
+**B4 (2026-12-27)**
+
+- 9.8 done: Gemini writes the answer with two tools that only read, our code checks it, and our own answer replaces it after any failure. Tests: `ai.spec.ts` (real SDK, fake Gemini), "with Gemini" in `support.int-spec.ts`, `config.spec.ts`.
+- 9.9 done, **shortened by the owner because of the deadline**: `npm run evaluate:support` asks each scenario 3 times, but the recorded run asked each one once. Result with `gemini-3.5-flash-lite` on 2026-12-27: **30 of 32 passed (93.8 %)**, median 2.5 s, longest 6.9 s, 68 requests, at most 40 output tokens in one request. No answer named a wrong status.
+- The two that failed: one 503 of Google, and one true answer ("has not been delivered") that the pattern of the scenario forbids. The scenario was not changed.
+- **The final prompt was not measured as a whole.** After that run, the prompt and the tool results changed (see below), and only 6 scenarios were asked again, one of them 3 more times: 6 of 9 passed. The other 3 were failures of Google (503, or no answer within 8 s), not wrong answers.
+- Found by reading the answers, and fixed: "Your order is delivered. It should arrive in 0 minutes." The check allowed it, because 0 was among the minutes in the facts. An order that has ended now has no `promised_in_minutes` for the model.
+- The SDK gets `fetch` from us. It would otherwise look for internals of Node, which do not exist in Jest.
+- In the types of 3.12.0, only `thought` steps have a signature. All steps go back unchanged anyway.
+- Proof that the tests find mistakes, then undone: without the check of the answer, 3 tests fail; with repetitions, 5; with a new time limit in each round, 1.
+- Limits: some sentences are clumsy ("Your rider is picked up"). The check does not know "should arrive" for an order that has ended. Google was often overloaded on this day.
+- The free tier allows 15 requests per minute and 500 per day for the whole project (from the owner). A question needs 2 to 3, so about 5 per minute and 165 to 250 per day get an answer of the model.
+- Not tried by hand with `npm run dev`.
+
+Answers of the owner with the batch plan:
+
+- One Google project for the laptop and the live server, so no evaluation on the day of judging or the day before.
+- The key goes onto Railway in B5. The check that Railway reaches Google moves there too.
 
 **Change of the provider (2026-12-27, after B2)**
 

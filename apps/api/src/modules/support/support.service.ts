@@ -8,6 +8,7 @@ import { type FoundOrder, orderNotFound, OrdersService } from '../orders/orders.
 import { toEtaDto } from '../orders/to-order-dto';
 import { AiService, type SupportAnswer } from './ai.service';
 import { DelayService } from './delay.service';
+import { ANSWER_LIMIT } from './gemini-client';
 import { questionTypeOf } from './prompt';
 import { toSupportFacts } from './support-facts';
 import { SupportMetrics } from './support-metrics';
@@ -36,6 +37,7 @@ export class SupportService {
     private readonly delays: DelayService,
     private readonly ai: AiService,
     private readonly metrics: SupportMetrics,
+    @Inject(ANSWER_LIMIT) private readonly answerLimitMs: number,
   ) {}
 
   /** No database connection is in use while the answer is written. */
@@ -95,10 +97,12 @@ export class SupportService {
   }
 
   private async answerAbout(user: AuthUser, { rows, now }: FoundOrder, question: string) {
+    // Also for the position of the rider.
+    const signal = AbortSignal.timeout(this.answerLimitMs);
     const checked = await this.delays.classify(rows, now);
     const facts = toSupportFacts(rows, checked, user.role, now);
     return {
-      answer: this.ai.answer(facts, question),
+      answer: await this.ai.answer(facts, question, signal),
       about: {
         order_id: rows.order.id,
         status: facts.status,
