@@ -13,6 +13,8 @@ import { AuditResponse } from './audit.dto';
 import { AuditService } from './audit.service';
 import { DelaysQuery, DelaysResponse, SINCE_ISSUE } from './delays.dto';
 import { DelaysService } from './delays.service';
+import { RidersQuery, RidersResponse, StatsResponse } from './ops.dto';
+import { OpsService } from './ops.service';
 
 @ApiTags('Admin')
 @ApiNeedsToken()
@@ -23,6 +25,7 @@ export class AdminController {
     private readonly admin: AdminService,
     private readonly delays: DelaysService,
     private readonly audits: AuditService,
+    private readonly ops: OpsService,
   ) {}
 
   @Post('users')
@@ -47,6 +50,24 @@ export class AdminController {
   @ApiInvalidInput('since', SINCE_ISSUE)
   listDelays(@Query() query: DelaysQuery): Promise<DelaysResponse> {
     return this.delays.list(query);
+  }
+
+  @Get('stats')
+  @ApiOperation({ summary: 'The most important numbers of the last 24 hours' })
+  @ApiOkResponse({ type: StatsResponse })
+  stats(): Promise<StatsResponse> {
+    return this.ops.stats();
+  }
+
+  @Get('riders')
+  @ApiOperation({
+    summary: 'Riders who are online or carry an order, with their position',
+    description: 'At most 1,000.',
+  })
+  @ApiOkResponse({ type: RidersResponse })
+  @ApiInvalidInput('online', 'must be one of the following values: true, false')
+  riders(@Query() { online }: RidersQuery): Promise<RidersResponse> {
+    return this.ops.riders(online === 'true');
   }
 
   @Get('audit')

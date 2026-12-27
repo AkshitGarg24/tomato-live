@@ -8,6 +8,11 @@
 !apps/api/nest-cli.json
 !apps/api/tsconfig*.json
 !apps/api/src
+!apps/web/package.json
+!apps/web/index.html
+!apps/web/vite.config.ts
+!apps/web/tsconfig.json
+!apps/web/src
 
 # Also inside the folders above.
 **/.env*

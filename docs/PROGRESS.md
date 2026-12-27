@@ -24,7 +24,7 @@
 | 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | ✅ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | 🟨 |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | 🟨 |
-| 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | ⬜ |
+| 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | 🟨 |
 | 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
 
 Status legend: ⬜ not started · 🟨 in progress · ✅ done (tests green + deployed)
@@ -49,6 +49,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 12**: §11.13, §20 (only the ops dashboard is built; no `GET /api/admin/orders`), §17.4 (high limits are counted in memory). No decision of §26 changed.
 - **2026-12-27 — Section 11, batch B1**: §17.4 (no limit without Redis, address from `X-Real-IP`, `/health` not limited), §23. No decision of §26 changed.
 - **2026-12-27 — Section 10, batch B1**, approved by the owner (M1 to M9): §1.4 (where each number is measured; dispatch targets only for orders that never waited), §6, §7, §11.13 (lists of orders and riders move to Section 12), §19.1 (two stricter checks), §19.2, §22, §25.3 (no audit in the smoke check). No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B3**, approved by the owner: §16.5 (a verb ends the effect of "not" or "will", names that could be a sentence stay in the text, hours are rejected). No decision of §26 changed.
@@ -172,6 +173,8 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 12, one screen: the ops dashboard at `/`, with `GET /api/admin/stats` and `GET /api/admin/riders`. Rate limits work live; high limits are now counted in memory, because the live scenario showed slower locations. Details: `docs/sections/12-frontend.md`, `docs/sections/11-bonus.md`.
+  - **Next:** live check of the dashboard, live scenario again, then Section 13 (final check of the documents).
 - 2026-12-27: Section 11 batch B1 (rate limiting) built without a separate design, because the owner has no time left. Live runs of Section 10 done: the judges' scenario met every target. Details: `docs/sections/11-bonus.md`, `docs/load-test-report.md`.
   - **Next:** live check of the limits, the audit call of the owner, then the next part.
   - **Open questions:** Hobby plan (Q2 of Section 10).

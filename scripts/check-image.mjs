@@ -114,6 +114,17 @@ function assertStopsCleanly(id) {
   assert.equal(exitCode, '0', `Exit code after SIGTERM. Output:\n${docker('logs', id).output}`);
 }
 
+/** The page and everything that it loads. */
+async function checkDashboard(url) {
+  const page = await fetch(`${url}/ops`);
+  assert.equal(page.status, 200, '/ops is not served');
+  const files = [...(await page.text()).matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)];
+  assert.ok(files.length >= 2, 'The page loads no script or no style');
+  for (const [, path] of files) {
+    assert.equal((await fetch(url + path)).status, 200, `${path} is not served`);
+  }
+}
+
 const checks = {
   'does not run as root': () => {
     const { status, output } = runOnce('id', '-u');
@@ -166,7 +177,7 @@ const checks = {
     assert.deepEqual(migrate(), []);
   },
 
-  'api answers /health/ready and stops cleanly': async () => {
+  'api answers /health/ready, serves the dashboard and stops cleanly': async () => {
     const id = await startRole('api');
     const address = dockerOk('port', id, '3000/tcp').split('\n')[0];
     await waitUntil('/health/ready to return 200', id, async () => {
@@ -175,6 +186,7 @@ const checks = {
       }).catch(() => null);
       return response?.status === 200;
     });
+    await checkDashboard(`http://${address}`);
     assertStopsCleanly(id);
   },
 

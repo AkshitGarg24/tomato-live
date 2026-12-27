@@ -457,7 +457,7 @@ tomato-live/
 │   │   │   ├── evaluation/          # AI support with the real Gemini, started by hand (§16.6)
 │   │   │   └── support/             # helpers shared by the tests
 │   │   └── drizzle.config.ts        # settings for generating migrations
-│   └── web/                         # React frontend
+│   └── web/                         # React frontend, served by the API (`src/web.ts`)
 ├── scripts/
 │   ├── check-registry.mjs           # every package comes from the public npm registry
 │   ├── check-migrations.mjs         # the TypeScript schema and the migrations match
@@ -1126,11 +1126,11 @@ Details in §16. **Body:** `{ "question": "where is my order?", "order_id": "opt
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/admin/orders?status=&late=true` | All orders with filters. Section 12 |
-| `GET /api/admin/riders?online=true` | Riders with load, position, last seen. Section 12 |
+| `GET /api/admin/orders?status=&late=true` | Not built: `GET /api/orders` shows an admin all orders |
+| `GET /api/admin/riders?online=true` | Riders who are online or carry an order, with load, position and last seen; `online=true` only those online |
 | `GET /api/admin/delays?since=` | Orders with a stored delay reason, created since then (a time with a time zone; default: the last 24 hours), newest first, also ended ones. `{ counts, data: [{ order_id, status, restaurant_id, rider_id, reason_code, minutes_past_promise, promised_delivery_at, created_at }], next_cursor }`; `counts` per reason covers all pages, `minutes_past_promise` is rounded up. Built in Section 9 |
 | `GET /api/admin/audit` | Invariant audit (§19.1) |
-| `GET /api/admin/stats` | KPIs: orders by status, time-to-assign p50/p95, expired offers, online riders |
+| `GET /api/admin/stats` | Last 24 hours: orders by status, waiting orders, time-to-assign p50/p95, expired offers; online riders now |
 
 ### 11.14 Platform [ours]
 
@@ -1615,7 +1615,7 @@ The job remembers in Redis where a rider with an order has stopped, so pings do 
 
 `@nestjs/throttler` with Redis storage, **on in the judged deployment**. Responses carry `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`; a `429` carries `Retry-After` and the standard error body. 🟡 D28
 
-Every endpoint counts for itself, for one minute from the first request. While Redis is not reachable, or does not answer within 0.25 s, nothing is limited: a limit must not stop orders. The address of a client is `X-Real-IP`, which Railway sets itself, and only in production.
+Every endpoint counts for itself, for one minute from the first request. The limits of 1,500 are counted in the memory of each API process, because one more round trip to Redis made locations slower in the load test; with several API processes, each allows the full limit. All others are counted in Redis. While Redis is not reachable, or does not answer within 0.25 s, nothing is limited: a limit must not stop orders. The address of a client is `X-Real-IP`, which Railway sets itself, and only in production.
 
 Limits are keyed by **user id from the token**, not IP address (the harness sends everything from one address). The routes the harness drives get limits far above the judges' load, so the scenario can never be throttled; the visibly limited routes are ones a harness has no reason to hammer.
 
@@ -1720,7 +1720,9 @@ One-command `docker compose up`, seed script with demo data (built in Section 12
 
 React + Vite + TypeScript + Tailwind + MapLibre (OpenStreetMap tiles, no API key). Built as static files and **served by the same NestJS deployable** at `/`. 🟡 D29
 
-Built in this order, after the backend and bonus sections are complete:
+**Built so far (2026-12-27):** screen 1, with an admin login, without surge zones. It reads the orders from `GET /api/orders`, so `GET /api/admin/orders` was not built. The page is also at `/`. The other screens and the demo accounts are not built.
+
+Planned in this order:
 
 | # | Screen | Who | Content |
 |---|---|---|---|

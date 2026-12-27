@@ -15,6 +15,7 @@ import { closeConnectionsOnShutdown } from './common/shutdown/shutdown';
 import { REPLAYED_HEADER } from './modules/orders/idempotency';
 import { WEBHOOK_PATH } from './modules/payments/webhook.controller';
 import { setupSwagger } from './swagger';
+import { HELMET_OPTIONS, serveWeb } from './web';
 
 const RATE_LIMIT_HEADERS = [
   'RateLimit-Limit',
@@ -37,7 +38,8 @@ export function configureApp(app: NestExpressApplication, logger: Logger): void 
   app.use(httpLogger(logger));
   app.use(app.get(HttpMetrics).measure);
   app.use(closeConnectionsOnShutdown(app.getHttpServer()));
-  app.use(helmet());
+  app.use(helmet(HELMET_OPTIONS));
+  serveWeb(app);
   app.enableCors({
     origin: config.CORS_ORIGINS,
     exposedHeaders: [REQUEST_ID_HEADER, REPLAYED_HEADER, ...RATE_LIMIT_HEADERS],

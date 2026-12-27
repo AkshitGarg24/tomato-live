@@ -207,6 +207,12 @@ Rules in our code, not the model, decide why an order is late. The worker checks
 - **Own account:** `POST /api/auth/register` creates a customer and returns a token.
 - **Admin:** set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env`, stop `npm run dev` and run `npm run db:migrate`. Then log in with `POST /api/auth/login`. An admin creates users of any role with `POST /api/admin/users`.
 
+## Dashboard
+
+Open the start page of the server, <http://localhost:3000> or the live URL, and log in as an admin ([how to create one](#other-ways-to-get-a-token)). It shows the riders and open orders on a live map, the numbers of the last 24 hours, the reasons for late orders, the result of the audit, and the timeline of an order. To see riders move, run the load test with `--near 28.6139,77.2090` at the same time.
+
+Locally, build the page once with `npm run build`, or run `npm run dev:web` next to `npm run dev`.
+
 ## Load test
 
 `npm run eval-scenario` plays the scenario of the judges against the live server: 100 riders and 300 orders in 2 minutes, with duplicate, forged and late requests. Result of 2026-12-27:
@@ -227,6 +233,7 @@ A harder run, in which nobody delivers and the riders fill up, was also correct,
 | Command                                                        | Does                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run dev`                                                  | Starts the app for development                                                                                                                                                                                                                                                                                          |
+| `npm run dev:web`                                              | Starts the dashboard for development. Needs `npm run dev` for the API                                                                                                                                                                                                                                                   |
 | `npm run lint`, `npm run format`, `npm run typecheck`          | Checks or formats the code                                                                                                                                                                                                                                                                                              |
 | `npm test`                                                     | Unit tests, without Docker                                                                                                                                                                                                                                                                                              |
 | `npm run test:integration`                                     | Tests with real Postgres and Redis containers. Not while `npm run dev` is running: both write to the same build folder                                                                                                                                                                                                  |
