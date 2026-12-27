@@ -21,18 +21,21 @@ Built with NestJS 11, TypeScript, PostgreSQL 16, Redis 7, BullMQ, Gemini, React 
 
 For the live server. All four have the password `tomato-demo-2026`.
 
-| Role       | Email                         | Can                                               |
-| ---------- | ----------------------------- | ------------------------------------------------- |
-| Admin      | `demo-admin@example.com`      | Open the dashboard, see all orders, run the audit |
-| Customer   | `demo-customer@example.com`   | Order, pay, track, ask the AI support             |
-| Restaurant | `demo-restaurant@example.com` | See its orders, mark them as READY                |
-| Rider      | `demo-rider@example.com`      | Send locations, accept and deliver orders         |
+| Role       | Email                         | Where to log in                                                             | Can                                       |
+| ---------- | ----------------------------- | --------------------------------------------------------------------------- | ----------------------------------------- |
+| **Admin**  | `demo-admin@example.com`      | **[Dashboard](https://api-production-30caa016.up.railway.app)**, or the API | See riders, orders and the audit          |
+| Customer   | `demo-customer@example.com`   | API only                                                                    | Order, pay, track, ask the AI support     |
+| Restaurant | `demo-restaurant@example.com` | API only                                                                    | See its orders, mark them as READY        |
+| Rider      | `demo-rider@example.com`      | API only                                                                    | Send locations, accept and deliver orders |
 
-- **Dashboard:** open the [live link](https://api-production-30caa016.up.railway.app) and log in as the admin. The other roles use the API: `POST /api/auth/login` returns a token, and **Authorize** in `/docs` takes it.
-- **Automated tests** need no login: `POST /api/eval/actors` returns ready-made tokens.
-- **The map is empty while no rider is online.** To fill it for a few minutes, clone this repository, run `npm install`, and start:
+**The dashboard is only for the admin.** The other three roles have no screen, so the dashboard refuses them. To use them, open [`/docs`](https://api-production-30caa016.up.railway.app/docs), send `POST /api/auth/login`, copy the `token` from the answer, click **Authorize** and paste it. Automated tests need no login: `POST /api/eval/actors` returns ready-made tokens.
+
+**See riders move.** Orders end after a few minutes, so usually the dashboard shows only delivered ones and an empty map. This starts 100 riders and 300 new orders in New Delhi, for about 3 to 5 minutes. Then reload the dashboard:
 
 ```bash
+git clone https://github.com/AkshitGarg24/tomato-live.git
+cd tomato-live
+npm install
 npm run eval-scenario -- https://api-production-30caa016.up.railway.app --skip-audit --near 28.6139,77.2090
 ```
 
