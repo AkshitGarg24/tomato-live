@@ -606,16 +606,10 @@ describe('with a running worker', () => {
       );
       expect([...(await loadsOf(riderIds, own.database)).values()]).toEqual(riderIds.map(() => 2));
 
-      const all = await own.database
-        .select()
-        .from(offers)
-        .where(inArray(offers.riderId, riderIds))
-        .orderBy(asc(offers.createdAt));
+      const all = await own.database.select().from(offers).where(inArray(offers.riderId, riderIds));
+      // Their times are not compared: an offer reads the clock before it waits for the accept of the
+      // one before. A unique index prevents two open offers for one rider.
       expect(all.map(({ status }) => status)).toEqual(all.map(() => 'ACCEPTED'));
-      for (const riderId of riderIds) {
-        const [first, second] = all.filter((offer) => offer.riderId === riderId);
-        expect(second!.createdAt >= first!.respondedAt!).toBe(true);
-      }
       expect(await failedJobs()).toBe(0);
       await endRound();
     }

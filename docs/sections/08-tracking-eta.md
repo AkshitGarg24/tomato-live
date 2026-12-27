@@ -292,7 +292,7 @@ No query to Postgres and none to Redis. Step 2 makes sure that `assignment` alwa
 
 ### ETA
 
-One function for the Order JSON and the stream: `etaOf(facts, position, now)`. `facts` are the status, the times of the order, `avg_prep_minutes`, pickup and drop-off. It returns `null` for DELIVERED and CANCELLED.
+One function for the Order JSON and the stream: `etaOf(facts, position, now)`. `facts` are the status, whether there is a rider, the times of the order, `avg_prep_minutes`, pickup and drop-off. It returns `null` for DELIVERED and CANCELLED.
 
 | Stage | When | Remaining seconds |
 |---|---|---|
@@ -329,7 +329,7 @@ shown arrival = last shown arrival + 0.3 × (new arrival − last shown arrival)
 
 | Case | Position |
 |---|---|
-| `GET /api/orders/:id`, both lists, status change, accept | All riders of the answer with one Redis command, after the transaction. Riders of orders that have ended are not read. At most 1 s; if it fails, the ETA is calculated without a position |
+| `GET /api/orders/:id`, both lists, status change, accept | All riders of the answer in one round trip to Redis (one `HGETALL` for each rider), after the transaction. Riders of orders that have ended are not read. At most 1 s; if it fails, the ETA is calculated without a position |
 | `POST /api/orders` | None, because a new order has no rider |
 
 `is_late` compares the ETA with `promised_delivery_at`, as today. It now works for all stages.
@@ -364,6 +364,7 @@ They start before the job of the same change, because the job soon causes the ne
 | `sse_connections` | Gauge, open streams of this process. For the whole system, a dashboard adds up all API processes |
 | `http_request_duration_seconds` | Without responses of the type `text/event-stream` |
 | Log `order.publish_failed` | Level `warn`: a status change could not be published. Open streams find it with their next check |
+| Log `order.position_failed` | Level `warn`, with the number of riders: an Order JSON was built without the position of the rider, because Redis failed or needed more than 1 s |
 | Log `tracking.read_failed` | Level `warn`: a stream could not read from Postgres or Redis. It stays open, and the next signal tries again |
 
 ## Part 4 — Edge cases and failure modes
@@ -553,7 +554,7 @@ Integration, race and contract tests use a real Postgres 16 and Redis 7 (Testcon
 
 | File | Cases |
 |---|---|
-| `read-orders.int-spec.ts` | `eta` and `is_late` with a rider, in one order and in both lists. A list with 20 riders uses one Redis command. Redis stopped, and Redis that does not answer → 200 in less than 2 s, ETA without a position |
+| `read-orders.int-spec.ts` | `eta` and `is_late` with a rider, in one order and in both lists. A list with 20 riders uses one round trip to Redis. Redis stopped, and Redis that does not answer → 200 in less than 2 s, ETA without a position |
 | `order-status.int-spec.ts` | Both messages for every change, only after the commit; none for a repeated request and after an error. Redis that does not answer → 200, in less than 1.5 s, and the order is not locked while the answer is built |
 | `rider-offers.int-spec.ts` | The answer of an accept has the stage `TO_RESTAURANT`. Redis that does not answer → 200 in less than 1.5 s |
 | `payment-webhook.int-spec.ts` | Message after the commit; none for a repeated event, an unknown order or a late payment |
@@ -635,7 +636,7 @@ Decided with the comparison:
 
 ## Batches
 
-- [ ] **B1** — 8.1, 8.2: the ETA. Useful without a stream, and the stream needs it.
+- [x] **B1** — 8.1, 8.2: the ETA. Useful without a stream, and the stream needs it.
 - [ ] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
 - [ ] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
 - [ ] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
@@ -678,3 +679,12 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - C10 (stream that opens during the shutdown): accepted, a flag that is checked twice.
 - C11 (`create-order.service.ts`): accepted, listed in part 2.
 - K8 (two waits of 1 s): accepted, both at the same time.
+
+**Batch B1 (2026-12-27)** — report: `docs/reviews/section-08/B1-code-review.md`. All decided by the owner.
+
+- 8.1 done: `etaOf()` with the three stages, speed, minimum and typical times without a position, and `smooth()`, which the stream uses from B4 on. `firstStageEta()` gives the same values as before, so promises do not change. Test: `eta.spec.ts`.
+- 8.2 done: all Order JSONs have the ETA. `LocationService.latestPositions()` reads all riders in one round trip, after the transaction and for at most 1 s. Without an answer, typical times count and `order.position_failed` is logged. Tests: `to-order-dto.spec.ts`, `read-orders`, `order-status`, `rider-offers` and `nearby-riders.int-spec.ts`.
+- `PICKED_UP` without Redis is tested in `rider-offers.int-spec.ts`, where the proxy and the same tests for READY and DELIVERED already are.
+- Race test D5 (Section 7): the comparison of the times of two offers is removed, because it could fail without a mistake in the code. Shown with the code before this batch and a gap of 20 ms between clock and `INSERT`: 37 differences in one run, and all other checks passed.
+- Finding 1 (no test that the speed of a ping reaches the Order JSON): accepted, a ping with 10 m/s in `read-orders.int-spec.ts`.
+- Finding 2 (the change of D5 is not recorded): accepted, in `PROGRESS.md` and here.

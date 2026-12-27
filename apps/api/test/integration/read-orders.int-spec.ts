@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
+import type { Redis } from 'ioredis';
 import request from 'supertest';
 import type { AuthUser } from '../../src/common/auth/auth-user';
 import { ErrorResponse } from '../../src/common/errors/error-response.dto';
+import { createLogger } from '../../src/common/logger/logger';
 import { Database } from '../../src/database/connect-database';
 import { offers } from '../../src/database/schema/offers';
 import { orderEvents, orderItems } from '../../src/database/schema/orders';
 import { TokenService } from '../../src/modules/auth/token.service';
+import { LocationService } from '../../src/modules/location/location.service';
 import { OrderDto, OrdersResponse } from '../../src/modules/orders/orders.dto';
+import { connectRedis } from '../../src/redis/connect-redis';
 import { admin, customer, rider, staffOf } from '../support/callers';
-import { fakeStores } from '../support/fake-stores';
 import { createTestApp, TestApp } from '../support/test-app';
+import { RedisProxy, timeWhileDisconnected, timeWhileSilent } from './setup/redis-proxy';
+import { testRedisUrl } from './setup/test-redis';
 import {
   connectTestDatabase,
   createOrder,
@@ -23,13 +28,22 @@ import {
 
 let testApp: TestApp;
 let database: Database;
+/** Between the app and Redis. */
+let proxy: RedisProxy;
+let redis: Redis;
 
 beforeAll(async () => {
   database = await connectTestDatabase();
-  testApp = await createTestApp([], {}, { ...fakeStores(), database });
+  proxy = new RedisProxy(new URL(testRedisUrl()));
+  redis = await connectRedis(await proxy.listen(), createLogger({ write: () => undefined }));
+  testApp = await createTestApp([], {}, { database, redis });
 });
-// Also closes the database.
-afterAll(() => testApp.app.close());
+afterEach(() => jest.restoreAllMocks());
+afterAll(async () => {
+  // Also closes the database and Redis.
+  await testApp.app.close();
+  proxy.close();
+});
 
 const get = (user: AuthUser, path: string, query: object = {}) =>
   request(testApp.app.getHttpServer())
@@ -107,7 +121,7 @@ describe('GET /api/orders/:id', () => {
     await expectNotFound(rider(riderId), open.id);
   });
 
-  it('shows an assigned order with its rider and without an ETA', async () => {
+  it('shows an assigned order with its rider and an ETA', async () => {
     const { id: riderId } = await createRider(database);
     const { id } = await createOrder(database, { status: 'READY', riderId });
     const response = await getOrder(rider(riderId), id).expect(200);
@@ -116,7 +130,7 @@ describe('GET /api/orders/:id', () => {
     expect(response.body).toMatchObject({
       rider_id: riderId,
       rider: { id: riderId, name: 'Test user', vehicle: 'bike' },
-      eta: null,
+      eta: { stage: 'TO_RESTAURANT' },
       is_late: true,
     });
   });
@@ -294,5 +308,109 @@ describe('GET /api/restaurants/:id/orders', () => {
 
     await get(customer(randomUUID()), pathOf(id)).expect(403);
     await get(rider(randomUUID()), pathOf(id)).expect(403);
+  });
+});
+
+describe('the ETA of orders with a rider', () => {
+  const locationOf = () => testApp.app.get(LocationService, { strict: false });
+  const readOne = async (id: string) => (await getOrder(admin, id).expect(200)).body as OrderDto;
+  const failures = () =>
+    testApp.logLines.filter((line) => line.includes('"order.position_failed"'));
+
+  /** The restaurant is about 1.55 km from the customer: 363.4 s, and 120 s for each handover. */
+  async function createCarriedOrder(changes: Parameters<typeof createOrder>[1] = {}) {
+    const { id: riderId } = await createRider(database);
+    // Assigned long ago, so that no time is left for the ride without a position.
+    const assignedAt = new Date('2026-12-21T08:00:00Z');
+    const order = await createOrder(database, { status: 'READY', riderId, assignedAt, ...changes });
+    return { ...order, riderId };
+  }
+
+  it('comes from the position, before and after the pickup', async () => {
+    const before = await createCarriedOrder();
+    const after = await createCarriedOrder({ status: 'PICKED_UP' });
+    expect((await readOne(before.id)).eta).toMatchObject({ eta_seconds: 484 });
+
+    // Standing 0.01 degrees (about 1.11 km, 261 s) north of the restaurant, and at the door.
+    await locationOf().recordPing(before.riderId, { lat: 12.98, lng: 77.59, speed: 0 });
+    await locationOf().recordPing(after.riderId, { lat: 12.98, lng: 77.6 });
+
+    expect((await readOne(before.id)).eta).toMatchObject({
+      eta_seconds: 744,
+      stage: 'TO_RESTAURANT',
+    });
+    expect((await readOne(after.id)).eta).toMatchObject({ eta_seconds: 120, stage: 'TO_CUSTOMER' });
+
+    // 36 km/h counts as 30, so both rides (about 2.67 km) take 156 s per km.
+    await locationOf().recordPing(before.riderId, { lat: 12.98, lng: 77.59, speed: 10 });
+    expect((await readOne(before.id)).eta).toMatchObject({ eta_seconds: 536 });
+  });
+
+  it('decides whether the order is late', async () => {
+    const promisedDeliveryAt = new Date(Date.now() + 10 * 60_000);
+    const { id, riderId } = await createCarriedOrder({ promisedDeliveryAt });
+    expect(await readOne(id)).toMatchObject({ is_late: false });
+
+    await locationOf().recordPing(riderId, { lat: 12.98, lng: 77.59 });
+    expect(await readOne(id)).toMatchObject({ is_late: true });
+  });
+
+  it('comes from the own rider of each order in a list, with one round trip', async () => {
+    const { id: restaurantId } = await createRestaurant(database);
+    const created: { id: string; riderId: string }[] = [];
+    for (let index = 0; index < 20; index++) {
+      created.push(await createCarriedOrder({ restaurantId, status: 'PICKED_UP' }));
+    }
+    // Each one is further away from the customer.
+    for (const [index, { riderId }] of created.entries()) {
+      await locationOf().recordPing(riderId, { lat: 12.98 + index / 100, lng: 77.6 });
+    }
+    const pipeline = jest.spyOn(redis, 'pipeline');
+    const responses = [
+      await get(admin, `/api/restaurants/${restaurantId}/orders`).expect(200),
+      await get(staffOf(restaurantId), '/api/orders').expect(200),
+    ];
+
+    expect(pipeline).toHaveBeenCalledTimes(2);
+    for (const { body } of responses) {
+      const { data } = body as OrdersResponse;
+      expect(data.map(({ id }) => id)).toEqual(created.map(({ id }) => id).reverse());
+      data.reverse().forEach(({ eta }, index) => {
+        // 0.01 degrees are about 260 s.
+        expect(Math.abs(eta!.eta_seconds - 120 - index * 260.2)).toBeLessThan(3);
+      });
+    }
+  });
+
+  it('reads no position for an order that has ended', async () => {
+    const { id } = await createCarriedOrder({ status: 'DELIVERED', deliveredAt: new Date() });
+    const latestPositions = jest.spyOn(locationOf(), 'latestPositions');
+
+    expect((await readOne(id)).eta).toBeNull();
+    expect(latestPositions).toHaveBeenCalledWith([]);
+  });
+
+  it.each([
+    ['is not connected', (work: () => Promise<unknown>) => timeWhileDisconnected(redis, work), 900],
+    [
+      'does not answer',
+      (work: () => Promise<unknown>) => timeWhileSilent(proxy, redis, work),
+      2_000,
+    ],
+  ])('uses typical times when Redis %s', async (_name, whileFailing, limitMs) => {
+    const { id, riderId, restaurantId } = await createCarriedOrder();
+    await locationOf().recordPing(riderId, { lat: 12.98, lng: 77.59 });
+    testApp.logLines.length = 0;
+
+    let order: OrderDto | undefined;
+    expect(await whileFailing(async () => (order = await readOne(id)))).toBeLessThan(limitMs);
+    expect(order!.eta).toMatchObject({ eta_seconds: 484, stage: 'TO_RESTAURANT' });
+    expect(failures()).toHaveLength(1);
+
+    const path = `/api/restaurants/${restaurantId}/orders`;
+    expect(await whileFailing(() => get(admin, path).expect(200))).toBeLessThan(limitMs);
+    expect(failures()).toHaveLength(2);
+    // The next request works again.
+    expect((await readOne(id)).eta).toMatchObject({ eta_seconds: 744 });
   });
 });

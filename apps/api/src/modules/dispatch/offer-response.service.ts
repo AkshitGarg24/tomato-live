@@ -10,8 +10,9 @@ import { afterCommit } from '../../queue/after-commit';
 import { JobsService } from '../../queue/jobs.service';
 import { LocationService } from '../location/location.service';
 import { type DispatchEvent, OrderDispatchService } from '../orders/order-dispatch.service';
-import type { OrderDto } from '../orders/orders.dto';
+import type { OrderRiderDto } from '../orders/orders.dto';
 import { type LockedOrder, OrdersService } from '../orders/orders.service';
+import { riderOf } from '../orders/to-order-dto';
 import { RidersService } from '../riders/riders.service';
 import { DispatchMessages } from './dispatch-messages';
 import { type Offer, OffersService } from './offers.service';
@@ -51,18 +52,22 @@ export class OfferResponseService {
    */
   async accept(riderId: string, offerId: string): Promise<Accepted> {
     const orderId = await this.orderOf(riderId, offerId);
-    const { assignment, order, readyAt } = await inTransaction(this.database, async (tx) => {
+    const { assignment, rows, now } = await inTransaction(this.database, async (tx) => {
       const { locked, offer } = await this.lock(tx, orderId, riderId, offerId);
       const assignment = needsAccept(offer, locked)
         ? await this.assign(tx, locked, offer)
         : undefined;
-      const order = await this.orders.read(tx, orderId, locked.now);
-      return { assignment, order, readyAt: locked.order.readyAt };
+      return { assignment, rows: await this.orders.read(tx, orderId), now: locked.now };
     });
 
+    // At the same time, so that a slow Redis delays the answer only once. Neither of them throws.
+    const [, order] = await Promise.all([
+      assignment && this.announceAssignment(assignment, offerId, riderOf(rows)!),
+      this.orders.toAnswer(rows, now),
+    ]);
     const response = { offer_id: offerId, order_id: orderId, status: 'ACCEPTED' as const, order };
     if (!assignment) return { response };
-    await this.announceAssignment(assignment, offerId, riderId, order);
+    const { readyAt } = rows.order;
     // The accept is saved, so a missing time must not make it fail.
     return { response, secondsToAssign: readyAt && secondsBetween(readyAt, assignment.event.at) };
   }
@@ -160,14 +165,14 @@ export class OfferResponseService {
   private async announceAssignment(
     { event, hasRoom }: Assignment,
     offerId: string,
-    riderId: string,
-    { id: orderId, rider }: OrderDto,
+    rider: OrderRiderDto,
   ): Promise<void> {
-    const steps = [this.location.addCarried(riderId, orderId), this.messages.send(event, rider!)];
-    if (hasRoom) steps.push(this.jobs.matchRider(riderId));
+    const { orderId } = event;
+    const steps = [this.location.addCarried(rider.id, orderId), this.messages.send(event, rider)];
+    if (hasRoom) steps.push(this.jobs.matchRider(rider.id));
     await afterCommit(steps);
     this.logger.log(
-      { order_id: orderId, offer_id: offerId, rider_id: riderId, attempt: event.attempt },
+      { order_id: orderId, offer_id: offerId, rider_id: rider.id, attempt: event.attempt },
       'rider.assigned',
     );
   }

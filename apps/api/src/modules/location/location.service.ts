@@ -20,6 +20,13 @@ export interface Ping extends Position {
   speed?: number;
 }
 
+/** The last known position of a rider, also of one who is offline. Unknown values are null. */
+export interface LatestPosition extends Position {
+  heading: number | null;
+  speed: number | null;
+  at: Date;
+}
+
 export interface StoredPing {
   at: Date;
   /** Whether this ping brought the rider back online. */
@@ -205,6 +212,24 @@ export class LocationService {
   }
 
   /**
+   * The latest positions of these riders, whether they are online or not. Riders without one are
+   * missing. One round trip. Throws when Redis fails, so that an outage never looks like "no position".
+   */
+  async latestPositions(riderIds: string[]): Promise<Map<string, LatestPosition>> {
+    const ids = [...new Set(riderIds)];
+    if (ids.length === 0) return new Map();
+    const pipeline = this.redis.pipeline();
+    for (const id of ids) pipeline.hgetall(latestPosition(id));
+    const stored = (await runCommands(pipeline)) as Record<string, string>[];
+    return new Map(
+      ids.flatMap((id, index) => {
+        const position = toLatestPosition(stored[index]!);
+        return position ? [[id, position] as const] : [];
+      }),
+    );
+  }
+
+  /**
    * Looks at the `count` riders who are nearest to the place, and returns those who are online.
    * Throws when Redis fails, so that an outage never looks like "no riders".
    */
@@ -295,6 +320,19 @@ export class LocationService {
       this.logger.warn({ err: error, ...logFields }, 'location.publish_failed'),
     );
   }
+}
+
+/** Redis returns an empty object for a missing key. */
+function toLatestPosition(fields: Record<string, string>): LatestPosition | undefined {
+  const { lat, lng, heading, speed, ts } = fields;
+  if (lat === undefined || lng === undefined) return undefined;
+  return {
+    lat: Number(lat),
+    lng: Number(lng),
+    heading: heading === undefined ? null : Number(heading),
+    speed: speed === undefined ? null : Number(speed),
+    at: new Date(Number(ts)),
+  };
 }
 
 /** True when Redis gave no answer, or is still reading its data after a restart. */

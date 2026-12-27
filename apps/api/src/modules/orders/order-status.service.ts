@@ -53,16 +53,20 @@ export class OrderStatusService {
       throw new AppException('FORBIDDEN', 'Your role is not allowed to request this status.');
     }
 
-    const { change, order } = await inTransaction(this.database, async (tx) => {
+    const { change, rows, now } = await inTransaction(this.database, async (tx) => {
       const locked = await this.orders.lockVisible(tx, user, id);
       const change = needsChange(locked.order, to, user.role)
         ? await this.apply(tx, locked, { to, actor: user, reason })
         : undefined;
-      return { change, order: await this.orders.read(tx, id, locked.now) };
+      return { change, rows: await this.orders.read(tx, id), now: locked.now };
     });
 
-    if (change) await this.afterStatusChange.run(change);
-    return order;
+    // At the same time, so that a slow Redis delays the answer only once. Neither of them throws.
+    const [answer] = await Promise.all([
+      this.orders.toAnswer(rows, now),
+      change && this.afterStatusChange.run(change),
+    ]);
+    return answer;
   }
 
   /**

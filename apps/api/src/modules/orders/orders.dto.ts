@@ -4,6 +4,7 @@ import { IsIn, IsOptional } from 'class-validator';
 import { Page, PageQuery } from '../../common/pagination/page';
 import { IsText } from '../../common/validation/is-text.decorator';
 import { dispatchStatus, orderStatus, paymentStatus } from '../../database/schema/orders';
+import { ETA_STAGES } from '../tracking/eta';
 
 export type OrderStatus = (typeof orderStatus.enumValues)[number];
 
@@ -99,8 +100,12 @@ export class EtaDto {
   @ApiProperty({ type: 'integer', example: 1_140 })
   eta_seconds!: number;
 
-  @ApiProperty({ example: 'BEFORE_ASSIGNMENT' })
-  stage!: string;
+  @ApiProperty({
+    enum: ETA_STAGES,
+    description:
+      'BEFORE_ASSIGNMENT: no rider yet. TO_RESTAURANT: a rider has accepted. TO_CUSTOMER: picked up.',
+  })
+  stage!: (typeof ETA_STAGES)[number];
 }
 
 export class OrderRiderDto {
@@ -175,8 +180,7 @@ export class OrderDto {
   @ApiProperty({
     type: EtaDto,
     nullable: true,
-    description:
-      'When the order will probably arrive. Null once a rider is assigned, and for a cancelled order.',
+    description: 'When the order will probably arrive. Null for a delivered or cancelled order.',
   })
   eta!: EtaDto | null;
 

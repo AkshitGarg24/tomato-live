@@ -562,7 +562,7 @@ All ten of §21. New ones are in `test/races/dispatch.race-spec.ts`. Each runs 5
 | 2 | D2 * | A rider with capacity 2 accepts 5 offers for 5 orders | Two 200, three times `RIDER_AT_CAPACITY`, `active_orders = 2`, exactly two orders have this rider |
 | 3 | D3 | Accept against expiry, `expires_at` from 5 ms before to 5 ms after now | Accepted and assigned, or EXPIRED and `OFFER_EXPIRED`, or still PENDING and `OFFER_EXPIRED`; then the next expiry makes it EXPIRED. Never both. An accepted offer has `responded_at < expires_at` |
 | 4 | D4 | 20 dispatch attempts for one order, 5 free riders | One PENDING offer, one event, `dispatch_attempts = 1` |
-| 5 | D5 | 100 orders READY at once, 10 riders with capacity 2, a real worker, riders accept everything | 20 orders assigned, all others waiting. Nobody over capacity. The offers of a rider never overlap in time. 10 rounds per run, and 50 before the batch is closed |
+| 5 | D5 | 100 orders READY at once, 10 riders with capacity 2, a real worker, riders accept everything | 20 orders assigned, all others waiting. Nobody over capacity. A rider never has two open offers (the times are not compared since Section 8, batch B1: an offer reads the clock before it waits for the accept of the one before). 10 rounds per run, and 50 before the batch is closed |
 | 6 | R1 | Same `Idempotency-Key`, 20 times | Exists since Section 4 |
 | 7 | P1 | Same webhook event, 20 times | Exists since Section 5 |
 | 8 | R3, R4 | READY against CANCELLED, by the customer and by an admin | Exist since Section 4. They now also check that a cancelled order never gets an offer |

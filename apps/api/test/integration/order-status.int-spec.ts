@@ -167,12 +167,15 @@ describe('POST /api/orders/:id/status', () => {
     const { id, riderId } = await createAssignedOrder();
     const user = role === 'admin' ? admin : rider(riderId);
 
-    expect(await change(user, id, 'PICKED_UP')).toMatchObject({ status: 'PICKED_UP' });
+    expect(await change(user, id, 'PICKED_UP')).toMatchObject({
+      status: 'PICKED_UP',
+      eta: { stage: 'TO_CUSTOMER' },
+    });
     const pickedUp = await readRows(id);
     expect(pickedUp.order.pickedUpAt).toEqual(pickedUp.order.updatedAt);
     expect(pickedUp.riders).toEqual([{ activeOrders: 1 }]);
 
-    expect(await change(user, id, 'DELIVERED')).toMatchObject({ status: 'DELIVERED' });
+    expect(await change(user, id, 'DELIVERED')).toMatchObject({ status: 'DELIVERED', eta: null });
     const delivered = await readRows(id);
     expect(delivered.order.deliveredAt).toEqual(delivered.order.updatedAt);
     expect(delivered.order).toMatchObject({
@@ -309,6 +312,26 @@ describe('the work after the commit', () => {
     jest.spyOn(location, 'removeCarried').mockImplementation(record('remove'));
     return work;
   }
+
+  it('reads the position of the rider while the order is not locked', async () => {
+    const { id, riderId } = await createAssignedOrder();
+    const seen: unknown[] = [];
+    jest
+      .spyOn(testApp.app.get(LocationService, { strict: false }), 'latestPositions')
+      .mockImplementation(async (riderIds) => {
+        // On another connection. NOWAIT fails if the order is locked.
+        const [order] = await database
+          .select({ status: orders.status })
+          .from(orders)
+          .where(eq(orders.id, id))
+          .for('update', { noWait: true });
+        seen.push([riderIds, order!.status]);
+        return new Map();
+      });
+    await change(admin, id, 'PICKED_UP');
+
+    expect(seen).toEqual([[[riderId], 'PICKED_UP']]);
+  });
 
   it('dispatches an order once when it is READY', async () => {
     const { id } = await createOrder(database, { status: 'ACCEPTED' });

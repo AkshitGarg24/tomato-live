@@ -20,6 +20,7 @@ import { addOrderEvent } from './order-events';
 import { OrderDto } from './orders.dto';
 import { OrdersService } from './orders.service';
 import { PricedLine, priceOfTotal, priceOrder } from './pricing';
+import { toOrderDto } from './to-order-dto';
 
 // Added to the first ETA, so that a small delay does not make the order late (D24).
 const PROMISE_MARGIN_MS = 5 * 60_000;
@@ -126,7 +127,7 @@ export class CreateOrderService {
       actorId: customer.id,
       createdAt: now,
     });
-    return this.orders.read(tx, orderId, now);
+    return toOrderDto(await this.orders.read(tx, orderId), now);
   }
 
   private async toLines(

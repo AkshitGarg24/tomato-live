@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Logger } from '@nestjs/common';
 import { asc, eq, sql } from 'drizzle-orm';
@@ -19,13 +18,14 @@ import type {
   DeclinedOfferResponse,
   OffersResponse,
 } from '../../src/modules/dispatch/rider-offers.dto';
+import { LocationService } from '../../src/modules/location/location.service';
 import { OrderDispatchService } from '../../src/modules/orders/order-dispatch.service';
 import type { OrderDto, OrderStatus } from '../../src/modules/orders/orders.dto';
 import { RidersService } from '../../src/modules/riders/riders.service';
 import { connectRedis } from '../../src/redis/connect-redis';
 import { admin, customer, rider, staffOf } from '../support/callers';
 import { createTestApp, TestApp } from '../support/test-app';
-import { RedisProxy } from './setup/redis-proxy';
+import { RedisProxy, timeWhileDisconnected, timeWhileSilent } from './setup/redis-proxy';
 import { connectTestRedis, testRedisUrl } from './setup/test-redis';
 import {
   connectTestDatabase,
@@ -98,11 +98,12 @@ async function decline(offerId: string) {
 }
 
 async function changeStatus(user: AuthUser, orderId: string, status: OrderStatus) {
-  await http()
+  const response = await http()
     .post(`/api/orders/${orderId}/status`)
     .set('Authorization', tokenOf(user))
     .send({ status })
     .expect(200);
+  return response.body as OrderDto;
 }
 
 async function offersOf(id = riderId) {
@@ -247,33 +248,8 @@ async function jobsIn(queue: 'dispatch' | 'match-rider') {
   return jobs.map((data) => JSON.parse(data!) as unknown);
 }
 
-/** Runs the work while Redis is not connected. Returns how long it took. */
-async function whileDisconnected(work: () => Promise<unknown>): Promise<number> {
-  appRedis.disconnect();
-  const startedAt = performance.now();
-  try {
-    await work();
-    return performance.now() - startedAt;
-  } finally {
-    await appRedis.connect();
-  }
-}
-
-/** Runs the work while Redis does not answer. Returns how long it took. */
-async function whileSilent(work: () => Promise<unknown>): Promise<number> {
-  const held = proxy.hold();
-  const startedAt = performance.now();
-  try {
-    await work();
-    const duration = performance.now() - startedAt;
-    await held;
-    return duration;
-  } finally {
-    const isBack = once(appRedis, 'ready');
-    proxy.cut();
-    await isBack;
-  }
-}
+const whileDisconnected = (work: () => Promise<unknown>) => timeWhileDisconnected(appRedis, work);
+const whileSilent = (work: () => Promise<unknown>) => timeWhileSilent(proxy, appRedis, work);
 
 async function waitUntil(condition: () => boolean) {
   const deadline = performance.now() + 5_000;
@@ -322,7 +298,11 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
       offer_id: id,
       order_id: orderId,
       status: 'ACCEPTED',
-      order: { ...(read.body as OrderDto), is_late: expect.any(Boolean) as boolean },
+      order: {
+        ...(read.body as OrderDto),
+        // It moves with the clock.
+        eta: expect.objectContaining({ stage: 'TO_RESTAURANT' }) as OrderDto['eta'],
+      },
     });
     expect(answer.order).toMatchObject({
       rider_id: riderId,
@@ -372,6 +352,37 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
     expect(lines).toEqual([
       [{ order_id: orderId, offer_id: id, rider_id: riderId, attempt: 1 }, 'rider.assigned'],
     ]);
+  });
+
+  it('calculates the ETA from the position of the rider', async () => {
+    const { id: unknown } = await offer();
+    // The typical ride of 300 s, 120 s for the food, and about 1.55 km to the customer.
+    expect((await accept(unknown)).order.eta!.eta_seconds).toBe(784);
+
+    const { id: known } = await offer();
+    // At the restaurant.
+    await redis.hset(`rider:${riderId}:loc`, { lat: 12.97, lng: 77.59, ts: Date.now() });
+    expect((await accept(known)).order.eta!.eta_seconds).toBe(484);
+  });
+
+  it('does not keep the order locked while it reads the position', async () => {
+    const { id, orderId } = await offer();
+    const seen: unknown[] = [];
+    jest
+      .spyOn(testApp.app.get(LocationService, { strict: false }), 'latestPositions')
+      .mockImplementation(async () => {
+        // On another connection. NOWAIT fails if the order is locked.
+        const rows = await database
+          .select({ riderId: orders.riderId })
+          .from(orders)
+          .where(eq(orders.id, orderId))
+          .for('update', { noWait: true });
+        seen.push(...rows);
+        return new Map();
+      });
+    await accept(id);
+
+    expect(seen).toEqual([{ riderId }]);
   });
 
   it('sends the next pings of the rider to the order', async () => {
@@ -444,7 +455,7 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
     expect(await accept(id)).toMatchObject({
       offer_id: id,
       status: 'ACCEPTED',
-      order: first.order,
+      order: { ...first.order, eta: { stage: 'TO_RESTAURANT' } },
     });
 
     await changeStatus(rider(riderId), orderId, 'PICKED_UP');
@@ -549,7 +560,7 @@ describe('POST /api/riders/:id/offers/:offerId/accept', () => {
 
     it('succeeds after 1 second if Redis does not answer', async () => {
       const { id, orderId } = await offer();
-      expect(await whileSilent(() => accept(id))).toBeLessThan(2_000);
+      expect(await whileSilent(() => accept(id))).toBeLessThan(1_500);
 
       expect(await saved(orderId)).toMatchObject({ load: 1, order: { riderId } });
       await waitUntil(() => failures().list.length === 1 && failures().messages.length === 1);
@@ -774,6 +785,21 @@ describe('POST /api/riders/:id/offers/:offerId/decline', () => {
 });
 
 describe('POST /api/orders/:id/status without Redis', () => {
+  it.each([
+    ['at once if the connection is lost', whileDisconnected, 900],
+    ['after 1 second if Redis does not answer', whileSilent, 1_500],
+  ])('PICKED_UP succeeds %s, with an ETA', async (_name, whileFailing, limitMs) => {
+    const { id } = await createOrder(database, { status: 'READY', riderId });
+    let order: OrderDto | undefined;
+    const duration = await whileFailing(async () => {
+      order = await changeStatus(admin, id, 'PICKED_UP');
+    });
+
+    expect(duration).toBeLessThan(limitMs);
+    expect(order).toMatchObject({ status: 'PICKED_UP', eta: { stage: 'TO_CUSTOMER' } });
+    expect(logsOf('order.position_failed')).toMatchObject([{ level: 'warn', count: 1 }]);
+  });
+
   const createOrderFor = {
     READY: () => createOrder(database, { status: 'ACCEPTED' }),
     DELIVERED: () => createOrder(database, { status: 'PICKED_UP', riderId }),

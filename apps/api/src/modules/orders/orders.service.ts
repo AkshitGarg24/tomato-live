@@ -1,8 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, SQL, sql } from 'drizzle-orm';
 import type { AuthUser } from '../../common/auth/auth-user';
 import { AppException } from '../../common/errors/app.exception';
 import { toPage } from '../../common/pagination/page';
+import { withTimeout } from '../../common/with-timeout';
 import {
   DATABASE,
   type Database,
@@ -13,9 +14,10 @@ import { restaurants, riders, users } from '../../database/schema/actors';
 import { orderEvents, orderItems, orders } from '../../database/schema/orders';
 import { inTransaction, ONE_SNAPSHOT } from '../../database/transaction';
 import { OffersService } from '../dispatch/offers.service';
+import { type LatestPosition, LocationService } from '../location/location.service';
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { OrderDto, OrdersQuery, OrdersResponse } from './orders.dto';
-import { toOrderDto } from './to-order-dto';
+import { type OrderRows, toOrderDto } from './to-order-dto';
 
 export interface LockedOrder {
   order: typeof orders.$inferSelect;
@@ -23,27 +25,34 @@ export interface LockedOrder {
   now: Date;
 }
 
+// A request waits for the positions, and has an answer without them.
+const POSITIONS_LIMIT_MS = 1_000;
+
 /** Reads orders, and decides who may see them (§4.3). */
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     @Inject(DATABASE) private readonly database: Database,
     private readonly offers: OffersService,
     private readonly restaurants: RestaurantsService,
+    private readonly location: LocationService,
   ) {}
 
   /** A foreign order gets the same 404 as a missing one (D2). */
-  getVisible(user: AuthUser, id: string): Promise<OrderDto> {
-    return inTransaction(
+  async getVisible(user: AuthUser, id: string): Promise<OrderDto> {
+    const { rows, now } = await inTransaction(
       this.database,
       async (tx) => {
         const now = await databaseTime(tx);
-        const [order] = await load(tx, now, await this.visibleOrder(tx, user, id));
-        if (!order) throw notFound();
-        return order;
+        const [rows] = await load(tx, await this.visibleOrder(tx, user, id));
+        if (!rows) throw notFound();
+        return { rows, now };
       },
       ONE_SNAPSHOT,
     );
+    return this.toAnswer(rows, now);
   }
 
   /**
@@ -70,9 +79,19 @@ export class OrdersService {
   }
 
   /** An order that surely exists, for the transaction that has just written it. */
-  async read(tx: DatabaseOrTransaction, id: string, now: Date): Promise<OrderDto> {
-    const [order] = await load(tx, now, eq(orders.id, id));
-    return order!;
+  async read(tx: DatabaseOrTransaction, id: string): Promise<OrderRows> {
+    const [rows] = await load(tx, eq(orders.id, id));
+    return rows!;
+  }
+
+  /**
+   * The Order JSON with an ETA from the position of the rider. Must be called after the transaction,
+   * because a slow Redis would keep the order locked (§12.4). Never throws: without an answer from
+   * Redis within a second, the ETA uses typical times.
+   */
+  async toAnswer(rows: OrderRows, now: Date): Promise<OrderDto> {
+    const [answer] = await this.toAnswers([rows], now);
+    return answer!;
   }
 
   /** The user's own orders. For an admin, all orders. */
@@ -97,11 +116,11 @@ export class OrdersService {
   }
 
   /** Newest first. Several orders can have the same time, so the id is part of the position. */
-  private listWhere(
+  private async listWhere(
     visible: SQL | undefined,
     { status, limit, cursor }: OrdersQuery,
   ): Promise<OrdersResponse> {
-    return inTransaction(
+    const { rows, now } = await inTransaction(
       this.database,
       async (tx) => {
         const now = await databaseTime(tx);
@@ -117,10 +136,29 @@ export class OrdersService {
           status && eq(orders.status, status),
           afterCursor || undefined,
         );
-        return toPage(await load(tx, now, condition, limit + 1), limit);
+        return { rows: await load(tx, condition, limit + 1), now };
       },
       ONE_SNAPSHOT,
     );
+    return toPage(await this.toAnswers(rows, now), limit);
+  }
+
+  private async toAnswers(orderRows: OrderRows[], now: Date): Promise<OrderDto[]> {
+    const positions = await this.positionsFor(orderRows);
+    return orderRows.map((rows) => toOrderDto(rows, now, positions.get(rows.order.riderId ?? '')));
+  }
+
+  /** The latest positions of the riders. Not for orders that have ended, which have no ETA. */
+  private async positionsFor(orderRows: OrderRows[]): Promise<Map<string, LatestPosition>> {
+    const riderIds = orderRows.flatMap(({ order: { status, riderId } }) =>
+      riderId && status !== 'DELIVERED' && status !== 'CANCELLED' ? [riderId] : [],
+    );
+    try {
+      return await withTimeout(this.location.latestPositions(riderIds), POSITIONS_LIMIT_MS);
+    } catch (error) {
+      this.logger.warn({ err: error, count: riderIds.length }, 'order.position_failed');
+      return new Map();
+    }
   }
 }
 
@@ -145,10 +183,9 @@ function ownOrdersOf({ id, role, restaurantId }: AuthUser): SQL | undefined {
 /** Newest first. Reads the items and events of all orders together, not with a query per order. */
 async function load(
   tx: DatabaseOrTransaction,
-  now: Date,
   condition: SQL | undefined,
   limit = 1,
-): Promise<OrderDto[]> {
+): Promise<OrderRows[]> {
   const rows = await tx
     .select({
       order: orders,
@@ -179,9 +216,6 @@ async function load(
 
   return rows.map((row) => {
     const isOfOrder = ({ orderId }: { orderId: string }) => orderId === row.order.id;
-    return toOrderDto(
-      { ...row, items: items.filter(isOfOrder), events: events.filter(isOfOrder) },
-      now,
-    );
+    return { ...row, items: items.filter(isOfOrder), events: events.filter(isOfOrder) };
   });
 }

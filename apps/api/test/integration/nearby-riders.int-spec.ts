@@ -169,3 +169,33 @@ describe('positionOf', () => {
     await expect(createLocationService(closed).positionOf(randomUUID())).rejects.toThrow();
   });
 });
+
+describe('latestPositions', () => {
+  it('returns what the riders sent last, also if they are offline', async () => {
+    const [full, short, offline] = [randomUUID(), randomUUID(), randomUUID()] as const;
+    const { at } = await service.recordPing(full, { ...PLACE, heading: 90, speed: 6.2 });
+    await service.recordPing(short, { ...north(1), heading: 90, speed: 6.2 });
+    await service.recordPing(short, north(2));
+    await service.recordPing(offline, north(3));
+    await silentFor(offline, 60_000);
+    await service.removeSilent();
+
+    const unknown = { heading: null, speed: null, at: expect.any(Date) as Date };
+    expect(await service.latestPositions([full, short, offline, randomUUID(), full])).toEqual(
+      new Map([
+        [full, { ...PLACE, heading: 90, speed: 6.2, at }],
+        [short, { ...north(2), ...unknown }],
+        [offline, { ...north(3), ...unknown }],
+      ]),
+    );
+  });
+
+  it('does not ask Redis about nobody, and fails when Redis cannot be asked', async () => {
+    const closed = await connectTestRedis(DATABASE_NUMBER);
+    closed.disconnect();
+    const withoutRedis = createLocationService(closed);
+
+    expect(await withoutRedis.latestPositions([])).toEqual(new Map());
+    await expect(withoutRedis.latestPositions([randomUUID()])).rejects.toThrow();
+  });
+});

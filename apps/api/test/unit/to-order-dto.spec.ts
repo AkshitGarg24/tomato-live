@@ -41,6 +41,7 @@ const dtoAt = (
   minutes: number,
   order: Partial<OrderRows['order']> = {},
   rows: Partial<OrderRows> = {},
+  position?: Parameters<typeof toOrderDto>[2],
 ) =>
   toOrderDto(
     {
@@ -53,6 +54,7 @@ const dtoAt = (
       ...rows,
     },
     at(minutes),
+    position,
   );
 
 const riderId = 'rider-1';
@@ -70,14 +72,31 @@ describe('eta', () => {
     });
   });
 
+  // The drop-off is the restaurant. A typical ride to it takes 5 minutes, and 2 are over.
   it.each([
-    { status: 'READY', riderId },
-    { status: 'PICKED_UP', riderId },
-    { status: 'DELIVERED', riderId, deliveredAt: at(5) },
-    { status: 'CANCELLED' },
-  ] as const)('is null for %j', (order) => {
-    expect(dtoAt(10, order).eta).toBeNull();
-  });
+    ['READY', 'TO_RESTAURANT', { assignedAt: at(8) }, 3 * 60 + 120],
+    ['PICKED_UP', 'TO_CUSTOMER', { pickedUpAt: at(8) }, 120],
+  ] as const)(
+    'of a %s order with a rider is in the stage %s',
+    (status, stage, times, withoutPosition) => {
+      const order = { status, riderId, ...times };
+      const position = { lat: 12.97, lng: 77.59, speed: null };
+
+      expect(dtoAt(10, order).eta).toMatchObject({ eta_seconds: withoutPosition, stage });
+      expect(dtoAt(10, order, {}, position).eta).toEqual({
+        eta_at: at(12).toISOString(),
+        eta_seconds: 120,
+        stage,
+      });
+    },
+  );
+
+  it.each([{ status: 'DELIVERED', riderId, deliveredAt: at(5) }, { status: 'CANCELLED' }] as const)(
+    'is null for %j',
+    (order) => {
+      expect(dtoAt(10, order).eta).toBeNull();
+    },
+  );
 });
 
 describe('is_late', () => {
@@ -86,8 +105,12 @@ describe('is_late', () => {
     ['an order unpaid for exactly 5 minutes', 5, {}, false],
     ['an order unpaid for 6 minutes', 6, {}, true],
     ['an order paid after 6 minutes', 6, { status: 'ACCEPTED', acceptedAt: at(6) }, true],
-    ['a rider on the way before the promise', 26, { status: 'PICKED_UP', riderId }, false],
-    ['a rider on the way after the promise', 28, { status: 'PICKED_UP', riderId }, true],
+    // Two minutes for the door.
+    ['a rider who arrives in time', 25, { status: 'PICKED_UP', riderId }, false],
+    ['a rider who arrives after the promise', 26, { status: 'PICKED_UP', riderId }, true],
+    // Another five for the ride to the restaurant.
+    ['an assigned rider who arrives in time', 20, { status: 'READY', riderId }, false],
+    ['an assigned rider who arrives too late', 21, { status: 'READY', riderId }, true],
     [
       'a delivery in time, read later',
       60,

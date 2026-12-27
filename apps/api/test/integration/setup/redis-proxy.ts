@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { AddressInfo, connect, createServer, Server, Socket } from 'node:net';
+import type { Redis } from 'ioredis';
 
 /** Stands between the app and Redis, so that a test decides when a request arrives. */
 export class RedisProxy {
@@ -51,5 +52,40 @@ export class RedisProxy {
   close(): void {
     this.server.close();
     this.cut();
+  }
+}
+
+/** Runs the work while Redis is not connected. Returns how long it took. */
+export async function timeWhileDisconnected(
+  redis: Redis,
+  work: () => Promise<unknown>,
+): Promise<number> {
+  redis.disconnect();
+  const startedAt = performance.now();
+  try {
+    await work();
+    return performance.now() - startedAt;
+  } finally {
+    await redis.connect();
+  }
+}
+
+/** Runs the work while Redis, behind this proxy, does not answer. Returns how long it took. */
+export async function timeWhileSilent(
+  proxy: RedisProxy,
+  redis: Redis,
+  work: () => Promise<unknown>,
+): Promise<number> {
+  const held = proxy.hold();
+  const startedAt = performance.now();
+  try {
+    await work();
+    const duration = performance.now() - startedAt;
+    await held;
+    return duration;
+  } finally {
+    const isBack = once(redis, 'ready');
+    proxy.cut();
+    await isBack;
   }
 }
