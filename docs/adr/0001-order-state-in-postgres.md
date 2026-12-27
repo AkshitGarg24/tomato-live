@@ -39,7 +39,7 @@ Postgres decides both.
 - A crash or error at any point leaves either the complete change or nothing.
 - Changes of the same order run one after the other. Changes of different orders do not wait for the order lock of each other.
 - A request waits at most 5 s for a lock and then gets `503 SERVICE_UNAVAILABLE`. Nothing was saved, so it can be repeated.
-- Work inside the transaction must be short and must not do anything outside Postgres, because the transaction can be repeated. Queue jobs and live events come after the commit. If the process crashes between the two, sweepers find the missed work (D31, Section 7).
+- Work inside the transaction must be short and must not do anything outside Postgres, because the transaction can be repeated. Queue jobs and live events come after the commit. If the process crashes between the two, sweepers find the missed jobs (D31, Section 7), and open tracking streams find the missed events within 30 s (Section 8).
 - Redis can be down without an effect on orders.
 
 ## Proof

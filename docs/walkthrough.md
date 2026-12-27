@@ -260,7 +260,7 @@ After the commit, the server that made the change publishes a message to the Red
 | Rider on the way to the restaurant | Ride to the restaurant + 2 min + ride to the customer |
 | Order picked up | Ride to the customer + 2 min |
 
-A ride is the straight line × 1.3, because roads are longer, divided by the speed of the rider. The speed counts between 12 and 30 km/h. If it is unknown or the rider stands still, 20 km/h count. In the stream, each location moves the shown ETA only by 30 % of the difference, so that it does not jump.
+A ride is the straight line × 1.3, because roads are longer, divided by the speed of the rider. The speed counts between 12 and 30 km/h. If it is unknown or the rider stands still, 20 km/h count. In the stream, each location moves the shown ETA only by 30 % of the difference, so that it does not jump. It can still jump at three moments, because the exact value is shown there: with a new stage, such as after the pickup, in an `eta` event after a silence, and in a new `snapshot`.
 
 It does not know traffic or the real roads. A routing service would be more exact, but it would add a request to another company for each location.
 

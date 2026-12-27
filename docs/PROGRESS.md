@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Batches B1 (the ETA), B2 (messages about status changes, listening connection), B3 (the stream with its timeline), B4 (positions, regular check, outages) and B5 (many streams, two API processes, smoke check, docs) are done. Next: close the section: live checks by hand (a stream of more than 15 minutes, a deploy with an open stream), then the drift check. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
+- **Current section:** 9 — AI support: OpenAI tools, status check, fallback, delay classifier ⬜ not started (Track B). Next: `/clear`, then start the section as in `docs/WORKFLOW.md` §7. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -20,7 +20,7 @@
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | ✅ |
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
-| 8 | Live tracking & ETA (SSE) | 14, 11.6 | 🟨 |
+| 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
 | 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Master plan matched to Section 8** after the drift check (`docs/reviews/section-08/drift.md`), approved by the owner: §5.5 (`orders` reads the latest positions), §8.3 (what is published), §10.3, §10.4, §11.6 (all cases of a 503 for a new stream), §14.3 (speed, rider without a position, smoothing), §25.3 (time limit and order at shutdown), §27 (missed events are found within 30 s); also ADR 0001. No design decision changed.
 - **2026-12-27 — Section 8, batch B5**, approved by the owner: only the section file changed (race T2 runs 10 rounds in the suite). The master plan and the decisions of §26 did not change.
 - **2026-12-27 — Section 8, batch B4**, approved by the owner: only the section file changed (a ping does not wait for a reading; more failures of Postgres give a new stream a 503). The master plan and the decisions of §26 did not change.
 - **2026-12-27 — Section 8, batch B3**, approved by the owner: §23 (log line `tracking.stream_failed`), §14.1 (a new stream that waits more than 5 s for its turn to read gets a 503). No decision of §26 changed.

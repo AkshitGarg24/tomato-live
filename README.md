@@ -87,7 +87,7 @@ It is a stream of server-sent events (SSE). Without `-N`, `curl` would hold the 
 
 | Event        | Sent                                                                                  |
 | ------------ | ------------------------------------------------------------------------------------- |
-| `snapshot`   | Once at the start: the whole order, and the location of the rider                     |
+| `snapshot`   | Once per connection: the whole order, and the location of the rider                   |
 | `status`     | For each new status                                                                   |
 | `dispatch`   | The search for a rider: an offer was made, declined or has expired, or nobody is free |
 | `assignment` | A rider has accepted                                                                  |
@@ -95,7 +95,7 @@ It is a stream of server-sent events (SSE). Without `-N`, `curl` would hold the 
 | `eta`        | The ETA has changed without a new location                                            |
 | `end`        | After DELIVERED or CANCELLED. Then the server closes the stream                       |
 
-Each event has an `id`. To get everything that happened after a lost connection, open the stream again with the last `id` in the header `Last-Event-ID: <id>`. Most SSE libraries do this by themselves. They also connect again after the last event, so a client must close its stream when it gets `end`. The token goes only into the `Authorization` header, never into the URL. The `EventSource` of browsers cannot send this header; use `fetch` or a library there.
+Each event has an `id`. To get everything that happened after a lost connection, open the stream again with the last `id` in the header `Last-Event-ID: <id>`. The missed events come first, then a new `snapshot`. Most SSE libraries do this by themselves. They also connect again after the last event, so a client must close its stream when it gets `end`. The token goes only into the `Authorization` header, never into the URL. The `EventSource` of browsers cannot send this header; use `fetch` or a library there.
 
 Back in the first terminal, copy the `token` of the restaurant, and the `id` and the `token` of the rider, from the first response:
 

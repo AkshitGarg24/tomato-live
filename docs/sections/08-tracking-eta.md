@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** medium
 **Master plan sections:** §14, §11.6 (plus §4.3 for who may track, §5.4 for work after the commit, §8.3 for the channels, §10.5 for `eta` in the Order JSON, §23 for metrics, §25.3 for shutdown and smoke check)
-**Status:** in progress (approved by the owner on 2026-12-27)
+**Status:** done on 2026-12-27 (one live check by hand still open, see the end of this file)
 
 ## Goal
 
@@ -177,7 +177,7 @@ order-timeouts.sweeper ─► order-status ─► after-status-change ─► sta
 - **A message about a status change or a dispatch step is only a signal.** The stream does not copy it to the customer. It reads all events after the last one it has sent from Postgres, and sends those. The same step serves a live message, a reconnect, the check every 30 s and a Redis connection that is back. So there is one code path, no event is sent twice, and the order is always right, because changes of one order wait for each other (§12.4). It costs a few short queries for each change and open stream. Only `location` messages go directly to the customer, without Postgres.
 - **The listener has a Redis connection of its own.** It subscribes again itself after a loss, and when it is dead, it can be closed without breaking the commands of all requests. (With ioredis 6, one connection could do both; corrected in batch B2.) It is a copy of the shared connection with the same settings, and opens with the first stream. So the worker never opens it, and unit tests still need no Redis.
 - **Order JSON after the commit:** today, a status change and an accept build their answer inside the transaction, while the order is locked. With the ETA, this needs Redis. If Redis is slow, the lock would be held for up to 5 s, and other requests for the order would wait. So the rows are read inside the transaction as before, and position and ETA are added after the commit. This runs at the same time as the other work after the commit, so both together take at most about 1 s when Redis hangs. A new order has no rider, so creating one needs no Redis.
-- **Shutdown:** Nest first tells the modules, then closes the HTTP server and waits for open requests, then closes the stores. The streams must end in the first step, otherwise the server would wait for them until the limit of 15 s.
+- **Shutdown:** Nest first lets the workers finish their jobs, then tells the modules that the app stops, then closes the HTTP server and waits for open requests, then closes the stores. The streams must end before the HTTP server closes, otherwise the server would wait for them until the limit of 15 s.
 - **The log has one line per stream,** written when it ends, with its duration.
 
 ## Part 3 — Interfaces and data flow
@@ -344,7 +344,7 @@ shown arrival = last shown arrival + 0.3 × (new arrival − last shown arrival)
 | `ChannelListener.listen(channel, { onMessage, onBack })` | Resolves when Redis has confirmed the subscription, with a function that stops it. The first listener of a channel subscribes, the last one unsubscribes. For one channel, both run one after the other: a listener who joins in between waits for the same confirmation, and before unsubscribing, the number of listeners is checked again. `onBack` is called after a lost connection is back and all channels are subscribed again. Throws when Redis fails |
 | `OrdersService.findVisible(user, id)` | The rows of the order with all its events, and the database time, from one snapshot of the database. Nothing if the order does not exist or the user may not see it, so every read checks the access again (Q7). For opening and for signals; the stream itself picks the events after its last id. The position is read afterwards by `tracking.service.ts`, so that a slow Redis does not take one of the 3 places for reads (changed in batch B3) |
 | `LocationService.latestPositions(riderIds)` | A `Map` with `{ lat, lng, heading, speed, at }`, also for offline riders. Riders without a position are missing. Throws when Redis fails |
-| `toTrackingEvent(row, rider)` | The `status`, `dispatch` or `assignment` event for a row of `order_events`, or nothing |
+| `toTrackingEvent(orderId, row, rider)` | The `status`, `dispatch` or `assignment` event for a row of `order_events`, or nothing |
 | `etaOf(facts, position, now)`, `smooth(last, next)` | See "ETA" |
 | `AfterStatusChange.run(change)` | Exists. Now also publishes. Never throws |
 
@@ -453,7 +453,7 @@ Could a lower id appear after a higher one, so that a stream misses it? Not for 
 
 ### Shutdown and deploy
 
-- When the app stops, every stream is closed without `end`, because the order goes on. The client reconnects, and Railway sends it to the new version. A new stream during the shutdown gets a 503, also if it was already opening: `tracking.service.ts` sets a flag, which steps 1 and 5 check.
+- When the app stops, every stream is closed without `end`, because the order goes on. The client reconnects, and Railway sends it to the new version. A new stream during the shutdown gets a 503, also if it was already opening: `tracking.service.ts` sets a flag, which steps 1 and 5 check. In the role `all`, running jobs finish first (at most 10 s), and streams stay open and are accepted until then. The live server uses the role `api`, which has no jobs.
 - **The connection must be closed too, not only the response.** Tested with Nest 11.2 on 2026-12-27: after two streams had ended, closing the app still took 6 s, because their connections stayed open for a next request. The worker's jobs can need up to 10 s more in the role `all`, which together exceeds the limit of 15 s. If the server closes the connection after the last event, closing takes 1 ms.
 - **How a connection is closed:** `tracking.service.ts` does it, after every normal end of a stream: `end`, lost access and shutdown. It waits until the last event is sent, then closes the connection. After 1 s without success, for example because the client does not read, it cuts the connection. The header `Connection: keep-alive` of §11.6 stays: it allows a client to use the connection again, but does not promise that the server keeps it.
 - Streams do not survive a deploy, but no event is lost.
@@ -651,13 +651,13 @@ Every batch can be pushed when it is closed. Between B3 and B4, a stream on the 
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green; race tests pass 50 times each (T2: 10 rounds in the suite, and 50 once by hand)
-- [ ] Coverage of `src/modules/tracking/` and `src/redis/` at least 85 % (statements)
-- [ ] Code review report saved in `docs/reviews/section-08/` and resolved for every batch
+- [x] All batch tests green, full suite green; race tests pass 50 times each (T2: 10 rounds in the suite, and 50 once by hand)
+- [x] Coverage of `src/modules/tracking/` and `src/redis/` at least 85 % (statements)
+- [x] Code review report saved in `docs/reviews/section-08/` and resolved for every batch
 - [ ] Deployed; live check passed, including a stream of more than 15 minutes and a deploy with an open stream
-- [ ] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
+- [x] Drift check run and resolved
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
 
 An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" is written in Section 13 (§19.5).
 
@@ -734,3 +734,16 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Finding 2 (T2 with 10 rounds is not recorded): accepted, recorded here and under "Definition of done". The number stays.
 - Finding 3 (a line stands twice): accepted, removed.
 - After the push, CI failed in a test of B2: its worker had no `REDIS_URL`, and on the laptop the Redis of `docker compose` hid this. Fixed. The default address in tests is now one where nothing listens, so such a mistake also fails on the laptop.
+
+**Drift check (2026-12-27)** — report: `docs/reviews/section-08/drift.md`
+
+- No mismatch with the brief. All 11 items accepted by the owner and corrected as text: master plan, ADR 0001, README, walkthrough, deployment guide, this file and the texts of `/docs`. No behaviour changed.
+- Item 1 (in the role `all`, streams end only after the running jobs): documented, not changed. The live server uses the role `api`.
+
+**Closing (2026-12-27)**
+
+- Coverage (statements): `src/modules/tracking/` 97 %, `src/redis/` 93 %.
+- Live: CI green, smoke check 9 of 9, including the stream and the reconnect.
+- Four live streams stayed open for 75 s without a problem. One other stream was cut after 15 s with `ECONNRESET`, while the server process went on running. The client connected again with `Last-Event-ID`. It did not happen again, and the cause is not known.
+- Railway ends a stream after exactly 900 s (15 minutes), without the event `end`. The client connected again within 0.3 s with `Last-Event-ID` and got a new `snapshot`.
+- **Still open, moved by the owner to a later moment:** a deploy with an open stream. Steps: `docs/deployment.md`, step 8.

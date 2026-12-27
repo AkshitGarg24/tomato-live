@@ -54,13 +54,13 @@ export class TrackingController {
   @ApiOperation({
     summary: 'Follow an order live (server-sent events)',
     description:
-      'For everyone who may read the order. The first event is "snapshot": the order and the ' +
+      'For everyone who may read the order. A new stream starts with "snapshot": the order and the ' +
       'position of its rider. Then "status", "dispatch" (the search for a rider), "assignment" (a ' +
       'rider has accepted), "location" (each new position of the rider, with the ETA) and "eta" (the ' +
       'ETA has changed without a new position) follow. After "end", the order is delivered or ' +
       'cancelled and the server closes the connection: do not connect again. ' +
       'After a lost connection, send the id of the last event as Last-Event-ID, and you first get ' +
-      'everything you have missed. A comment ": ping" comes every 15 s. The token is only accepted ' +
+      'everything you have missed, and then a new "snapshot". A comment ": ping" comes every 15 s. The token is only accepted ' +
       'in the Authorization header, so use fetch or curl -N, not EventSource of the browser. ' +
       '"Try it out" on this page may show nothing before the stream ends.',
   })
@@ -86,7 +86,7 @@ export class TrackingController {
   })
   @ApiErrorResponse(
     'SERVICE_UNAVAILABLE',
-    'Redis or the database is not reachable, or the server is restarting.',
+    'Redis or the database is not reachable or too busy, or the server is restarting.',
     { message: 'Live tracking is not available right now. You can try again.' },
   )
   track(

@@ -378,7 +378,7 @@ After a push to `main`, nothing needs to be done in Railway:
 3. The pre-deploy command of each service applies the missing migrations; on `api`, it also creates the first admin if it is missing. If it fails, the new version does not start. Railway does not document whether the old version keeps running then, and we have not tested it. After such a failure, run the smoke check at once.
 4. Railway starts the new versions. The app exits if Postgres or Redis is not reachable.
 5. `api` receives traffic only after `/health/live` returns 200.
-6. The old version gets `SIGTERM`, finishes its open requests and exits. It has 30 s; the app itself stops after at most 15 s.
+6. The old version gets `SIGTERM`, closes the tracking streams, whose clients then connect again, finishes its other open requests and exits. It has 30 s; the app itself stops after at most 15 s.
 
 Between steps 3 and 6 the old version runs on the new tables. Migrations therefore only add things; removing or renaming takes two deploys. Deploying an older version again is possible, but it does not undo migrations.
 

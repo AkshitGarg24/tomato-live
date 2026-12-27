@@ -374,7 +374,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 |---|---|---|
 | `auth` | users, JWT, guards | — (reads `restaurants` to put `restaurant_id` in the token) |
 | `restaurants` | restaurants, menu_items | auth |
-| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`), location (the orders that a rider carries), `queue/jobs.service` |
+| `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`), location (the orders that a rider carries, and the latest positions of riders), `queue/jobs.service` |
 | `payments` | payments, webhook_events, signature check, mock provider | orders (and the guard of `eval` that checks eval mode) |
 | `location` | Redis GEO, last-seen, carried orders, offline sweeper | `queue/jobs.service` |
 | `riders` | riders (capacity, load) | — |
@@ -691,8 +691,8 @@ Bonus features add their own columns by migration when they are built (§18).
 | `riders:last_seen` | sorted set (score = epoch ms) | last ping time per rider (eval riders: first the time of creation) | location ping, eval hook; removed by offline sweeper |
 | `rider:{id}:loc` | hash | `lat, lng, speed, heading, ts` (`ts` in epoch ms; `speed` and `heading` are missing while unknown) | location ping, eval hook |
 | `rider:{id}:orders` | set | ids of orders the rider currently carries — used **only** to route pings to tracking channels | accept (add), DELIVERED/CANCELLED (remove); rebuilt from Postgres by the stuck-state sweeper |
-| `chan:order:{id}` | pub/sub channel | tracking events | any process that changes the order; location ping |
-| `chan:ops` | pub/sub channel | events for the ops dashboard | any process that changes an order; offline sweeper |
+| `chan:order:{id}` | pub/sub channel | tracking events | any process, after a status change or a dispatch step of the order; location ping |
+| `chan:ops` | pub/sub channel | events for the ops dashboard | any process, after a status change or a dispatch step (not for a new order); offline sweeper |
 | `bull:*` | BullMQ | queues | — |
 | `rl:*` | counters | rate limits | throttler |
 
@@ -840,7 +840,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
-| 500 / 503 | Server error / dependency down (readiness check; location ping or new tracking stream without Redis), or no database connection or lock free within 5 s (safe to try again) |
+| 500 / 503 | Server error / dependency down (readiness check; location ping or new tracking stream without Redis or Postgres, or during a shutdown), or no database connection or lock free within 5 s (safe to try again) |
 
 ### 10.4 Error codes
 
@@ -871,7 +871,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
-| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again. Also a location ping while Redis is not reachable: it may have been stored, but sending it again is always safe. Also a new tracking stream while Redis is not reachable |
+| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again. Also a location ping while Redis is not reachable: it may have been stored, but sending it again is always safe. Also a new tracking stream while Redis or Postgres is not reachable or does not answer, when it gets no turn to read within 5 s, or while the server is shutting down |
 
 ### 10.5 Order JSON
 
@@ -1000,7 +1000,7 @@ Details in §14.
 - Headers: `Content-Type: text/event-stream`, `Cache-Control` with `no-cache`, `no-store` and `no-transform` (the last one also forbids proxies to compress the stream), `Connection: keep-alive`, `X-Accel-Buffering: no`.
 - Auth: `Authorization: Bearer` only (D34).
 - On connect: one `snapshot` event, then live events: `status`, `dispatch`, `assignment`, `location`, `eta`, `delay`, a heartbeat comment every 15 s, and `end` after DELIVERED / CANCELLED.
-- Errors before the stream starts: `400` (the id is no UUID), `401`, `404` (missing or not visible), `503` (Redis or Postgres not reachable, or the server is shutting down).
+- Errors before the stream starts: `400` (the id is no UUID), `401`, `404` (missing or not visible), `503` (Redis or Postgres not reachable or too busy, no turn to read within 5 s, or the server is shutting down).
 
 ### 11.7 `POST /api/riders/:id/location` [fixed]
 
@@ -1425,12 +1425,12 @@ Three stages:
 | `TO_RESTAURANT` | Rider assigned, not picked up | rider → restaurant + pickup handover + restaurant → customer |
 | `TO_CUSTOMER` | PICKED_UP | rider → customer + drop-off handover |
 
-- Each leg = straight-line distance × a road factor ÷ speed. Speed comes from the rider's recent pings when available, otherwise a city default, within fixed bounds.
+- Each leg = straight-line distance × a road factor ÷ speed. Speed comes from the rider's latest ping when available, otherwise a city default, within fixed bounds.
 - Remaining prep time = restaurant's `avg_prep_minutes` minus time since ACCEPTED, never below zero, and zero once the order is READY.
 - The constants (road factor, default speed, bounds, allowances, handover times, smoothing) live in code with comments, not in this plan.
-- The shown ETA never goes below 1 minute before delivery, and changes between updates are smoothed so it does not jump back and forth. Only the stream smooths, because `GET` has no earlier value.
-- The speed comes from the latest ping. A rider who stands still counts as unknown speed, because a red light says nothing about the rest of the ride.
-- Without a known position of the rider, typical times are used, counted from the assignment or the pickup. A silent rider counts at their last position, so the arrival time moves later.
+- The shown ETA never goes below 1 minute before delivery, and changes between updates are smoothed so it does not jump back and forth. Only `location` events of the stream are smoothed, except the first one of a new stage; `GET` has no earlier value.
+- A rider who stands still counts as unknown speed, because a red light says nothing about the rest of the ride.
+- Without a known position of the rider, the ride to the restaurant counts as a typical time minus the time since the assignment. After the pickup, the ride from the restaurant to the customer counts, minus the time since the pickup. A silent rider counts at their last position, so the arrival time moves later.
 - `promised_delivery_at` = ETA at order creation + 5 minutes. The order is late when the current ETA (or the delivery time) is after it. This includes unpaid orders: their ETA moves with the clock, so they become late after about 5 minutes, and the delay reason is `PAYMENT_PENDING` (§16.4). 🟡 D24
 
 **"Sensible" is measured:** the simulator records each order's predicted delivery time at assignment and the actual delivery time, and the load-test report shows the median and p90 error.
@@ -1823,7 +1823,7 @@ Alternatives considered: Render (paid instance per service, usually higher total
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
-4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (for at most 5 s), then exits.
+4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (at most 5 s for each of the two worker modules, 10 s in total), then exits. In the role `all`, the jobs finish first, and streams stay open until then.
 5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. From Section 8, its tracking stream must show every step in time. Section 10 adds the audit.
 
 ### 25.4 Local
@@ -1894,7 +1894,7 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 | Availability | Deployment sleeps or restarts during judging | Always-on plan, health checks, external uptime monitor, spending alert instead of hard stop |
 | Failure | Redis restart | Positions refresh within 5 s; the workers register their sweepers again (§12.7); sweepers re-create missed expiries and dispatches; Postgres unaffected |
 | Failure | Worker crash mid-job | BullMQ retries; idempotent steps; sweepers |
-| Failure | Crash between commit and publish / enqueue | Sweepers within 10 s, or 60 s for orders that are READY for 2 minutes or longer; SSE snapshot on reconnect (D31) |
+| Failure | Crash between commit and publish / enqueue | Sweepers within 10 s, or 60 s for orders that are READY for 2 minutes or longer; an open SSE stream finds missed events within 30 s, and a new one gets them on reconnect (D31) |
 | Failure | SSE buffered by a proxy | `X-Accel-Buffering: no`, no compression on SSE, heartbeats, tested against the live URL |
 | Failure | OpenAI down or out of credit | Template fallback |
 | Failure | Raw-body handling bug rejects every webhook | Contract test with the real secret and byte-exact bodies |
