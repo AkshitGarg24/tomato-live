@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 7 — Dispatch 🟨 in progress (Track B, high risk, `docs/sections/07-dispatch.md`). All 7 batches and the drift check done. Next: the owner pushes; after the deploy, smoke check, new metrics and the log of `worker`, then the section is closed. Sections 1 to 6 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`)
+- **Current section:** 8 — Live tracking & ETA ⬜ not started (Track B). Next: `/clear`, then prompt P2 for Section 8. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -19,7 +19,7 @@
 | 4 | Orders & state machine: create (optional idempotency), transitions, cancellation, timeline | 9, 10.5–10.6, 11.3–11.5 | ✅ |
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | ✅ |
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
-| 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | 🟨 |
+| 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
 | 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
@@ -156,11 +156,15 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: **Section 7 closed.** Everything is live on commit `813330f`: smoke check 9 of 9, an offer moved to the next rider, the new metrics show the right numbers, and the owner found no `job.failed` in the log of `worker`.
+  - **Stopped at:** the closing notes are committed, not pushed. They change only documents.
+  - **Next:** push, `/clear`, then P2 for Section 8 (Live tracking & ETA, Track B).
+  - **Remember later:** for Section 8: `AfterStatusChange` is the place for the `status` messages; an SSE replay of a dispatch event may copy only `dispatch_status` and `attempt`, never the rider or the offer (part 3 of the Section 7 file, "Events in `order_events`"). For Section 10: how to measure READY to assignment for orders that wait for a free rider (M10), and whether 10 database connections are enough.
+  - **Open questions:** none.
 - 2026-12-27: Section 7 batch B7 done (tasks 7.11–7.12: metrics, contract test, smoke check until DELIVERED, ADR 0003, walkthrough answers). Review: two minor findings in the documentation, both fixed. Report: `docs/reviews/section-07/B7-code-review.md`.
   - **Drift check of Section 7:** no mismatch with the brief, all 9 items fixed (`docs/reviews/section-07/drift.md`).
-  - **Next:** the owner pushes. After the deploy: smoke check, the three new metrics on the live server, `offer.created` (twice), `offer.expired` and no `job.failed` in the log of `worker` for order `99bbd04f-e553-43c5-a440-b0d81e49292e`. Then mark Section 7 as done.
   - **Open questions:** none.
-  - **Stopped at:** B7 and the drift fixes are committed, not pushed. 735 API unit tests, 676 integration, race and contract tests and 37 script tests pass. On the live server (B6), the smoke check passes 9 of 9, and an offer moved to the next rider.
+  - **Stopped at:** B7 and the drift fixes committed. 735 API unit tests, 676 integration, race and contract tests and 37 script tests pass. On the live server (B6), the smoke check passes 9 of 9, and an offer moved to the next rider.
 - 2026-12-27: Section 7 batch B6 done (tasks 7.9–7.10: time limits and sweepers). Review: no findings. Report: `docs/reviews/section-07/B6-code-review.md`. (Note added later, with B7.)
 - 2026-12-27: Section 7 batch B5 done (tasks 7.7–7.8: matcher, and everything that starts dispatch by itself). Review: two minor findings, one fixed in the documentation, one accepted as a limit. Report: `docs/reviews/section-07/B5-code-review.md`.
   - **Stopped at:** B5 closed and committed, not pushed. 735 API unit tests, 646 integration, race and contract tests and 36 script tests pass. The built app was also tried by hand on the local stores.

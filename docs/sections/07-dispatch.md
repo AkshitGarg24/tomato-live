@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** high
 **Master plan sections:** §12, §11.8–11.9, §21 (plus §5.4 for work after the commit, §8.2–8.3 for offers and Redis keys, §9.3–9.5 for side effects and cleanup, §13.1 step 5 for riders who come online, §23 for metrics)
-**Status:** in progress
+**Status:** done (2026-12-27)
 
 ## Goal
 
@@ -671,10 +671,10 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - [x] All batch tests green, full suite green; race tests pass 50 times each
 - [x] Coverage of `src/modules/dispatch/` and `src/queue/` at least 85 % (statements)
 - [x] Code review report saved in `docs/reviews/section-07/` and resolved for every batch
-- [ ] Deployed; live check passed, including an offer that moves to the next rider
+- [x] Deployed; live check passed, including an offer that moves to the next rider
 - [x] Drift check run and resolved
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
 - [x] ADR `docs/adr/0003-dispatch-safety-in-postgres.md` and walkthrough notes written
 
 ## Notes and review findings
@@ -803,6 +803,12 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Coverage (statements), measured with the integration, race and contract tests: `src/modules/dispatch/` and `src/queue/` together 99.7 %.
 - Tried by hand with the built app: the smoke check twice in a row, and all commands of the README.
 - Live, on commit `1912d40` (B1 to B6): smoke check 9 of 9. With two riders, the second one had the offer 30.7 s after READY, and the late accept got `OFFER_EXPIRED` (order `99bbd04f-e553-43c5-a440-b0d81e49292e`).
+
+**Live check (2026-12-27)**, on commit `813330f` (all batches)
+
+- Smoke check 9 of 9. With two riders, the second one had the offer 31.9 s after READY, and the late accept got `OFFER_EXPIRED` (order `d01a6d6e-80ec-4faf-b8eb-b31f5a9e585c`).
+- `/metrics` counted exactly these checks: 2 more accepted offers, 1 more expired, 2 times to assign. No job was stuck.
+- The owner checked the log of `worker` on Railway: the lines `offer.created` and `offer.expired` are there, and no `job.failed`.
 
 **Drift check (2026-12-27)** — report: `docs/reviews/section-07/drift.md`
 
