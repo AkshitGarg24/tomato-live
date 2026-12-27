@@ -22,11 +22,13 @@ export class HttpMetrics {
     collectDefaultMetrics({ register: this.registry });
   }
 
-  /** Middleware that measures every request until its response is sent or the connection is lost. */
+  /** Middleware that measures every request, except streams, until its response is sent or the connection is lost. */
   readonly measure = (req: Request, res: Response, next: NextFunction): void => {
     const stopTimer = this.duration.startTimer();
     // Not "finish", which never comes when the client gives up. Those are often the slowest requests.
     res.once('close', () => {
+      // A stream stays open for minutes, and would look like a slow request.
+      if (String(res.getHeader('Content-Type')).startsWith('text/event-stream')) return;
       const status = res.writableFinished ? res.statusCode : 'aborted';
       stopTimer({ method: req.method, route: routeTemplate(req), status });
     });

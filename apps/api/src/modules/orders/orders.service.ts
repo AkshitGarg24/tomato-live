@@ -25,6 +25,12 @@ export interface LockedOrder {
   now: Date;
 }
 
+export interface FoundOrder {
+  rows: OrderRows;
+  /** The time of the database. */
+  now: Date;
+}
+
 // A request waits for the positions, and has an answer without them.
 const POSITIONS_LIMIT_MS = 1_000;
 
@@ -42,17 +48,22 @@ export class OrdersService {
 
   /** A foreign order gets the same 404 as a missing one (D2). */
   async getVisible(user: AuthUser, id: string): Promise<OrderDto> {
-    const { rows, now } = await inTransaction(
+    const found = await this.findVisible(user, id);
+    if (!found) throw orderNotFound();
+    return this.toAnswer(found.rows, found.now);
+  }
+
+  /** The order at one moment, or nothing if it does not exist or the user may not see it. */
+  findVisible(user: AuthUser, id: string): Promise<FoundOrder | undefined> {
+    return inTransaction(
       this.database,
       async (tx) => {
         const now = await databaseTime(tx);
         const [rows] = await load(tx, await this.visibleOrder(tx, user, id));
-        if (!rows) throw notFound();
-        return { rows, now };
+        return rows && { rows, now };
       },
       ONE_SNAPSHOT,
     );
-    return this.toAnswer(rows, now);
   }
 
   /**
@@ -73,7 +84,7 @@ export class OrdersService {
   async lockVisible(tx: DatabaseOrTransaction, user: AuthUser, id: string): Promise<LockedOrder> {
     const locked = await this.lock(tx, id);
     if (!locked || !(await tx.$count(orders, await this.visibleOrder(tx, user, id)))) {
-      throw notFound();
+      throw orderNotFound();
     }
     return locked;
   }
@@ -162,7 +173,7 @@ export class OrdersService {
   }
 }
 
-function notFound(): AppException {
+export function orderNotFound(): AppException {
   return new AppException('NOT_FOUND', 'Order not found.');
 }
 

@@ -2,7 +2,8 @@ import { once } from 'node:events';
 import { get } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, Sse } from '@nestjs/common';
+import { of } from 'rxjs';
 import request from 'supertest';
 import { Public } from '../../src/common/auth/public.decorator';
 import { createTestApp, TestApp } from '../support/test-app';
@@ -16,6 +17,12 @@ class TestController {
   neverAnswers(): Promise<never> {
     slowRequestArrived();
     return new Promise(() => undefined);
+  }
+
+  @Sse('stream/:id')
+  stream(@Param('id') id: string) {
+    if (id === 'missing') throw new NotFoundException();
+    return of({ data: 'event' });
   }
 
   @Get(':id')
@@ -71,6 +78,17 @@ describe('metrics', () => {
     expect(requestCounts(text)).toEqual([
       'http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 2',
       'http_request_duration_seconds_count{method="POST",route="unmatched",status="400"} 1',
+    ]);
+  });
+
+  it('leaves out streams, but not a refused one', async () => {
+    const http = await start();
+    await http.get('/test/stream/1').expect(200).expect('Content-Type', 'text/event-stream');
+    await http.get('/test/stream/missing').expect(404);
+    const { text } = await http.get('/metrics').expect(200);
+
+    expect(requestCounts(text)).toEqual([
+      'http_request_duration_seconds_count{method="GET",route="/test/stream/:id",status="404"} 1',
     ]);
   });
 

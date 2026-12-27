@@ -9,6 +9,7 @@ import { LocationApiModule } from './modules/location/location-api.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { RestaurantsModule } from './modules/restaurants/restaurants.module';
+import { TrackingModule } from './modules/tracking/tracking.module';
 
 /** Everything that answers HTTP requests. Runs in the roles "api" and "all". */
 @Module({
@@ -23,6 +24,7 @@ import { RestaurantsModule } from './modules/restaurants/restaurants.module';
     OrdersModule,
     PaymentsModule,
     RestaurantsModule,
+    TrackingModule,
   ],
 })
 export class ApiModule {}

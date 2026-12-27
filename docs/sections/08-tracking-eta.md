@@ -110,7 +110,7 @@ The app itself needs no new package. Nest 11 has SSE built in, with comments for
 | `modules/tracking/tracking-events.ts` | Turns a row of `order_events` into a `status`, `dispatch` or `assignment` event, or into nothing. A pure function, and the only place that decides which details a customer may see |
 | `modules/tracking/tracking.dto.ts` | The content of all events, for `/docs` |
 | `modules/tracking/tracking-metrics.ts` | Number of open streams |
-| `modules/tracking/tracking-times.ts` | Heartbeat, check and longest random wait, as one object that Nest injects. The two times of `channel-listener.ts` (interval of the `PING`, limit for its answer) are in that file, because `redis` must not depend on `tracking` |
+| `modules/tracking/tracking-times.ts` | Heartbeat, longest wait for a turn to read, check and longest random wait, as one object that Nest injects. The two times of `channel-listener.ts` (interval of the `PING`, limit for its answer) are in that file, because `redis` must not depend on `tracking` |
 | `modules/tracking/tracking.module.ts` | Loaded only by `ApiModule` |
 | `modules/orders/status-messages.ts` | Content of the messages about a status change for `chan:order:{id}` and `chan:ops`, like `dispatch-messages.ts` for dispatch |
 
@@ -252,7 +252,7 @@ data: {"order_id":"…","eta":{…,"stage":"TO_CUSTOMER"},"at":"…"}
 
 **Why listening comes before reading:** a change between the two steps is then either in the data or causes a message. In the other order, it could be missed. Messages that arrive during steps 3 to 7 wait until the snapshot is sent.
 
-**At most 3 reads from Postgres at a time** in each process, for opening and for signals together. The others wait for their turn. So at least 7 of the 10 database connections stay free for all other requests, also when many clients reconnect after a deploy.
+**At most 3 reads from Postgres at a time** in each process, for opening and for signals together. The others wait for their turn. A stream that is opening gets a 503 after 5 s of waiting, and at once when the server shuts down. Nothing is read for a client that has left. So at least 7 of the 10 database connections stay free for all other requests, also when many clients reconnect after a deploy.
 
 ### Signals: status, dispatch, assignment
 
@@ -340,8 +340,7 @@ shown arrival = last shown arrival + 0.3 × (new arrival − last shown arrival)
 | Method | Contract |
 |---|---|
 | `ChannelListener.listen(channel, { onMessage, onBack })` | Resolves when Redis has confirmed the subscription, with a function that stops it. The first listener of a channel subscribes, the last one unsubscribes. For one channel, both run one after the other: a listener who joins in between waits for the same confirmation, and before unsubscribing, the number of listeners is checked again. `onBack` is called after a lost connection is back and all channels are subscribed again. Throws when Redis fails |
-| `OrdersService.getTracked(user, id)` | The Order JSON, the facts for the ETA, the position, and all events with their ids. 404 as in `getVisible()`. Unlike `getVisible()`, it throws when the position cannot be read within 1 s (503). No position is read for an order that has ended |
-| `OrdersService.readSince(user, id, eventId)` | Status, rider and facts of the order, the events after this id, and the database time, all from one snapshot of the database. Checks the access again, and returns nothing if the user may no longer see the order (Q7) |
+| `OrdersService.findVisible(user, id)` | The rows of the order with all its events, and the database time, from one snapshot of the database. Nothing if the order does not exist or the user may not see it, so every read checks the access again (Q7). For opening and for signals; the stream itself picks the events after its last id. The position is read afterwards by `tracking.service.ts`, so that a slow Redis does not take one of the 3 places for reads (changed in batch B3) |
 | `LocationService.latestPositions(riderIds)` | A `Map` with `{ lat, lng, heading, speed, at }`, also for offline riders. Riders without a position are missing. Throws when Redis fails |
 | `toTrackingEvent(row, rider)` | The `status`, `dispatch` or `assignment` event for a row of `order_events`, or nothing |
 | `etaOf(facts, position, now)`, `smooth(last, next)` | See "ETA" |
@@ -369,6 +368,7 @@ They start before the job of the same change, because the job soon causes the ne
 | Log `redis.listener_failed` | Level `error`: one listener could not handle a message. The others go on |
 | Log `order.position_failed` | Level `warn`, with the number of riders: an Order JSON was built without the position of the rider, because Redis failed or needed more than 1 s |
 | Log `tracking.read_failed` | Level `warn`: a stream could not read from Postgres or Redis. It stays open, and the next signal tries again |
+| Log `tracking.stream_failed` | Level `error`: something unexpected happened in one stream. Its connection is cut, the others go on |
 
 ## Part 4 — Edge cases and failure modes
 
@@ -632,8 +632,8 @@ Decided with the comparison:
 | 8.4 | The listening Redis connection: one subscription per channel, subscribing again, `PING` | 5.1, 14.1 | `src/redis/channel-listener.ts` | `channel-listener.int-spec.ts` | medium |
 | 8.5 | Opening and closing a stream: access, `snapshot`, `end`, heartbeat, limit of the reads, errors, lost and slow clients, closing the connection, shutdown, metric, `/docs` | 11.6, 14.1, 23, 25.3 | `src/modules/tracking/{tracking.controller,tracking.service,order-stream,tracking.dto,tracking-metrics,tracking-times,tracking.module}.ts`, `src/common/metrics/http-metrics.ts`, `src/api.module.ts`, `test/support/event-stream.ts` | `tracking.int-spec.ts` (connecting, clients, shutdown), `metrics.spec.ts`, `public-routes.spec.ts` | medium |
 | 8.6 | Timeline events: `status`, `dispatch`, `assignment`, `eta` after them, `Last-Event-ID`, closing the stream of a rider whose offer has ended | 14.1, 14.2, 4.3 | `src/modules/tracking/{tracking-events,order-stream}.ts`, `src/modules/orders/orders.service.ts`, `apps/api/package.json`, `package-lock.json` | `tracking-events.spec.ts`, `tracking.int-spec.ts` (live and missed events), race T1 | medium |
-| 8.7 | Positions: `location` with a smoothed ETA, also right after `assignment`, order of the pings, no query for a ping | 14.1–14.3 | `src/modules/tracking/order-stream.ts` | `tracking.int-spec.ts` (positions) | medium |
-| 8.8 | The check every 30 s, and outages of Redis and Postgres | 14.2, 5.4 | `src/modules/tracking/{order-stream,tracking.service}.ts` | `tracking.int-spec.ts` (missed events, failures) | medium |
+| 8.7 | Positions: `location` with a smoothed ETA, also right after `assignment`, order of the pings, no query for a ping. The `eta` after PICKED_UP uses the newest position (review of B3) | 14.1–14.3 | `src/modules/tracking/order-stream.ts` | `tracking.int-spec.ts` (positions) | medium |
+| 8.8 | The check every 30 s, and outages of Redis and Postgres. Also a 503 instead of a 500 for a new stream when Postgres accepts the connection but does not answer, or the connection is lost during the query (review of B3) | 14.2, 5.4 | `src/modules/tracking/{order-stream,tracking.service}.ts` | `tracking.int-spec.ts` (missed events, failures) | medium |
 | 8.9 | Many streams, two API processes, contract and end-to-end test | 21 | `test/races/tracking.race-spec.ts`, `test/contract/dispatch.contract-spec.ts` | races T2 and T3, contract test | medium |
 | 8.10 | Smoke check with a stream, README, deployment guide, live checks, walkthrough notes | 25.3, 28 | `scripts/smoke.mjs` and its test, `README.md`, `docs/deployment.md`, `docs/walkthrough.md` | `smoke.test.mjs`, live run | low |
 
@@ -641,11 +641,11 @@ Decided with the comparison:
 
 - [x] **B1** — 8.1, 8.2: the ETA. Useful without a stream, and the stream needs it.
 - [x] **B2** — 8.3, 8.4: both ends of the messages, sending and listening. Each can be tested without a stream.
-- [ ] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
+- [x] **B3** — 8.5, 8.6: the stream with its timeline. Together, because a stream that never changes cannot show that opening it misses nothing. Closing at shutdown is included, because this batch is the first with open streams on the live server.
 - [ ] **B4** — 8.7, 8.8: positions, and everything that repairs a gap. Separate from B3, because it can fail independently.
 - [ ] **B5** — 8.9, 8.10: proof and delivery.
 
-Every batch can be pushed when it is closed. Between B3 and B4, a stream on the live server shows no moving rider, and a lost message is found only on reconnect.
+Every batch can be pushed when it is closed. Between B3 and B4, a stream on the live server shows no moving rider, its `eta` events use the position from when the stream opened (so they can differ from `GET /api/orders/:id`), and a lost message is found only on reconnect.
 
 ## Definition of done
 
@@ -700,3 +700,15 @@ An ADR is not required: the section is not high risk, and "SSE (vs WebSocket)" i
 - Finding 1 (no webhook test for a Redis that does not answer): accepted, a test with the proxy.
 - Finding 2 (a listener that was just stopped gets one more call): accepted, checked before each call, with a test. B3 can rely on it: after `stop()`, nothing arrives.
 - Finding 3 (a test helper never removes its handlers): accepted, fixed.
+
+**Batch B3 (2026-12-27)** — report: `docs/reviews/section-08/B3-code-review.md`. All decided by the owner.
+
+- 8.5 done: `GET /api/orders/:id/track` with `snapshot`, `end`, heartbeat, at most 3 reads at a time, closing of the connections, shutdown, `sse_connections` and `/docs`. Tests: `tracking.int-spec.ts`, `metrics.spec.ts`; `public-routes.spec.ts` finds the route by itself.
+- 8.6 done: `status`, `dispatch`, `assignment`, `eta` and `Last-Event-ID`; the stream of a rider closes when their offer has ended. Tests: `tracking-events.spec.ts`, `tracking.int-spec.ts`, race T1.
+- Changed with the batch plan: one method `findVisible()` instead of `getTracked()` and `readSince()`, the position is read after it, and the new log line `tracking.stream_failed`.
+- Nest compares the waiting characters with the limit only when the next event is sent. So a client that does not read is disconnected with the next event or heartbeat.
+- Left to B4: a Postgres that accepts the connection but does not answer still gives a 500 to a new stream, not a 503.
+- Finding 1 (waiting for a turn has no limit): accepted, 503 after 5 s and at shutdown, no reading for a client that has left, with tests.
+- Finding 2 (`eta` uses an old position until B4): accepted, noted under "Batches", and a test for it in 8.7.
+- Finding 3 (no test of the 3 reads): accepted, a test with slow and failing reads.
+- Second review, because finding 1 added new logic (`B3-code-review-2.md`). Finding 1 (a heartbeat can start after the stream has stopped): accepted, checked before the timer starts, with a test. Finding 2 (500 instead of 503): accepted, named in task 8.8.

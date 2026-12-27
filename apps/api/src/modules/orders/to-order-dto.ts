@@ -1,7 +1,7 @@
 import { toRupees } from '../../common/money';
 import { orderEvents, orderItems, orders } from '../../database/schema/orders';
-import { type Eta, etaOf, type MovingPosition } from '../tracking/eta';
-import { OrderDto, OrderRiderDto, OrderStatus, TimelineEntryDto } from './orders.dto';
+import { type Eta, type EtaFacts, etaOf, type MovingPosition } from '../tracking/eta';
+import { EtaDto, OrderDto, OrderRiderDto, OrderStatus, TimelineEntryDto } from './orders.dto';
 
 type Order = typeof orders.$inferSelect;
 type OrderItem = typeof orderItems.$inferSelect;
@@ -16,7 +16,7 @@ export interface OrderRows {
   /** In the order of their position. */
   items: Pick<OrderItem, 'menuItemId' | 'name' | 'quantity' | 'unitPricePaise'>[];
   /** Oldest first. */
-  events: Pick<OrderEvent, 'type' | 'payload' | 'createdAt'>[];
+  events: Pick<OrderEvent, 'id' | 'type' | 'payload' | 'createdAt'>[];
 }
 
 /**
@@ -25,22 +25,8 @@ export interface OrderRows {
  */
 export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition): OrderDto {
   const { order, items, events } = rows;
-  const pickup = { lat: order.pickupLat, lng: order.pickupLng };
-  const dropoff = { lat: order.dropoffLat, lng: order.dropoffLng };
-  const eta = etaOf(
-    {
-      status: order.status,
-      hasRider: order.riderId !== null,
-      acceptedAt: order.acceptedAt,
-      assignedAt: order.assignedAt,
-      pickedUpAt: order.pickedUpAt,
-      avgPrepMinutes: rows.avgPrepMinutes,
-      pickup,
-      dropoff,
-    },
-    position,
-    now,
-  );
+  const facts = etaFactsOf(rows);
+  const eta = etaOf(facts, position, now);
   return {
     id: order.id,
     status: order.status,
@@ -62,10 +48,10 @@ export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition
       delivery_fee: toRupees(order.deliveryFeePaise),
       total: toRupees(order.totalPaise),
     },
-    pickup,
-    dropoff: { ...dropoff, address: order.dropoffAddress },
+    pickup: facts.pickup,
+    dropoff: { ...facts.dropoff, address: order.dropoffAddress },
     notes: order.notes,
-    eta: eta && { ...eta, eta_at: eta.eta_at.toISOString() },
+    eta: eta && toEtaDto(eta),
     promised_delivery_at: order.promisedDeliveryAt.toISOString(),
     is_late: isLate(order, eta, now),
     delay_reason: order.delayReason,
@@ -77,6 +63,21 @@ export function toOrderDto(rows: OrderRows, now: Date, position?: MovingPosition
     updated_at: order.updatedAt.toISOString(),
   };
 }
+
+export function etaFactsOf({ order, avgPrepMinutes }: OrderRows): EtaFacts {
+  return {
+    status: order.status,
+    hasRider: order.riderId !== null,
+    acceptedAt: order.acceptedAt,
+    assignedAt: order.assignedAt,
+    pickedUpAt: order.pickedUpAt,
+    avgPrepMinutes,
+    pickup: { lat: order.pickupLat, lng: order.pickupLng },
+    dropoff: { lat: order.dropoffLat, lng: order.dropoffLng },
+  };
+}
+
+export const toEtaDto = (eta: Eta): EtaDto => ({ ...eta, eta_at: eta.eta_at.toISOString() });
 
 /** Null before a rider accepts. */
 export function riderOf({ order, riderName, riderVehicle }: OrderRows): OrderRiderDto | null {

@@ -152,8 +152,13 @@ it('shows the rider', () => {
 
 it('shows the new status only in entries of status changes', () => {
   const events = [
-    { type: 'ORDER_PLACED', payload: {}, createdAt: at(0) },
-    { type: 'STATUS_CHANGED', payload: { from: 'PLACED', to: 'ACCEPTED' }, createdAt: at(1) },
+    { id: 1, type: 'ORDER_PLACED', payload: {}, createdAt: at(0) },
+    {
+      id: 2,
+      type: 'STATUS_CHANGED',
+      payload: { from: 'PLACED', to: 'ACCEPTED' },
+      createdAt: at(1),
+    },
   ];
 
   expect(dtoAt(2, {}, { events }).timeline).toEqual([
