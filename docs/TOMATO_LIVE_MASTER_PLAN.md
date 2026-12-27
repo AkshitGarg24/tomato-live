@@ -295,7 +295,7 @@ flowchart LR
   - *Offer expiry processor:* 30 s after an offer is created, expires it if it is still pending and triggers dispatch to the next rider.
   - *Sweepers:* repeatable jobs that recover from anything missed (§12.7).
 - The API and worker **never call each other**. They communicate through Postgres (shared data) and Redis (queues and pub/sub).
-- **Pub/sub → tracking gateway:** any process that changes an order publishes a message on that order's Redis channel. Whichever API process holds the customer's SSE connection is subscribed to that channel and forwards the message. This is what lets several API processes serve tracking correctly.
+- **Pub/sub → tracking gateway:** any process that changes an order publishes a message on that order's Redis channel. Whichever API process holds the customer's SSE connection is subscribed to that channel. It forwards rider positions directly; any other message is a signal to read the new timeline events from Postgres and send those (§14.1). This is what lets several API processes serve tracking correctly.
 
 ### 5.2 Process modes
 
@@ -362,7 +362,7 @@ sequenceDiagram
 
 1. Every important change writes an `order_events` row **in the same transaction** as the change. This table is the order's permanent timeline and the source for replaying missed tracking events.
 2. **After the transaction commits**, the same code publishes the event on Redis pub/sub and, where needed, enqueues a job (for example dispatch after READY).
-3. If the process crashes between step 1 and step 2, the change is still saved; only the notification is missed. Sweepers detect the stuck state (for example a READY order with no offer and no rider) and enqueue the job again **within 10 seconds** (60 seconds for an order that is READY for 2 minutes or longer). If a worker crashes in the middle of a job, another one takes the job over within about 15 seconds. A customer who missed a live message receives the current state from the snapshot on reconnect.
+3. If the process crashes between step 1 and step 2, the change is still saved; only the notification is missed. Sweepers detect the stuck state (for example a READY order with no offer and no rider) and enqueue the job again **within 10 seconds** (60 seconds for an order that is READY for 2 minutes or longer). If a worker crashes in the middle of a job, another one takes the job over within about 15 seconds. A customer who missed a live message receives it within 30 seconds from the check of their open stream (§14.2), or on reconnect.
 
 This trades a rare 10-second delay after a crash for a much simpler design than a fully guaranteed delivery pipeline. 🟡 D31
 
@@ -491,7 +491,7 @@ tomato-live/
 
 All ids are **UUIDs**. Timestamps are `timestamptz` (UTC). Money is stored as **integer paise** and shown in JSON as rupees (§10.6).
 
-**Clock rule:** offer expiry, idempotency and webhook de-duplication decisions use the **database clock**. The accept check uses `clock_timestamp()` (the actual current time), not `now()` (which in Postgres is the time the transaction started). Rider last-seen and webhook freshness use the server clock; the hosting platform keeps server clocks synchronised.
+**Clock rule:** offer expiry, idempotency and webhook de-duplication decisions use the **database clock**. The accept check uses `clock_timestamp()` (the actual current time), not `now()` (which in Postgres is the time the transaction started). Rider last-seen and webhook freshness use the server clock, and so do the order of two pings and the ETA after a ping, which only decide what is shown; the hosting platform keeps server clocks synchronised.
 
 ### 8.1 Entity diagram
 
@@ -840,7 +840,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | 415 | Request body in an unsupported charset or compression |
 | 422 | Idempotency key reused with a different body; unknown menu item; restaurant closed |
 | 429 | Rate limited (`Retry-After` header) |
-| 500 / 503 | Server error / dependency down (readiness check; location ping without Redis), or no database connection or lock free within 5 s (safe to try again) |
+| 500 / 503 | Server error / dependency down (readiness check; location ping or new tracking stream without Redis), or no database connection or lock free within 5 s (safe to try again) |
 
 ### 10.4 Error codes
 
@@ -871,7 +871,7 @@ Validation errors list fields (at most the first 50 problems) in `details.fields
 | `RESTAURANT_CLOSED` | 422 | Restaurant not taking orders |
 | `RATE_LIMITED` | 429 | Too many requests |
 | `INTERNAL_ERROR` | 500 | Unexpected |
-| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again. Also a location ping while Redis is not reachable: it may have been stored, but sending it again is always safe |
+| `SERVICE_UNAVAILABLE` | 503 | Postgres or Redis not reachable (readiness check); or no database connection or lock was free within 5 s, or a transaction still failed after 3 repetitions. Nothing was saved, so the client can try again. Also a location ping while Redis is not reachable: it may have been stored, but sending it again is always safe. Also a new tracking stream while Redis is not reachable |
 
 ### 10.5 Order JSON
 
@@ -997,9 +997,10 @@ Also [ours]: `GET /api/orders?status=&limit=&cursor=` — the caller's orders (a
 
 Details in §14.
 
-- Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`.
+- Headers: `Content-Type: text/event-stream`, `Cache-Control` with `no-cache`, `no-store` and `no-transform` (the last one also forbids proxies to compress the stream), `Connection: keep-alive`, `X-Accel-Buffering: no`.
 - Auth: `Authorization: Bearer` only (D34).
 - On connect: one `snapshot` event, then live events: `status`, `dispatch`, `assignment`, `location`, `eta`, `delay`, a heartbeat comment every 15 s, and `end` after DELIVERED / CANCELLED.
+- Errors before the stream starts: `400` (the id is no UUID), `401`, `404` (missing or not visible), `503` (Redis or Postgres not reachable, or the server is shutting down).
 
 ### 11.7 `POST /api/riders/:id/location` [fixed]
 
@@ -1232,6 +1233,8 @@ COMMIT;
 
 The time is read once, after the lock. With a second reading, an offer accepted in the last moment could be saved with a time after `expires_at`.
 
+The answer needs the ETA, and so the rider's position from Redis. It is added after the commit, for an accept and for every status change, so that a slow Redis never keeps the order locked.
+
 After commit: add the order to `rider:{id}:orders` (tracking fan-out), publish `assignment` to the order channel, and run the matcher if the rider has capacity left. The expiry job for this offer will find it no longer PENDING and do nothing.
 
 **What each guard prevents:**
@@ -1369,15 +1372,16 @@ ETA is not computed in the ping path. The process that holds the customer's SSE 
 ### 14.1 SSE stream
 
 1. Client opens `GET /api/orders/:id/track` with a token. The server checks permission.
-2. The server subscribes to `chan:order:{id}` and sends a `snapshot`: the Order JSON, the rider's latest position (from `rider:{id}:loc`) and the current ETA.
-3. Live events follow as they are published.
+2. The server subscribes to `chan:order:{id}` and sends a `snapshot`: the Order JSON, the rider's latest position (from `rider:{id}:loc`, not for an order that has ended, so that nobody can follow a rider later) and the current ETA.
+3. Live events follow. A `location` message is sent on directly. Any other message is only a signal: the server reads all timeline events after the last one it has sent from Postgres, and sends those. So no event is sent twice or in the wrong order. At most 3 such reads run at a time in each process, so that streams never take the database connections of other requests.
 4. A heartbeat comment (`: ping`) every 15 s keeps proxies from closing the idle connection.
 5. After `DELIVERED` or `CANCELLED` the server sends `end` and closes.
+6. The token is checked when the stream opens. The access to the order is checked again at every read from Postgres: the stream of a rider with a pending offer (§4.3) is closed without `end` when the offer ends and they did not get the order.
 
 **Event ids and reconnect:**
 - Events that come from the `order_events` table (`status`, `dispatch`, `assignment`, `delay`) carry `id: <order_events.id>`.
-- `location` and `eta` events carry **no id**, so the client's last-event id always points at the latest timeline event.
-- On reconnect the client sends `Last-Event-ID` (our frontend does this itself, because it uses `fetch`). The server replays timeline events with a larger id **from Postgres**, then sends the latest position and ETA. Old positions are not replayed; only the latest matters.
+- `snapshot`, `location`, `eta` and `end` have no id of their own. They **repeat the id of the latest timeline event**, so the client's last-event id always points at it.
+- On reconnect the client sends `Last-Event-ID` (our frontend does this itself, because it uses `fetch`). The server replays timeline events with a larger id **from Postgres**, then sends a `snapshot` with the latest position and ETA, as on every connect. Old positions are not replayed; only the latest matters.
 
 Because every API process subscribes for its own connected clients, a ping received by one instance reaches a customer connected to another.
 
@@ -1386,6 +1390,7 @@ id: 1043
 event: status
 data: {"order_id":"…","status":"PICKED_UP","at":"2026-12-21T08:41:07Z"}
 
+id: 1043
 event: location
 data: {"order_id":"…","lat":28.6151,"lng":77.2101,"heading":90,"at":"2026-12-21T08:41:10Z","eta":{"eta_at":"2026-12-21T08:49:00Z","eta_seconds":470,"stage":"TO_CUSTOMER"}}
 
@@ -1396,14 +1401,19 @@ data: {"order_id":"…","lat":28.6151,"lng":77.2101,"heading":90,"at":"2026-12-2
 
 | Event | When | Payload |
 |---|---|---|
-| `snapshot` | On connect | Order JSON + rider position + ETA |
+| `snapshot` | On connect | The Order JSON (with its ETA) plus `order_id` and `rider_location: { lat, lng, heading, at }`, which is `null` without a known position and for an order that has ended |
 | `status` | Status change | `status`, `at` |
-| `dispatch` | Searching / offered / no rider available | `dispatch_status`, `attempt` (no rider identity before acceptance) |
+| `dispatch` | Offered / searching again after a decline or expiry / no rider available | `dispatch_status`, `attempt` (no rider identity before acceptance) |
 | `assignment` | Rider accepted | `rider: { id, name, vehicle }` |
-| `location` | Ping from the assigned rider | `lat, lng, heading, at, eta` |
-| `eta` | ETA changed without a ping (status change) | `eta` |
+| `location` | Ping from the assigned rider; also once right after `assignment`, if a position is known | `lat, lng, heading, at, eta` |
+| `eta` | ETA changed without a ping: after a status change, after an assignment without a known position, or found by the check every 30 s | `eta` |
 | `delay` | Classifier marks the order late | `reason_code` |
 | `end` | Terminal state | `status` |
+
+- Every event has `order_id` and `at`, except that a `snapshot` has no `at`.
+- `status: READY` also means that the search for a rider has started. The first `dispatch` event follows, usually in less than 1 s.
+- **Check every 30 s:** each open stream reads its order from Postgres and the latest position from Redis, and sends what it has missed. It sends an `eta` if no position was sent since the last check and the arrival time has moved by 30 s or more.
+- `delay` is added with the delay classifier (Section 9 of the roadmap).
 
 ### 14.3 ETA model
 
@@ -1418,7 +1428,9 @@ Three stages:
 - Each leg = straight-line distance × a road factor ÷ speed. Speed comes from the rider's recent pings when available, otherwise a city default, within fixed bounds.
 - Remaining prep time = restaurant's `avg_prep_minutes` minus time since ACCEPTED, never below zero, and zero once the order is READY.
 - The constants (road factor, default speed, bounds, allowances, handover times, smoothing) live in code with comments, not in this plan.
-- The shown ETA never goes below 1 minute before delivery, and changes between updates are smoothed so it does not jump back and forth.
+- The shown ETA never goes below 1 minute before delivery, and changes between updates are smoothed so it does not jump back and forth. Only the stream smooths, because `GET` has no earlier value.
+- The speed comes from the latest ping. A rider who stands still counts as unknown speed, because a red light says nothing about the rest of the ride.
+- Without a known position of the rider, typical times are used, counted from the assignment or the pickup. A silent rider counts at their last position, so the arrival time moves later.
 - `promised_delivery_at` = ETA at order creation + 5 minutes. The order is late when the current ETA (or the delivery time) is after it. This includes unpaid orders: their ETA moves with the clock, so they become late after about 5 minutes, and the delay reason is `PAYMENT_PENDING` (§16.4). 🟡 D24
 
 **"Sensible" is measured:** the simulator records each order's predicted delivery time at assignment and the actual delivery time, and the load-test report shows the median and p90 error.
@@ -1755,8 +1767,8 @@ The 10-minute default is long enough for every order to complete its full lifecy
 
 | Signal | Detail |
 |---|---|
-| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `location.carried_failed` when an order could not be added to or removed from `rider:{id}:orders` (a sweeper repairs the list), `job.retried` when a background job failed and is repeated, `job.failed` when it failed for the last time, `job.register_failed` when a repeating job could not be registered (it is tried again), `job.add_failed` when a job could not be added (a sweeper finds the work), `dispatch.publish_failed` when a dispatch message could not be published, `order.timed_out` when the system cancelled an order because of a time limit, `housekeeping.done` with the number of refunds and deleted keys, `sweeper.item_failed` when a sweeper failed for one order or offer (it goes on with the others, and the next run tries it again) |
-| Metrics (`/metrics`) | request duration by route, time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth. The API reports all of them, because the worker has no port: offers are counted in Postgres, jobs in Redis |
+| Logs | JSON (pino): method, path, status, duration, `request_id`, user id, role. Domain events: `offer.created`, `offer.expired`, `rider.assigned`, `webhook.rejected` with reason, `webhook.ignored` for a payment without an order, `mock_provider.failed` when our own webhook does not answer, `riders.offline` when the sweeper removed riders, `location.publish_failed` when a stored ping or a removed rider could not be published, `location.carried_failed` when an order could not be added to or removed from `rider:{id}:orders` (a sweeper repairs the list), `job.retried` when a background job failed and is repeated, `job.failed` when it failed for the last time, `job.register_failed` when a repeating job could not be registered (it is tried again), `job.add_failed` when a job could not be added (a sweeper finds the work), `dispatch.publish_failed` when a dispatch message could not be published, `order.publish_failed` when a status change could not be published, `tracking.read_failed` when an open stream could not read its order or position (it stays open and tries again), `order.timed_out` when the system cancelled an order because of a time limit, `housekeeping.done` with the number of refunds and deleted keys, `sweeper.item_failed` when a sweeper failed for one order or offer (it goes on with the others, and the next run tries it again) |
+| Metrics (`/metrics`) | request duration by route (without SSE streams), time to assign, offers by result, riders online, riders overdue (silent for 15 s more than allowed but not removed: the offline sweeper has stopped), pings, SSE connections, webhooks by result, queue depth. The API reports all of them, because the worker has no port: offers are counted in Postgres, jobs in Redis |
 | Health | `/health/live` (checked by the hosting platform; the app refuses to start if Postgres or Redis is unreachable), `/health/ready` (used by the smoke test and uptime monitor) |
 | Dashboard | `/api/admin/stats` exposes the same numbers for the ops screen |
 
@@ -1811,8 +1823,8 @@ Alternatives considered: Render (paid instance per service, usually higher total
 1. CI green on `main`. CI builds an image only to check it.
 2. Railway builds and deploys `api` (`PROCESS_ROLE=api`) and `worker` (`PROCESS_ROLE=worker`), each from the same commit and `Dockerfile`.
 3. Migrations run before each new version starts, as the pre-deploy command of both `api` and `worker`. A Postgres advisory lock lets one of them migrate while the other waits, so each migration is applied once (D36). The old version still runs on the new schema during a deploy, so migrations only add things; removing or renaming takes two deploys. The same command then creates the first admin if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set and that user does not exist yet (D37).
-4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE connections, finishes running jobs (for at most 5 s), then exits.
-5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. Section 10 adds the audit.
+4. Health checks gate the rollout. On shutdown (`SIGTERM`) the app stops accepting requests, closes SSE streams together with their connections, finishes running jobs (for at most 5 s), then exits.
+5. `npm run smoke -- <live URL>`, started by hand, checks `/health/live`, `/health/ready`, `/docs`, `/docs-json`, the error format, that the eval hook creates actors whose tokens work, that a rider can send a location but only a valid one and only for themselves, and an order: create it, repeat it with the same `Idempotency-Key`, read it, request ACCEPTED without a payment (`409`), send a forged webhook (`400`), pay it, repeat the webhook (`409`), cancel it. From Section 7, a second order goes on from the payment: READY → offer → accept → PICKED_UP → DELIVERED. From Section 8, its tracking stream must show every step in time. Section 10 adds the audit.
 
 ### 25.4 Local
 

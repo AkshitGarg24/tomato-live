@@ -4,8 +4,8 @@
 
 ## Current status
 
-- **Current section:** 8 — Live tracking & ETA ⬜ not started (Track B). Next: `/clear`, then prompt P2 for Section 8. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
-- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25 and 2026-12-26 in the change log
+- **Current section:** 8 — Live tracking & ETA 🟨 in progress (Track B), design approved (`docs/sections/08-tracking-eta.md`). Next: `/clear`, then prompt P6 for batch B1. Sections 1 to 7 are done (`docs/sections/01-foundations.md`, `docs/sections/02-database-schema.md`, `docs/sections/03-auth-eval.md`, `docs/sections/04-orders.md`, `docs/sections/05-payments.md`, `docs/sections/06-locations.md`, `docs/sections/07-dispatch.md`)
+- **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
 
@@ -20,7 +20,7 @@
 | 5 | Payments: signed webhook, stale / forged / duplicate (409), mock provider, signing script | 15, 11.10, 11.14 | ✅ |
 | 6 | Rider locations: Redis GEO, last-seen, search for nearby riders, BullMQ setup, offline sweeper | 13, 11.7 | ✅ |
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
-| 8 | Live tracking & ETA (SSE) | 14, 11.6 | ⬜ |
+| 8 | Live tracking & ETA (SSE) | 14, 11.6 | 🟨 |
 | 9 | AI support: OpenAI tools, status check, fallback, delay classifier | 16, 11.12 | ⬜ |
 | 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ⬜ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | ⬜ |
@@ -48,6 +48,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 8 design**, approved by the owner part by part. Part 1: §14.2 (an open stream checks its order every 30 s; the `delay` event comes with Section 9). Part 2: §14.1 (`location` and `eta` repeat the id of the latest timeline event, because Nest would number them itself). Part 3: §14.1, §14.2 (`snapshot` on every connect, also after missed events; it is the Order JSON plus `order_id` and `rider_location`). Part 4: §10.3, §10.4, §11.6 (503 for a new stream while Redis is down), §14.1 (the stream of a rider closes when their offer ends without an accept). Comparison with the plan (M1–M14): §5.1, §5.4, §14.1 (messages other than positions are a signal to read from Postgres; missed messages are found within 30 s), §8 and `CLAUDE.md` (server clock for the order of pings and the ETA after a ping), §11.6 (`Cache-Control`, errors), §12.4 (position and ETA are added to an answer after the commit), §14.2 (`order_id` and `at` in every event, meaning of `status: READY`), §14.3 (smoothing, speed, rider without a position), §23, §25.3 (log lines, metric, shutdown, smoke check). Design review (`docs/reviews/section-08/`, 19 findings, all resolved with the owner): §11.6 (503 during the shutdown), §14.1 (no rider position for an order that has ended; at most 3 reads of streams at a time), §14.2 (`location` right after `assignment`). No decision of §26 changed.
 - **2026-12-27 — Master plan matched to Section 7** after the drift check (`docs/reviews/section-07/drift.md`), approved by the owner: §5.5 (`riders` calls no module), §12.4, §28 (deadlocks are rare and repeated; refunds lock orders themselves), §12.5, §28 (at most one of accept and expiry succeeds), §12.7 (locked orders wait for the next refund run). No design decision changed.
 - **2026-12-27 — Section 7, batch B6**, approved by the owner: §12.7 (housekeeping refunds first, then deletes old keys), §23 (log lines `order.timed_out`, `housekeeping.done`, `sweeper.item_failed`). No decision of §26 changed.
 - **2026-12-27 — Section 7, batch B5**, approved by the owner: §23 (`location.carried_failed` also when an order could not be removed). No decision of §26 changed.
@@ -156,6 +157,11 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 8 design written part by part with the owner (10 tasks, 5 batches), reviewed twice by `design-reviewer` (19 findings, all resolved) and approved by the owner; no code yet. Reports: `docs/reviews/section-08/`.
+  - **Stopped at:** the section file, the reports and the changes of the master plan and `CLAUDE.md` are not committed; the owner commits them.
+  - **Next:** commit them, `/clear`, then P6 for B1 (tasks 8.1–8.2: the ETA for all stages, also in every Order JSON).
+  - **Remember later:** Section 9 adds the `delay` event to the stream. Section 10 measures how exact the ETA is, and the load of many open streams.
+  - **Open questions:** none.
 - 2026-12-27: **Section 7 closed.** Everything is live on commit `813330f`: smoke check 9 of 9, an offer moved to the next rider, the new metrics show the right numbers, and the owner found no `job.failed` in the log of `worker`.
   - **Stopped at:** the closing notes are committed, not pushed. They change only documents.
   - **Next:** push, `/clear`, then P2 for Section 8 (Live tracking & ETA, Track B).
