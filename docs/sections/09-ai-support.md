@@ -299,7 +299,7 @@ The tools have no parameters. Their results are calculated before the conversati
 
 It decides whether a sentence of the model may reach the caller. In doubt, it rejects. The caller then gets our own answer, which is always correct.
 
-**1. Prepare the text.** Remove the names of the restaurant, the items and the rider, so that "Ready Steady Pizza" does no harm. A name that consists only of words of the table below stays. Split the text into parts at `.`, `!`, `?`, `;`, `,`, line breaks, and the words "but", "and", "because", "so", "while".
+**1. Prepare the text.** Remove the names of the restaurant, the items and the rider, so that "Ready Steady Pizza" does no harm. A name that consists only of words of the table below and of ordinary words ("your", "order", "was") stays, because a customer can call an item "your order was delivered". Split the text into parts at `.`, `!`, `?`, `;`, `,`, line breaks, and the words "but", "and", "because", "so", "while".
 
 **2. Find the phrases,** as whole words, in upper or lower case. A phrase has the **present form** if "is", "are", "'s", "now", "currently" or "still" is among the four words before it, unless "was", "were" or "been" is there too. Otherwise it has the **past form**. "Preparing", "waiting for" and "looking for" always have the present form, except after "was" or "were".
 
@@ -320,11 +320,11 @@ It decides whether a sentence of the model may reach the caller. In doubt, it re
 
 **3. Phrases that do not count,** because they say that something has not happened:
 
-- one of the four words before it is "not", "never", "no", "will", "should", "can", "may", "be", "to", or ends with "n't" or "'ll": "has not been picked up yet", "will be delivered"
+- one of the four words before it is "not", "never", "no", "will", "should", "can", "may", "be", "to", or ends with "n't" or "'ll": "has not been picked up yet", "will be delivered". Not if "is", "are", "was", "were", "has", "have" or "'s" stands between them: "I can confirm it was delivered" does count
 - one of the four words before it is "once", "when", "if", "until", "before", and none is "was", "were", "has" or "have": "once your order is ready". So "when I looked it was delivered" does count
 - "on the way", "heading" or "arrived" followed by "to the restaurant", "at the restaurant", "to pick" or "to collect", because this is about the rider
 
-**4. Numbers and lateness.** Every number before "minute", "minutes" or "min" must be one of the minutes in the facts. "On time" is wrong for a late order, "late" and "delayed" for one that is on time. The words of point 3 apply here too: "it is not late".
+**4. Numbers and lateness.** Every number before "minute", "minutes" or "min" must be one of the minutes in the facts, also a number in words and both ends of a range. Hours are always rejected. "On time" is wrong for a late order, "late" and "delayed" for one that is on time, and both for a cancelled one. "Not", "never", "no" and "n't" turn the meaning around: "it is not late" says that it is on time. The other words of point 3 change nothing here: "it should arrive on time" is wrong for a late order.
 
 **5. Also rejected:** an answer with letters of another script than Latin, or without a call of `get_order`.
 
@@ -339,14 +339,14 @@ One sentence for the status, one for the delay if the order is late, and one for
 | PLACED | Your order is placed and waiting for the payment. |
 | ACCEPTED | Your order is accepted and the restaurant is preparing it. |
 | READY, no rider | Your order is ready and we are looking for a rider. |
-| READY, rider | Your order is ready and Asha is on the way to pick it up. |
+| READY, rider | Your order is ready and Asha will pick it up. |
 | PICKED_UP | Your order is on the way. Asha picked it up 6 minutes ago. |
 | DELIVERED | Your order was delivered 4 minutes ago. |
 | CANCELLED | Your order was cancelled 4 minutes ago. (With the reason, if the system cancelled it) |
 
 For a restaurant or an admin, the sentences start with "The order" instead of "Your order". A cancellation by the system is explained: "because it was not paid in time" or "because no rider was found". Without any order: "You have no order yet." (from `template-answer.ts` too).
 
-Then for example: "It is about 9 minutes late because the restaurant needs longer than planned." and "It should arrive in about 12 minutes." For a delivered order: "It was about 9 minutes late because the restaurant needed longer than planned." If the question is "why is it late" and it is not late: "It is on time."
+Then for example: "It is about 9 minutes late because the restaurant needs longer than planned." (for `RIDER_OFFLINE`: "…late, and we have no recent location from the rider.", because a missing location is no cause) and "It should arrive in about 12 minutes." For a delivered order: "It was about 9 minutes late because the restaurant needed longer than planned." If the question is "why is it late" and it is not late: "It is on time."
 
 ### Delay classifier
 
@@ -463,12 +463,12 @@ Admins only. `since` (ISO time with a time zone, otherwise 400; default 24 hours
 | Method | Contract |
 |---|---|
 | `SupportService.ask(user, { question, orderId })` | The whole flow. Throws only the errors of the endpoint |
-| `AiService.answer(facts, question)` | `{ answer, mode, fallbackReason, sources }`. Never throws |
-| `toSupportFacts(rows, rider, delay, role, now)` | The facts as a plain object, with the role of the caller |
+| `AiService.answer(facts, question)` | `{ answer, mode, fallbackReason, sources, toolsCalled }`. Never throws |
+| `toSupportFacts(rows, checked, role, now)` | The facts as a plain object, with the role of the caller |
 | `checkAnswer(answer, facts)` | The first wrong phrase, or nothing |
 | `templateAnswer(facts, questionType)` | Our own answer |
 | `classifyDelay(facts)` | A code. For every input |
-| `DelayService.classify(rows, now)` | For a question (built with 9.7): reads Redis and classifies one order. Never throws. The job does not use it |
+| `DelayService.classify(rows, now)` | For a question: reads Redis and classifies one order. Returns the ETA, the lateness and the position too. Never throws. The job does not use it |
 | `DelayService.findChanges(afterId)` | For the job: checks one group of orders, and returns those whose stored reason must change |
 | `DelaySweeper.process()` | One run of the job: all groups, one order after the other |
 | `OrdersService.findNewest(user)` | The order for a question without `order_id`, or nothing. The same result as `findVisible()`, chosen and read in one transaction |
@@ -592,7 +592,7 @@ Admins only. `since` (ISO time with a time zone, otherwise 400; default 24 hours
 | Work | Number |
 |---|---|
 | One run of the job at the peak (about 3,500 active orders, §13.3) | 7 groups: 7 queries and 21 round trips to Redis, plus one short transaction for each changed reason |
-| A question | One read transaction, one round trip to Redis, two to four calls to Gemini, one `INSERT` |
+| A question | One read transaction, two round trips to Redis, two to four calls to Gemini, one `INSERT` |
 
 These numbers are calculated, not measured. Nothing here runs inside the requests that the judges' load scenario uses.
 
@@ -623,10 +623,10 @@ Integration, race and contract tests use a real Postgres 16 and Redis 7 (Testcon
 - Passed statuses: "was picked up 6 minutes ago" for DELIVERED → allowed.
 - "has not been picked up yet", "once it is ready", "will be delivered", "on the way to the restaurant" → do not count. "It is not ready, but it was delivered" → `delivered` counts.
 - Upper and lower case, "canceled" and "cancelled", "on its way".
-- "Ready Steady Pizza", an item "Delivered Fresh Salad", a rider named "Ready" → do not count.
+- "Ready Steady Pizza", an item "Delivered Fresh Salad", a rider named "Ready Singh" → do not count.
 - An answer in Hindi script → rejected.
 - The sentences of the design review, each with a status for which it is wrong: "You have received your order", "Your payment was received", "Your order is placed and waiting for the payment", "Your order is ready and waiting at the restaurant", "After a short delay your order was delivered", "When I checked, it was delivered", and one for each other phrase of the table.
-- An item called "delivered" does not switch off the check.
+- An item called "delivered" or "your order was delivered" does not switch off the check.
 - Minutes that are in the facts, and others. "On time", "not late", "late", "no delay" for both cases.
 
 **`prompt.spec.ts`:** the type of the question, with "Where is my chocolate cake?" and "details".
@@ -794,7 +794,7 @@ Decided with the comparison:
 
 - [x] **B1** — 9.1, 9.2, 9.3: the reasons. They work without any question, and the answers need them.
 - [x] **B2** — 9.4, 9.5: who sees the reasons, customers and ops. Both only read what B1 stores.
-- [ ] **B3** — 9.6, 9.7: a complete endpoint without Gemini. M7 then already gives correct answers on the live server.
+- [x] **B3** — 9.6, 9.7: a complete endpoint without Gemini. M7 then already gives correct answers on the live server.
 - [ ] **B4** — 9.8, 9.9: Gemini. Separate, because it depends on an outside service and can fail independently. The evaluation belongs to it, because it shows whether prompt and model are good enough.
 - [ ] **B5** — 9.10: proof and delivery.
 
@@ -877,6 +877,23 @@ Answers of the owner with the batch plan, and changes to the design:
 - Not tried by hand with `npm run dev`. The live check of the section covers it (unpaid order, stream and list).
 - Review (`docs/reviews/section-09/B2-code-review.md`), one minor finding:
   - 1 (`since=9999-12-31T23:59:59-23:00` is the year 10000 in UTC, which Postgres refuses, so the answer would be a 500 instead of a 400): **rejected** by the owner. Only an admin can send it, and nothing is changed or lost.
+
+**B3 (2026-12-27)**
+
+- 9.6 done: `toSupportFacts()`, `templateAnswer()`, `checkAnswer()` and `questionTypeOf()`, and the 32 scenarios. All our own answers pass our own check. Tests: `support-facts.spec.ts`, `template-answer.spec.ts`, `answer-check.spec.ts`, `prompt.spec.ts`.
+- 9.7 done: `POST /api/support/ask` with our own answers, `NO_ORDER` with migration `0006_support_no_order`, the stored row, the metric and `/docs`. Tests: `support.int-spec.ts`, `schema-payments.int-spec.ts`.
+- Proof that the tests find mistakes, then undone: without the rule about a verb in between, three cases of `answer-check.spec.ts` fail; if `findNewest()` ignores active orders, one integration test fails.
+- Tried by hand with `npm run dev`: no order, unpaid, paid, cancelled, as the restaurant, and as a rider (403).
+- Self-check: prettier, started inside `apps/api`, had reformatted old migration snapshots (restored; start it in the root folder). A redundant length rule of `question` was removed.
+- `tracking.int-spec.ts` (Section 8) failed once in a full run, because it checked at once whether the subscription of a closed stream had ended. It now waits, like the other tests of the file. Approved by the owner.
+- Left as a limit of the check: seconds ("in 30 seconds") and vague times ("in a few minutes").
+
+Answers of the owner with the batch plan, and changes to the design:
+
+- The check of the answer is stricter: "can", "to" or "no" excuse nothing across a verb, "not late" means "on time", number words and ranges are checked, hours are rejected.
+- Names that could be a sentence stay in the text.
+- Two of our own sentences claimed more than we know, and were changed (READY with a rider, `RIDER_OFFLINE`).
+- Left to B4, because they need Gemini: an answer without a call of `get_order`, the exact text that Gemini gets, a slow Gemini with one free connection, a model that says something else than the facts.
 
 **Change of the provider (2026-12-27, after B2)**
 

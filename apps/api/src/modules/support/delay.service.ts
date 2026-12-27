@@ -4,9 +4,14 @@ import { withTimeout } from '../../common/with-timeout';
 import { type LatestPosition, LocationService } from '../location/location.service';
 import { RiderStopsService } from '../location/rider-stops.service';
 import { type ActiveOrder, OrderDelayService } from '../orders/order-delay.service';
-import { delayFactsOf, etaFactsOf } from '../orders/to-order-dto';
-import { etaOf } from '../tracking/eta';
-import { classifyDelay, type DelayReason, type KnownPosition } from './delay-classifier';
+import { delayFactsOf, etaFactsOf, type OrderRows } from '../orders/to-order-dto';
+import { type Eta, etaOf } from '../tracking/eta';
+import {
+  classifyDelay,
+  type DelayFacts,
+  type DelayReason,
+  type KnownPosition,
+} from './delay-classifier';
 
 type RiderPosition = LatestPosition & KnownPosition;
 
@@ -17,6 +22,16 @@ export interface DelayChange {
   reason: DelayReason | null;
 }
 
+/** What is known about one order at the time of a question. */
+export interface CheckedOrder {
+  /** Null if the order has ended. */
+  eta: Eta | null;
+  isLate: boolean;
+  arrivalAt: Date;
+  reason: DelayReason | 'ON_TIME';
+  position: DelayFacts['position'];
+}
+
 export interface CheckedGroup {
   changes: DelayChange[];
   /** The last order of a full group. After it, there can be more. */
@@ -24,6 +39,7 @@ export interface CheckedGroup {
 }
 
 const GROUP_SIZE = 500;
+const FAILED_OFFERS = ['OFFER_DECLINED', 'OFFER_EXPIRED'];
 const POSITIONS_LIMIT_MS = 1_000;
 // An order at the limit would otherwise change with every check.
 const CLEARLY_ON_TIME_MS = 60_000;
@@ -55,6 +71,44 @@ export class DelayService {
     return { changes, lastId: group.length === GROUP_SIZE ? group.at(-1)!.order.id : undefined };
   }
 
+  /**
+   * Checks one order for a question, and stores nothing. Never throws: without an answer from Redis
+   * within a second, the position counts as not checked.
+   */
+  async classify(rows: OrderRows, now: Date): Promise<CheckedOrder> {
+    const position = await this.positionFor(rows.order);
+    const eta = etaOf(etaFactsOf(rows), typeof position === 'object' ? position : undefined, now);
+    const facts = delayFactsOf(rows, eta, now);
+    const failedOffers = rows.events.filter(({ type }) => FAILED_OFFERS.includes(type)).length;
+    return {
+      eta,
+      isLate: facts.isLate,
+      arrivalAt: facts.arrivalAt,
+      reason: classifyDelay({ ...facts, failedOffers, position }),
+      position,
+    };
+  }
+
+  private async positionFor({
+    id,
+    status,
+    riderId,
+  }: OrderRows['order']): Promise<RiderPosition | 'NONE' | 'NOT_CHECKED'> {
+    if (!riderId || status === 'DELIVERED' || status === 'CANCELLED') return 'NOT_CHECKED';
+    try {
+      return await withTimeout(this.readPosition(riderId), POSITIONS_LIMIT_MS);
+    } catch (error) {
+      this.logger.warn({ err: error, order_id: id }, 'order.position_failed');
+      return 'NOT_CHECKED';
+    }
+  }
+
+  private async readPosition(riderId: string): Promise<RiderPosition | 'NONE'> {
+    const latest = (await this.location.latestPositions([riderId])).get(riderId);
+    if (!latest) return 'NONE';
+    return this.toRiderPosition(latest, await this.stops.standingSeconds(riderId, latest));
+  }
+
   /** Riders without a position are missing. Returns nothing if Redis does not answer in time. */
   private async positionsFor(
     group: ActiveOrder[],
@@ -71,19 +125,19 @@ export class DelayService {
   private async readPositions(riderIds: string[]): Promise<Map<string, RiderPosition>> {
     const latest = await this.location.latestPositions(riderIds);
     const standing = await this.stops.track(latest);
-    // The server clock, as for every last-seen time (master plan §8).
-    const now = Date.now();
     return new Map(
-      [...latest].map(([id, position]) => [
-        id,
-        {
-          ...position,
-          silentSeconds: (now - position.at.getTime()) / 1_000,
-          offlineAfterSeconds: this.config.RIDER_OFFLINE_SECONDS,
-          standingSeconds: standing.get(id)!,
-        },
-      ]),
+      [...latest].map(([id, position]) => [id, this.toRiderPosition(position, standing.get(id)!)]),
     );
+  }
+
+  private toRiderPosition(position: LatestPosition, standingSeconds: number): RiderPosition {
+    return {
+      ...position,
+      // The server clock, as for every last-seen time (master plan §8).
+      silentSeconds: (Date.now() - position.at.getTime()) / 1_000,
+      offlineAfterSeconds: this.config.RIDER_OFFLINE_SECONDS,
+      standingSeconds,
+    };
   }
 }
 

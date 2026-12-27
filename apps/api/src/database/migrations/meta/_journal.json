@@ -43,6 +43,13 @@
       "when": 1798258928348,
       "tag": "0005_order_lists",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798377875403,
+      "tag": "0006_support_no_order",
+      "breakpoints": true
     }
   ]
 }

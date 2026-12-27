@@ -1,0 +1,2 @@
+ALTER TABLE "support_interactions" DROP CONSTRAINT "support_interactions_fallback_reason";--> statement-breakpoint
+ALTER TABLE "support_interactions" ADD CONSTRAINT "support_interactions_fallback_reason" CHECK ("support_interactions"."fallback_reason" IN ('NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED', 'NO_ORDER'));

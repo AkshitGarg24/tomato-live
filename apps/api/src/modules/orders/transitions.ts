@@ -26,6 +26,9 @@ const TRANSITIONS: Record<OrderStatus, Partial<Record<OrderStatus, Actor[]>>> = 
   CANCELLED: {},
 };
 
+/** An order in one of them has not ended. */
+export const ACTIVE_STATUSES = ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP'] as const;
+
 /** Whether this role may request the status at all. If not, it gets a 403 for every order. */
 export function mayRequest(role: Role, to: OrderStatus): boolean {
   // No transition leads to PLACED, so everyone gets the 409 of an illegal change.

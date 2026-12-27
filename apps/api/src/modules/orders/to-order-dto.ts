@@ -10,6 +10,7 @@ type OrderEvent = typeof orderEvents.$inferSelect;
 
 export interface OrderRows {
   order: Order;
+  restaurantName: string;
   avgPrepMinutes: number;
   /** Null before a rider accepts. */
   riderName: string | null;

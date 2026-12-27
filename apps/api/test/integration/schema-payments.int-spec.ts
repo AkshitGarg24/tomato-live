@@ -117,7 +117,7 @@ describe('support_interactions', () => {
       .values({
         userId,
         question: 'Where is my order?',
-        answer: 'You have no active order.',
+        answer: 'You have no order yet.',
         mode: 'llm',
         toolsCalled: [],
         latencyMs: 900,
@@ -130,7 +130,7 @@ describe('support_interactions', () => {
     expect(await addInteraction()).toMatchObject([{ orderId: null, fallbackReason: null }]);
   });
 
-  it.each(['NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED'] as const)(
+  it.each(['NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED', 'NO_ORDER'] as const)(
     'accepts the fallback reason %s',
     async (fallbackReason) => {
       await addInteraction({ mode: 'fallback', fallbackReason });

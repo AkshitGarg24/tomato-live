@@ -17,6 +17,7 @@ import { classifyDelay, type DelayReason } from '../support/delay-classifier';
 import { addOrderEvent } from './order-events';
 import { type LockedOrder, OrdersService } from './orders.service';
 import { delayFactsOf } from './to-order-dto';
+import { ACTIVE_STATUSES } from './transitions';
 
 type Order = typeof orders.$inferSelect;
 
@@ -30,8 +31,6 @@ export interface ActiveOrder {
   /** The time of the database. */
   now: Date;
 }
-
-const ACTIVE = ['PLACED', 'ACCEPTED', 'READY', 'PICKED_UP'] as const;
 
 /** Reads what the delay rules need, and stores their result (§16.4). */
 @Injectable()
@@ -61,7 +60,12 @@ export class OrderDelayService {
       })
       .from(orders)
       .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
-      .where(and(inArray(orders.status, [...ACTIVE]), afterId ? gt(orders.id, afterId) : undefined))
+      .where(
+        and(
+          inArray(orders.status, [...ACTIVE_STATUSES]),
+          afterId ? gt(orders.id, afterId) : undefined,
+        ),
+      )
       .orderBy(asc(orders.id))
       .limit(limit);
   }

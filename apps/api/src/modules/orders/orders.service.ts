@@ -18,6 +18,7 @@ import { type LatestPosition, LocationService } from '../location/location.servi
 import { RestaurantsService } from '../restaurants/restaurants.service';
 import { OrderDto, OrdersQuery, OrdersResponse } from './orders.dto';
 import { type OrderRows, toOrderDto } from './to-order-dto';
+import { ACTIVE_STATUSES } from './transitions';
 
 export interface LockedOrder {
   order: typeof orders.$inferSelect;
@@ -60,6 +61,24 @@ export class OrdersService {
       async (tx) => {
         const now = await databaseTime(tx);
         const [rows] = await load(tx, await this.visibleOrder(tx, user, id));
+        return rows && { rows, now };
+      },
+      ONE_SNAPSHOT,
+    );
+  }
+
+  /**
+   * The user's newest order that has not ended, otherwise their newest one, or nothing. Not for an
+   * admin, who has no orders of their own.
+   */
+  findNewest(user: AuthUser): Promise<FoundOrder | undefined> {
+    return inTransaction(
+      this.database,
+      async (tx) => {
+        const now = await databaseTime(tx);
+        const own = ownOrdersOf(user);
+        const [active] = await load(tx, and(own, inArray(orders.status, [...ACTIVE_STATUSES])));
+        const rows = active ?? (await load(tx, own))[0];
         return rows && { rows, now };
       },
       ONE_SNAPSHOT,
@@ -200,6 +219,7 @@ async function load(
   const rows = await tx
     .select({
       order: orders,
+      restaurantName: restaurants.name,
       avgPrepMinutes: restaurants.avgPrepMinutes,
       riderName: users.name,
       riderVehicle: riders.vehicle,

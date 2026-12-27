@@ -11,8 +11,8 @@ import { connectRedis } from '../../../src/redis/connect-redis';
  * 9 dispatch races, 10 rider offers, 11 offer expiry, 12 matcher, 13 dispatch races with a worker,
  * 14 sweepers of dispatch, 15 process role, 16 dispatch contract, 17 dispatch metrics,
  * 18 order status, 19 payment webhook, 20 channel listener,
- * 21 tracking, 22 tracking races, 23 delays, 24 delay races, 25 rider stops. The container has 32 of
- * them. Pub/sub channels and MONITOR are shared by all numbers.
+ * 21 tracking, 22 tracking races, 23 delays, 24 delay races, 25 rider stops, 26 support. The
+ * container has 32 of them. Pub/sub channels and MONITOR are shared by all numbers.
  */
 export function testRedisUrl(databaseNumber = 0): string {
   return `${process.env.TEST_REDIS_URL}/${databaseNumber}`;

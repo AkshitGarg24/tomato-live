@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 and B2 of 5 are done. Next: commit the change to Gemini, `/clear`, then P6 for B3 (tasks 9.6–9.7). **Needed from the owner before batch B4:** a Gemini key of the free tier, and a check whether Railway can reach Google. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
+- **Current section:** 9 — AI support: Gemini tools, status check, fallback, delay classifier 🟨 in progress (Track B). Batches B1 to B3 of 5 are done. Next: commit B3, `/clear`, then P6 for B4 (tasks 9.8–9.9). **Needed from the owner before batch B4:** a Gemini key of the free tier, and a check whether Railway can reach Google. Sections 1 to 8 are done (`docs/sections/`). **Still open from Section 8:** one live check by hand, a deploy with an open stream (`docs/deployment.md`, step 8)
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -49,6 +49,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 9, batch B3**, approved by the owner: §16.5 (a verb ends the effect of "not" or "will", names that could be a sentence stay in the text, hours are rejected). No decision of §26 changed.
 - **2026-12-27 — Workflow v4 (no reviewer agents)**, decided by the owner because the submission is a few hours away: `docs/WORKFLOW.md`, `CLAUDE.md`, §7 and §29 of the master plan. A self-check by the main session replaces the three agents. Tests, the owner's approval and the live check stay. No design decision changed.
 - **2026-12-27 — Gemini instead of OpenAI**, decided by the owner: §2.3, §5.1, §6, §7, §16.2, §16.3, §16.5, §16.6, §17.4, §21, §23, §24, §25.3, §27, §29, and `CLAUDE.md` (allowed services, tech stack). Package `@google/genai`, model `gemini-3.5-flash-lite`, free tier only. The model no longer gets the first name of the rider, because the terms of the free tier forbid personal information. The settings in the code are renamed in B4. The brief names no provider. No decision of §26 changed.
 - **2026-12-27 — Section 9, batch B2**, approved by the owner: §11.13 (`since` needs a time zone, `minutes_past_promise` is rounded up). The README names the `delay` event now, not only in B5. No decision of §26 changed.
@@ -169,6 +170,12 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: Section 9 batch B3 done (tasks 9.6–9.7: `POST /api/support/ask` with our own answers, check of an answer). Self-check: two small things, both fixed. See the B3 notes in `docs/sections/09-ai-support.md`.
+  - **Stopped at:** B3 closed, not committed; the owner commits it. 1,068 API unit tests, 851 integration, race and contract tests and 38 script tests pass.
+  - **Next:** commit B3 (it can be pushed; the migration runs before the deploy). Then `/clear` and P6 for B4 (tasks 9.8–9.9: Gemini and its evaluation).
+  - **Needed before B4:** the owner's Gemini key of the free tier, only in `.env` and on Railway.
+  - **Remember later:** the tests that were left to B4 are in the B3 notes.
+  - **Open questions:** none.
 - 2026-12-27: The provider for the AI support is now Gemini instead of OpenAI. Only documents changed. Details: Q11–Q14 and the notes in `docs/sections/09-ai-support.md`.
   - **Stopped at:** documents changed, not committed; the owner commits them.
   - **Next:** commit them, `/clear`, then P6 for B3 (tasks 9.6–9.7). B3 needs no key.

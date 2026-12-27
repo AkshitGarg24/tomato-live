@@ -46,6 +46,7 @@ const dtoAt = (
   toOrderDto(
     {
       order: { ...ORDER, ...order },
+      restaurantName: 'Dosa House',
       avgPrepMinutes: 15,
       riderName: order.riderId ? 'Asha' : null,
       riderVehicle: order.riderId ? 'bike' : null,

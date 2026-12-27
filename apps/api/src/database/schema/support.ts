@@ -13,14 +13,14 @@ export const supportInteractions = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id),
-    // Null when the customer has no active order.
+    // Null when the caller has no order at all.
     orderId: uuid('order_id').references(() => orders.id),
     question: text('question').notNull(),
     answer: text('answer').notNull(),
     mode: text('mode', { enum: ['llm', 'fallback'] }).notNull(),
     // Null when the model's answer was used.
     fallbackReason: text('fallback_reason', {
-      enum: ['NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED'],
+      enum: ['NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED', 'NO_ORDER'],
     }),
     toolsCalled: jsonb('tools_called').notNull(),
     delayReason: text('delay_reason'),
@@ -31,7 +31,7 @@ export const supportInteractions = pgTable(
     check('support_interactions_mode', sql`${table.mode} IN ('llm', 'fallback')`),
     check(
       'support_interactions_fallback_reason',
-      sql`${table.fallbackReason} IN ('NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED')`,
+      sql`${table.fallbackReason} IN ('NO_API_KEY', 'LLM_ERROR', 'GUARD_REJECTED', 'NO_ORDER')`,
     ),
     check(
       'support_interactions_reason_only_for_fallback',

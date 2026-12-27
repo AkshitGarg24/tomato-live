@@ -1144,7 +1144,7 @@ describe('clients and connections', () => {
     expect(stream.isComplete).toBe(false);
     expect(stream.types).toEqual(['snapshot']);
     expect(testApp.logLines.join()).toContain('tracking.stream_failed');
-    expect(await subscriptions(broken.id)).toBe(0);
+    await until(async () => (await subscriptions(broken.id)) === 0);
     await pay(healthy);
     await other.next('status');
   });

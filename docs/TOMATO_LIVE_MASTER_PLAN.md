@@ -1570,8 +1570,8 @@ The job remembers in Redis where a rider with an order has stopped, so pings do 
 ### 16.5 Answer check and fallback
 
 - **Status check:** if the model's answer contains a status phrase (placed, accepted / confirmed, preparing, ready, picked up / on the way, delivered, cancelled) that the order has not reached or that is no longer true, the answer is discarded and the template answer is used (`fallback_reason: GUARD_REJECTED`).
-- A status that the order has passed is allowed only in the past form ("it was picked up 6 minutes ago" for a delivered order). Phrases after words such as "not" or "will be" do not count, and names of restaurants, items and riders are removed first.
-- The check also rejects minutes that are not in the facts, "on time" for a late order, and "late" for one that is on time.
+- A status that the order has passed is allowed only in the past form ("it was picked up 6 minutes ago" for a delivered order). Phrases after words such as "not" or "will be" do not count, unless a verb stands between them ("I can confirm it was delivered"). Names of restaurants, items and riders are removed first, except those that could be a sentence, such as an item called "your order was delivered".
+- The check also rejects minutes that are not in the facts, all hours, "on time" for a late order, and "late" for one that is on time.
 - The check is deliberately narrow otherwise: it does not find a wrong reason in own words. The response fields always come from the database regardless of what the sentence says.
 - **Fallback:** if `GEMINI_API_KEY` is missing (`NO_API_KEY`), or Gemini errors, times out or has reached its free limit (`LLM_ERROR`), a template sentence is built from the same facts (e.g. "Your order is accepted and the restaurant is preparing it. It should arrive in about 12 minutes."). The endpoint always answers.
 
