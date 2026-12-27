@@ -343,7 +343,7 @@ Look at the log of the pre-deploy command of the failing service first, then at 
 | The admin password was changed in Railway, but only the old one works | An existing admin is left unchanged. If the old password is lost, set another `ADMIN_EMAIL` together with a new password: this creates a second admin |
 | `Cannot connect to Postgres (DATABASE_URL)` | `Postgres` is not running, or its name is not exactly `Postgres` |
 | `Cannot connect to Redis (REDIS_URL)` | `Redis` is not running, or its name is not exactly `Redis` |
-| `Cannot register the job offline-riders (REDIS_URL)` | Only `worker`. The first connection to Redis worked, but the one for background jobs did not. The reason is at the end of the line. Check that `Redis` is still running, then redeploy `worker` |
+| `Cannot register the job <name> (REDIS_URL)` | Only `worker`. The name is one of its repeating jobs, such as `offline-riders` or `stuck-orders`. The first connection to Redis worked, but the one for background jobs did not. The reason is at the end of the line. Check that `Redis` is still running, then redeploy `worker` |
 | `riders_overdue` in `/metrics` stays above 0 | Nobody takes silent riders offline. Check that `worker` is running, and look for `job.failed` and `job.register_failed` in its log. Silent riders are still not found by the search for nearby riders |
 | Both databases run and have the right names, but the connection still fails | The Limited Trial might block it. Stop, and decide about the upgrade to Hobby |
 | `Migration failed: waited longer than 60000 ms for a lock` | Another migration or a long transaction is still running. Wait until it has ended, then redeploy |

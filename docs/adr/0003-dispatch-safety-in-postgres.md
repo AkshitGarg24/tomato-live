@@ -58,7 +58,7 @@ If one of them changes no row, all are undone.
 
 ## Proof
 
-- Races D1 to D15 in `apps/api/test/races/dispatch.race-spec.ts` against a real Postgres, 50 rounds each. D5 has 10 rounds per run with a real worker, and ran 50 more rounds before its batch was closed.
+- Races D1 to D5 and D9 to D15 in `apps/api/test/races/dispatch.race-spec.ts` against a real Postgres, 50 rounds each. D5 has 10 rounds per run with a real worker, and ran 50 more rounds before its batch was closed.
 - D1c and D2 remove the unique indexes for PENDING offers first, so they test the accept alone.
 - The tests were checked by breaking the code. Without the lock, checks and conditions on the order, D1c fails. Without the condition on the capacity, D2 fails. Without the checks of the time, D3 fails. Without the lock and `ON CONFLICT` in the dispatch, D4 and D14 fail. In the first two cases, the rules of the tables still refused the wrong rows.
 - `apps/api/test/contract/dispatch.contract-spec.ts` runs the flow of the brief over HTTP with a separate worker, also with a rider who does not answer. `npm run smoke` runs the flow on the live server.

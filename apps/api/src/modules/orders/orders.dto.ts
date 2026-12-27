@@ -192,7 +192,13 @@ export class OrderDto {
   @ApiProperty({ type: OrderRiderDto, nullable: true })
   rider!: OrderRiderDto | null;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'The reason from the request. From the system: "PAYMENT_TIMEOUT" (unpaid for 15 minutes) or ' +
+      '"NO_RIDER_AVAILABLE" (READY without a rider for 30 minutes).',
+  })
   cancel_reason!: string | null;
 
   @ApiProperty({

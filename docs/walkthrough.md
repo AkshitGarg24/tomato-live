@@ -115,7 +115,7 @@ On the judged server, yes: the brief publishes the secret, so anybody who knows 
 
 ### How do location writes scale?
 
-A ping never writes to Postgres, and does not read from it either: the token alone tells who the rider is. `recordPing()` in [`location.service.ts`](../apps/api/src/modules/location/location.service.ts) sends all its commands to Redis in one network round trip. They store the position (`geo:riders`), the last-seen time (`riders:last_seen`) and the latest position with speed and heading (`rider:{id}:loc`). Only if the rider carries orders, a second round trip publishes the position to them.
+A ping never writes to Postgres, and does not read from it either: the token alone tells who the rider is. `recordPing()` in [`location.service.ts`](../apps/api/src/modules/location/location.service.ts) sends all its commands to Redis in one network round trip. They store the position (`geo:riders`), the last-seen time (`riders:last_seen`) and the latest position with speed and heading (`rider:{id}:loc`). Only if the rider carries orders, a second round trip publishes the position to them. The first ping after being offline also adds a job that looks for a waiting order for this rider. The request waits for this at most 1 s, also if Redis is slow.
 
 - **Old positions are replaced.** The data grows with the number of riders, not with the number of pings.
 - **More API servers can be added,** because they keep no positions in their own memory.

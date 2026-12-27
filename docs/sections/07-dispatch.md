@@ -415,7 +415,7 @@ The last two are read at each request of `/metrics` and are the same in every AP
 | Lone rider who declines | Nothing for 10 s, then the same order again |
 | A rider near the restaurant is cooling, another one is 6 km away | The other one: all rings are searched first |
 | Restaurant beyond latitude 85.05 | Nobody is ever found; the order is cancelled after 30 minutes |
-| Order cancelled while it is offered | Offer CANCELLED in the same transaction. The rider can get another order when the sweeper runs, within 10 s |
+| Order cancelled while it is offered | Offer CANCELLED in the same transaction. The rider can get another order when the sweeper runs: within 10 s, or 60 s if only orders that are READY for 2 minutes or longer wait |
 | Rider goes offline with an order | The order stays with them (§12.8) |
 | READY for 30 minutes while an offer is open | Cancelled, and the offer too. The accept then gets `OFFER_NOT_PENDING` |
 
@@ -672,7 +672,7 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - [x] Coverage of `src/modules/dispatch/` and `src/queue/` at least 85 % (statements)
 - [x] Code review report saved in `docs/reviews/section-07/` and resolved for every batch
 - [ ] Deployed; live check passed, including an offer that moves to the next rider
-- [ ] Drift check run and resolved
+- [x] Drift check run and resolved
 - [ ] PROGRESS.md updated
 - [ ] Owner given explanation + judge questions
 - [x] ADR `docs/adr/0003-dispatch-safety-in-postgres.md` and walkthrough notes written
@@ -803,6 +803,11 @@ Every batch can be pushed when it is closed. Nothing starts dispatch on the live
 - Coverage (statements), measured with the integration, race and contract tests: `src/modules/dispatch/` and `src/queue/` together 99.7 %.
 - Tried by hand with the built app: the smoke check twice in a row, and all commands of the README.
 - Live, on commit `1912d40` (B1 to B6): smoke check 9 of 9. With two riders, the second one had the offer 30.7 s after READY, and the late accept got `OFFER_EXPIRED` (order `99bbd04f-e553-43c5-a440-b0d81e49292e`).
+
+**Drift check (2026-12-27)** — report: `docs/reviews/section-07/drift.md`
+
+- No mismatch with the brief. All 9 items accepted and fixed, only texts: master plan §5.5, §12.4, §12.5, §12.7, §28 (rare deadlocks, at most one of accept and expiry, refunds), `/docs` (both time limits that cancel an order), walkthrough (first ping after being offline), deployment guide, README, ADR 0003 and part 4 of this file. No endpoint behaves differently.
+- A matcher job for a rider whose offer was cancelled with its order: **not added**. The sweepers find an order for them.
 
 **Design review (2026-12-26)** — reports: `docs/reviews/section-07/design-comprehension.md` (C) and `design-critic.md` (K). All decided by the owner. No finding contradicts the brief. The new rule for K2 and K4 did not fit D31 in §26 ("within 10 s"); the owner extended D31: 60 s for an order that is READY for 2 minutes or longer.
 

@@ -377,7 +377,7 @@ Each module owns its tables. **Other modules change those tables only by calling
 | `orders` | orders, order_items, order_events, idempotency_keys, state machine | restaurants, riders, the offers service of `dispatch` (a Nest module of its own that calls no other module, so there is no circle), the ETA function of `tracking` (a pure function that imports nothing from `orders`), location (the orders that a rider carries), `queue/jobs.service` |
 | `payments` | payments, webhook_events, signature check, mock provider | orders (and the guard of `eval` that checks eval mode) |
 | `location` | Redis GEO, last-seen, carried orders, offline sweeper | `queue/jobs.service` |
-| `riders` | riders (capacity, load) | location |
+| `riders` | riders (capacity, load) | — |
 | `dispatch` | offers, dispatch logic, queue processors, all sweepers except the offline sweeper | orders, riders, location, `queue/jobs.service` |
 | `tracking` | SSE gateway, ETA | orders, location |
 | `support` | support_interactions, AI tool calls, delay classifier | orders, location |
@@ -1197,7 +1197,7 @@ Riders already carrying one order (capacity 2) are candidates, ranked after idle
 
 This is the answer to "how is double assignment prevented?".
 
-**Global lock order** used by every transaction that touches these rows (accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them run in one transaction helper, which repeats after a deadlock, and lock the order row first through one method of `orders`; offers and then riders are locked by their own `UPDATE`. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks cannot form between these paths. The payment webhook inserts its event before it locks the order (§15.3); this is safe, because only webhooks touch events. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
+**Global lock order** used by every transaction that touches these rows (creating an offer, accept, expiry, decline, cancel, status changes): **order → offer → rider**. All of them run in one transaction helper, which repeats after a deadlock, and lock the order row first through one method of `orders`; offers and then riders are locked by their own `UPDATE`. When every transaction locks in the same order, two transactions cannot each hold a row the other needs, so deadlocks are rare. One case is left: two dispatches that each inserted and deleted an offer for a full rider can wait for each other. Postgres then ends one of them, and it is repeated. Refunds are the one exception to the shared method: they change only orders, up to 500 in one transaction, and lock them with `FOR UPDATE SKIP LOCKED`. The payment webhook inserts its event before it locks the order (§15.3); this is safe, because only webhooks touch events. As a safety net, any transaction that fails with a deadlock (`40P01`) or serialization error is retried up to 3 times; every step is safe to repeat.
 
 ```sql
 -- outside the transaction: find the order for this offer (or 404 if the offer is not this rider's)
@@ -1261,7 +1261,7 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
    RETURNING order_id;
    ```
    One row → the offer expired; in the same transaction `dispatch_status` becomes `SEARCHING` (also after a decline) and the event is written; then dispatch the order to the next rider. Zero rows → the rider accepted (or declined) in time; nothing to do.
-4. At the exact boundary, accept and expiry both lock the order first and both require `status = 'PENDING'`, so they run one after the other and exactly one succeeds.
+4. At the exact boundary, accept and expiry both lock the order first and both require `status = 'PENDING'`, so they run one after the other and at most one succeeds. If the expiry comes just too early and the accept just too late, neither does; the offer stays PENDING, and the sweeper ends it (§12.7).
 
 **Who triggers the next step after each outcome:**
 
@@ -1293,7 +1293,7 @@ What the constraints alone do **not** catch: code that sets `rider_id` without c
 | Expired offers | 10 s | PENDING offers with `expires_at` more than 1 s in the past (missed expiry jobs): expire them as in §12.5 |
 | Stuck orders | 10 s | READY orders with no rider and no PENDING offer, READY for less than 2 min: enqueue dispatch. Also rebuilds `rider:{id}:orders` from Postgres |
 | Order time limits | 60 s | PLACED and unpaid for 15 min, or READY without a rider for 30 min → CANCELLED. Enqueues dispatch for waiting orders that are READY for 2 min or longer |
-| Housekeeping | 1 h | Mark REFUND_PENDING as REFUNDED, with an event; then delete idempotency keys older than 24 h |
+| Housekeeping | 1 h | Mark REFUND_PENDING as REFUNDED, with an event (an order that is locked waits for the next run); then delete idempotency keys older than 24 h |
 
 Repeatable jobs run once per interval across all worker processes, so multiple workers do not duplicate sweeps.
 
@@ -1902,10 +1902,10 @@ Status values: **Accepted** (default from the plan, unchanged), **Decided** (cho
 Full answers, with links to the code and tests, live in `docs/walkthrough.md`. Summary:
 
 **Q1. How is double assignment prevented?**
-> Accepting an offer is one Postgres transaction. It locks the order row, then makes three conditional updates: the offer must still be pending and unexpired, the order must have no rider, and the rider must have spare capacity. If any update changes zero rows, the whole transaction rolls back. Partial unique indexes allow only one pending and one accepted offer per order, and a CHECK constraint caps each rider's load at capacity. Every transaction that touches these rows locks them in the same order, so they cannot deadlock each other. The race tests (for example, 50 riders accepting one offer → exactly one wins) and the audit after the 300-order scenario show zero violations.
+> Accepting an offer is one Postgres transaction. It locks the order row, then makes three conditional updates: the offer must still be pending and unexpired, the order must have no rider, and the rider must have spare capacity. If any update changes zero rows, the whole transaction rolls back. Partial unique indexes allow only one pending and one accepted offer per order, and a CHECK constraint caps each rider's load at capacity. Every transaction that touches these rows locks them in the same order, so deadlocks are rare, and a transaction that Postgres ends because of one is repeated. The race tests (for example, 50 riders accepting one offer → exactly one wins) and the audit after the 300-order scenario show zero violations.
 
 **Q2. What happens when a rider accepts after the timeout?**
-> The expiry time is set by the database clock. The accept compares it with the database time, read after the order is locked, so a late accept fails with `409 OFFER_EXPIRED` even if the expiry job has not run yet. The expiry job and the accept both lock the order and both require the offer to be pending, so at the exact boundary only one of them succeeds. When expiry wins, the order is offered to the next rider straight away; a sweeper catches any expiry job that was missed.
+> The expiry time is set by the database clock. The accept compares it with the database time, read after the order is locked, so a late accept fails with `409 OFFER_EXPIRED` even if the expiry job has not run yet. The expiry job and the accept both lock the order and both require the offer to be pending, so at the exact boundary at most one of them succeeds. When expiry wins, the order is offered to the next rider straight away; a sweeper catches any expiry job that was missed.
 
 **Q3. How do location writes scale?**
 > A ping never writes to Postgres. It is one Redis pipeline — GEO position, last-seen time, latest-position hash — plus a publish to the orders that rider carries. The API is stateless, so more instances can be added. Our planning estimate for today's peak is about 1,000 pings per second; the load-test report has the measured numbers. Beyond a single Redis, positions shard by city, because dispatch never crosses cities.

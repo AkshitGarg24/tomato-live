@@ -48,8 +48,9 @@ export class OrdersService {
 
   /**
    * Locks the order until the transaction ends, or returns nothing if it does not exist. Every change
-   * of an order starts here: order, then offer, then rider (§12.4). The time is read in a second
-   * query, because the first one may wait for another change, and this one is later.
+   * of an order starts here: order, then offer, then rider (§12.4). Only refunds lock many orders at
+   * once themselves. The time is read in a second query, because the first one may wait for another
+   * change, and this one is later.
    */
   async lock(tx: DatabaseOrTransaction, id: string): Promise<LockedOrder | undefined> {
     const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for('update');

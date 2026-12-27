@@ -107,7 +107,7 @@ curl -X POST http://localhost:3000/api/riders/$RIDER_ID/offers/$OFFER_ID/accept 
   -H "Authorization: Bearer $RIDER_TOKEN"
 ```
 
-After 30 seconds, the accept gets `409 OFFER_EXPIRED`, and the order goes to the next rider. If there is no other rider, the same one gets a new offer after about 10 to 20 seconds, as long as they are online: send another location, and read the offers again.
+After 30 seconds, the accept gets `409 OFFER_EXPIRED`, and the order goes to the next rider. If there is no other rider, the same one gets a new offer after about 10 to 20 seconds, or up to about a minute once the order has been READY for 2 minutes. They must be online for this: send another location, and read the offers again.
 
 The rider picks up the order and delivers it:
 

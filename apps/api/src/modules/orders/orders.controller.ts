@@ -121,7 +121,8 @@ export class OrdersController {
       'READY: restaurant. PICKED_UP, DELIVERED: assigned rider. CANCELLED: customer and restaurant ' +
       'until the order is READY. An admin may do all of these, and cancel until the order is ' +
       'DELIVERED. ACCEPTED is set by the payment. Requesting the current status changes nothing, ' +
-      'except PLACED, which nobody can request.',
+      'except PLACED, which nobody can request. The system cancels an order that is unpaid for 15 ' +
+      'minutes, or READY without a rider for 30 minutes, which is then refunded.',
   })
   @ApiParam({ name: 'id', format: 'uuid' })
   @ApiOkResponse({ type: OrderDto })
