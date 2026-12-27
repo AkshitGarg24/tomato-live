@@ -4,7 +4,7 @@
 
 ## Current status
 
-- **Current section:** 10 — Simulator, load test, invariant audit, admin stats 🟨 in progress (Track B). Batch B1: audit and `eval-scenario` are built; both live runs are done; one call of the audit with the admin login is open. **Section 11, B1 (rate limiting) is built.** B2 only if B1 has passed live by 22:00 IST; rate limiting (Section 11) comes before B2. Sections 1 to 9 are done (`docs/sections/`). **Skipped from Section 9 because of the deadline:** three live checks by hand (list at the end of its file)
+- **Current section:** 13 — Polish ⬜ not started. Next: final check of the documents (P11). Sections 1 to 10 are done (`docs/sections/`). Of Section 11, rate limiting is live; of Section 12, the ops dashboard is live. **Skipped because of the deadline:** `simulate.ts` (Section 10), three live checks by hand (end of the Section 9 file). **Open for the owner:** Hobby plan, uptime monitor
 - **Master plan version:** v2.1 (2026-12-21, after Elephant-Goldfish review and consistency check), with the changes of 2026-12-22, 2026-12-24, 2026-12-25, 2026-12-26 and 2026-12-27 in the change log
 - **Live URL:** <https://api-production-30caa016.up.railway.app>
 - **Last updated:** 2026-12-27
@@ -22,7 +22,7 @@
 | 7 | Dispatch: queue, worker, offers, expiry, accept / decline, matcher, sweepers, `GET /offers`, race tests | 12, 11.8–11.9, 21 | ✅ |
 | 8 | Live tracking & ETA (SSE) | 14, 11.6 | ✅ |
 | 9 | AI support: Gemini tools, status check, fallback, delay classifier, `GET /api/admin/delays` | 16, 11.12 | ✅ |
-| 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | 🟨 |
+| 10 | Simulator, load test, invariant audit, admin stats | 19.1–19.3, 22, 11.13 | ✅ |
 | 11 | Bonus: rate limiting → batching → surge | 17.4, 18 | 🟨 |
 | 12 | Frontend: ops dashboard → customer → restaurant → rider | 20 | 🟨 |
 | 13 | Polish: README, ADRs, walkthrough doc, final check of the documents, final load test | 19.5, 28, 29 | ⬜ |
@@ -49,6 +49,7 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 ## Change log
 
+- **2026-12-27 — Section 10 closed**: §7, §22.1, §25.4 (`simulate.ts` is not built). No decision of §26 changed.
 - **2026-12-27 — Section 12**: §11.13, §20 (only the ops dashboard is built; no `GET /api/admin/orders`), §17.4 (high limits are counted in memory). No decision of §26 changed.
 - **2026-12-27 — Section 11, batch B1**: §17.4 (no limit without Redis, address from `X-Real-IP`, `/health` not limited), §23. No decision of §26 changed.
 - **2026-12-27 — Section 10, batch B1**, approved by the owner (M1 to M9): §1.4 (where each number is measured; dispatch targets only for orders that never waited), §6, §7, §11.13 (lists of orders and riders move to Section 12), §19.1 (two stricter checks), §19.2, §22, §25.3 (no audit in the smoke check). No decision of §26 changed.
@@ -173,6 +174,10 @@ Decided on 2026-12-21: D30 (hosting = Railway; since 2026-12-24 free trial first
 
 (Newest first.)
 
+- 2026-12-27: **Section 10 closed.** With the final version, the judges' scenario met every target on the live server, and the audit there was green.
+  - **Stopped at:** the closing notes are committed, not pushed. They change only documents.
+  - **Next:** Section 13, final check of the documents (P11).
+  - **Open questions:** Hobby plan.
 - 2026-12-27: Section 12, one screen: the ops dashboard at `/`, with `GET /api/admin/stats` and `GET /api/admin/riders`. Rate limits work live; high limits are now counted in memory, because the live scenario showed slower locations. Details: `docs/sections/12-frontend.md`, `docs/sections/11-bonus.md`.
   - **Next:** live check of the dashboard, live scenario again, then Section 13 (final check of the documents).
 - 2026-12-27: Section 11 batch B1 (rate limiting) built without a separate design, because the owner has no time left. Live runs of Section 10 done: the judges' scenario met every target. Details: `docs/sections/11-bonus.md`, `docs/load-test-report.md`.

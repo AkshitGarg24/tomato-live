@@ -2,7 +2,7 @@
 
 **Track:** B   **Risk:** medium
 **Master plan sections:** §19.1–19.3, §22, §11.13, §1.4 (plus §12.6 for the scenario, §14 for the stream, §25.3 for the smoke check)
-**Status:** in progress (approved by the owner on 2026-12-27)
+**Status:** done on 2026-12-27, without `simulate.ts` (10.4)
 
 Written in one go on 2026-12-27, because the submission is due at 12 AM IST. The questions and answers are in part 7.
 
@@ -194,21 +194,21 @@ These use only what the script saw from outside, as the judges' simulator does. 
 
 ## Batches
 
-- [ ] **B1** — 10.1, 10.2, 10.3: the proof for the 20 points of dispatch. The run needs the audit on the live server, so they belong together. Order: 10.1 and 10.2 → local runs → push → live runs.
-- [ ] **B2** — 10.4, 10.5, **only if time is left** (Q6): separate, because nothing else depends on it.
+- [x] **B1** — 10.1, 10.2, 10.3: the proof for the 20 points of dispatch. The run needs the audit on the live server, so they belong together. Order: 10.1 and 10.2 → local runs → push → live runs.
+- [x] **B2** — only 10.5; 10.4 was dropped when the section was closed. Planned as: 10.4, 10.5, **only if time is left** (Q6): separate, because nothing else depends on it.
 
 **Time for B1:** about 35 minutes plus the build on Railway, which was not measured, plus your approvals and any fixes. Writing the code and documents takes me about 5 minutes. The rest is waiting: about 5 minutes for the test suites (as in CI), 6 for the local runs, 7 for CI after the push, and up to 10 for the two live runs.
 
 ## Definition of done
 
-- [ ] All batch tests green, full suite green
-- [ ] Self-check done for every batch
-- [ ] Deployed; live run passed: audit without violations, own checks green, no 429, no 5xx
-- [ ] Numbers of §1.4 in `docs/load-test-report.md` and the README, also the missed ones
-- [ ] README, `.env.example` and `/docs` match the code
-- [ ] PROGRESS.md updated
-- [ ] Owner given explanation + judge questions
-- [ ] If B2 is dropped: written in the README and in PROGRESS.md
+- [x] All batch tests green, full suite green
+- [x] Self-check done for every batch
+- [x] Deployed; live run passed: audit without violations, own checks green, no 429, no 5xx
+- [x] Numbers of §1.4 in `docs/load-test-report.md` and the README, also the missed ones
+- [x] README, `.env.example` and `/docs` match the code
+- [x] PROGRESS.md updated
+- [x] Owner given explanation + judge questions
+- [x] If B2 is dropped: written in the README and in PROGRESS.md
 
 ## Notes
 
@@ -216,7 +216,15 @@ These use only what the script saw from outside, as the judges' simulator does. 
 
 - 10.1 done: `GET /api/admin/audit` with ten checks in one snapshot. Test: `audit.int-spec.ts`, with a broken case for every check.
 - 10.2 done: `npm run eval-scenario`. Tests: `load-report.test.mjs`, and by hand on the laptop: a small run, then both full runs at the same time. 600 orders, no violation, no 429, no 5xx, all targets met.
-- 10.3 done except for the audit on the live server, which needs the admin login of the owner. Live runs: the scenario met every target. Without deliveries, one was missed: 93.6 % of the locations within 50 ms instead of 95 %.
+- 10.3 done. The scenario with the final version met every target on the live server, and the audit there was green, read by the owner on the dashboard. The run without deliveries missed one target: 93.6 % of the locations within 50 ms instead of 95 %; it was not repeated with the final version.
 - Changed while building: a request without an answer is never sent again, because the run fails anyway. "READY to the first offer" also has its target only for orders that never waited for a free rider, for the same reason as M2.
 - Self-check: nothing found that needed a fix.
 - Limit: the runs show that the server handles the judges' scenario. They do not search for the highest load that it can take.
+
+**B2 and closing (2026-12-27)**
+
+- 10.5 done together with the dashboard (Section 12): `GET /api/admin/stats`. Test: `admin-ops.int-spec.ts`.
+- 10.4 (`simulate.ts`) not built. `npm run eval-scenario -- <URL> --orders 200` is our answer to G2: 200 orders and 100 moving riders. Not measured because of this: how exact the ETA is.
+- Not built from the notes of Section 5: a list of payments with another amount and of second payments for ops. Both are stored.
+- Question of Section 7 whether 10 database connections are enough: for the judges' scenario yes, there was no 503.
+- Still open for the owner: Hobby plan (Q2).

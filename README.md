@@ -221,12 +221,16 @@ Locally, build the page once with `npm run build`, or run `npm run dev:web` next
 | ---------------------------------------------------------------- | -------- | -------- |
 | Orders with two riders, riders with too many orders, lost orders | 0        | 0        |
 | Answers 429 or 5xx                                               | 0        | 0        |
-| READY to the first offer, p95                                    | < 1 s    | 0.18 s   |
-| READY to the assignment without the time of the rider, p95       | < 2 s    | 0.25 s   |
-| Locations answered by the server within 50 ms                    | ≥ 95 %   | 96.6 %   |
-| Location to the customer with the network, p95                   | < 500 ms | 191 ms   |
+| READY to the first offer, p95                                    | < 1 s    | 0.14 s   |
+| READY to the assignment without the time of the rider, p95       | < 2 s    | 0.19 s   |
+| Locations answered by the server within 50 ms                    | ≥ 95 %   | 96.8 %   |
+| Location to the customer with the network, p95                   | < 500 ms | 171 ms   |
 
-A harder run, in which nobody delivers and the riders fill up, was also correct, but answered only 93.6 % of the locations within 50 ms. All numbers: [load-test report](docs/load-test-report.md).
+The audit of the live database was green. A harder run, in which nobody delivers and the riders fill up, was also correct, but answered only 93.6 % of the locations within 50 ms. All numbers: [load-test report](docs/load-test-report.md).
+
+To simulate 200 orders with 100 moving riders, use `npm run eval-scenario -- <URL> --orders 200`.
+
+**Not measured or built:** the riders of the scenario ride faster than real ones, so it says nothing about how exact the ETA is. Payments with a wrong amount and second payments are stored, but no page shows them.
 
 ## Commands
 

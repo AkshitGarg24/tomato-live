@@ -19,10 +19,11 @@ An admin sees the riders, the orders and the result of the audit live on one pag
 
 ## Batches
 
-- [ ] **B1** — 12.1, 12.2
+- [x] **B1** — 12.1, 12.2
 
 ## Notes
 
+- Live on 2026-12-27; the owner logged in and the audit was green.
 - The page itself has no automated test, only a look at it in the browser with a running scenario.
 - Helmet sent no `Referer`, and OpenStreetMap asks for one. The policy is now `strict-origin-when-cross-origin`.
 - Not built: customer, restaurant and rider screens, demo accounts, surge zones, `GET /api/admin/orders` (not needed).

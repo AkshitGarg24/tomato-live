@@ -463,7 +463,6 @@ tomato-live/
 │   ├── check-migrations.mjs         # the TypeScript schema and the migrations match
 │   ├── check-image.mjs              # checks the built Docker image
 │   ├── smoke.mjs                    # checks a running deployment
-│   ├── simulate.ts                  # G2: 200 orders, 100 moving riders
 │   ├── eval-scenario.ts             # judges' scenario + audit + report
 │   ├── load-client.ts               # HTTP client of the load scripts
 │   ├── load-report.ts               # their calculations and the report
@@ -1769,6 +1768,8 @@ Coverage target: ≥ 85 % on `orders`, `dispatch`, `payments` and the delay clas
 
 ### 22.1 `scripts/simulate.ts` (G2: 200 orders, 100 moving riders)
 
+**Not built.** For G2, `npm run eval-scenario -- <URL> --orders 200` creates 200 orders and 100 moving riders. The design below stays for later.
+
 ```bash
 npm run simulate -- --base-url https://<deployment> --riders 100 --orders 200 \
   --restaurants 20 --customers 100 --near 28.6139,77.2090 --duration 10m [--chaos]
@@ -1860,7 +1861,7 @@ docker compose up -d --wait   # postgres + redis; the app exits if they are not 
 npm install
 npm run db:migrate            # creates or updates the tables, and the first admin if set in .env; repeat after pulling new migrations
 npm run dev                   # PROCESS_ROLE=all
-npm run simulate              # from Section 10; watch it at http://localhost:3000/ops once the dashboard exists
+npm run eval-scenario -- http://localhost:3000 --skip-audit   # watch it at http://localhost:3000/ops
 ```
 
 ---
